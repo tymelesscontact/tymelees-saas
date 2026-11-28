@@ -1,0 +1,53 @@
+{
+  "date": "2026-11-22",
+  "branch": "test",
+  "versions": {
+    "next": "16.4.6",
+    "eslint-config-next": "16.4.6"
+  },
+  "tests": {
+    "passed": 18,
+    "failed": 0
+  },
+  "build": {
+    "bundler": "webpack",
+    "isolated": true,
+    "exitCode": 0,
+    "typeValidationSkippedByExistingConfig": true
+  },
+  "httpSmoke": [
+    {
+      "path": "/login",
+      "status": 200,
+      "location": null
+    },
+    {
+      "path": "/mon-espace",
+      "status": 307,
+      "location": "/login"
+    },
+    {
+      "path": "/api/clients",
+      "status": 401,
+      "location": null
+    }
+  ],
+  "audit": {
+    "info": 0,
+    "low": 0,
+    "moderate": 15,
+    "high": 18,
+    "critical": 0,
+    "total": 33
+  },
+  "deployed": false,
+  "typecheck": {
+    "before": 3533,
+    "after": 3533,
+    "newNormalizedDiagnostics": 0
+  },
+  "eslint": {
+    "before": 1369,
+    "after": 1369
+  }
+}

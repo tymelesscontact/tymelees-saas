@@ -1,0 +1,177 @@
+[
+  {
+    "path": "/admin/login",
+    "result": "307 https://xyratest1-xi.vercel.app/admin/login",
+    "error": ""
+  },
+  {
+    "path": "/admin",
+    "result": "307 https://xyratest1-xi.vercel.app/admin/login",
+    "error": ""
+  },
+  {
+    "path": "/club/a-propos",
+    "result": "200 ",
+    "error": ""
+  },
+  {
+    "path": "/club/bienvenue",
+    "result": "200 ",
+    "error": ""
+  },
+  {
+    "path": "/club/connexion",
+    "result": "200 ",
+    "error": ""
+  },
+  {
+    "path": "/club/espace",
+    "result": "200 ",
+    "error": ""
+  },
+  {
+    "path": "/club/le-club",
+    "result": "200 ",
+    "error": ""
+  },
+  {
+    "path": "/club",
+    "result": "200 ",
+    "error": ""
+  },
+  {
+    "path": "/club/rejoindre",
+    "result": "200 ",
+    "error": ""
+  },
+  {
+    "path": "/dashboard",
+    "result": "307 https://xyratest1-xi.vercel.app/login",
+    "error": ""
+  },
+  {
+    "path": "/demande",
+    "result": "200 ",
+    "error": ""
+  },
+  {
+    "path": "/demo",
+    "result": "200 ",
+    "error": ""
+  },
+  {
+    "path": "/espace-client",
+    "result": "200 ",
+    "error": ""
+  },
+  {
+    "path": "/espace-equipe",
+    "result": "200 ",
+    "error": ""
+  },
+  {
+    "path": "/espace-partenaire",
+    "result": "200 ",
+    "error": ""
+  },
+  {
+    "path": "/inscription",
+    "result": "200 ",
+    "error": ""
+  },
+  {
+    "path": "/login",
+    "result": "200 ",
+    "error": ""
+  },
+  {
+    "path": "/marketplace",
+    "result": "200 ",
+    "error": ""
+  },
+  {
+    "path": "/mon-espace",
+    "result": "307 https://xyratest1-xi.vercel.app/login",
+    "error": ""
+  },
+  {
+    "path": "/",
+    "result": "200 ",
+    "error": ""
+  },
+  {
+    "path": "/portail",
+    "result": "307 https://xyratest1-xi.vercel.app/espace-client",
+    "error": ""
+  },
+  {
+    "path": "/pricing",
+    "result": "200 ",
+    "error": ""
+  },
+  {
+    "path": "/prospection",
+    "result": "500 ",
+    "error": ""
+  },
+  {
+    "path": "/reseau",
+    "result": "200 ",
+    "error": ""
+  },
+  {
+    "path": "/reserver",
+    "result": "200 ",
+    "error": ""
+  },
+  {
+    "path": "/reset-password",
+    "result": "200 ",
+    "error": ""
+  },
+  {
+    "path": "/api/clients",
+    "result": "401 ",
+    "error": ""
+  },
+  {
+    "path": "/api/cartes",
+    "result": "401 ",
+    "error": ""
+  },
+  {
+    "path": "/api/stock",
+    "result": "401 ",
+    "error": ""
+  },
+  {
+    "path": "/api/tickets?admin=true",
+    "result": "401 ",
+    "error": ""
+  },
+  {
+    "path": "/api/sessions",
+    "result": "401 ",
+    "error": ""
+  },
+  {
+    "path": "/api/api-xyra?action=all",
+    "result": "401 ",
+    "error": ""
+  },
+  {
+    "path": "/api/profil-entreprise",
+    "result": "401 ",
+    "error": ""
+  },
+  {
+    "path": "/api/whoami",
+    "result": "200 ",
+    "error": ""
+  },
+  {
+    "path": "/api/v1/clients",
+    "result": "401 ",
+    "error": ""
+  }
+]

@@ -135,6 +135,16 @@ export async function POST(req: NextRequest) {
     if (!empId) {
       return NextResponse.json({ error: 'Aucun emplacement disponible' }, { status: 400 });
     }
+    if (type === 'transfert' && !emplacement_destination_id) {
+      return NextResponse.json({ error: 'Emplacement de destination requis' }, { status: 400 });
+    }
+    const emplacementsDemandes = type === 'transfert' ? [empId, emplacement_destination_id] : [empId];
+    const { data: emplacementsAutorises, error: erreurEmplacements } = await sb.from('emplacements')
+      .select('id').in('id', emplacementsDemandes).eq('tenant_id', tenantId);
+    if (erreurEmplacements) return NextResponse.json({ error: 'Impossible de verifier les emplacements' }, { status: 500 });
+    if (emplacementsDemandes.some(id => !emplacementsAutorises?.some(e => e.id === id))) {
+      return NextResponse.json({ error: 'Emplacement introuvable' }, { status: 404 });
+    }
     let lotId = lot_id || null;
     if (!lotId && type === 'reception' && (numero_lot || date_peremption)) {
       const { data: nouveauLot } = await sb.from('lots').insert({
@@ -167,9 +177,6 @@ export async function POST(req: NextRequest) {
       });
     }
     if (type === 'transfert') {
-      if (!emplacement_destination_id) {
-        return NextResponse.json({ error: 'Emplacement de destination requis' }, { status: 400 });
-      }
       let qd = sb.from('stock_niveaux').select('*')
         .eq('article_id', article_id).eq('emplacement_id', emplacement_destination_id);
       qd = lotId ? qd.eq('lot_id', lotId) : qd.is('lot_id', null);

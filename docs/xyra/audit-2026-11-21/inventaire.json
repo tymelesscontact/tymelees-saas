@@ -1,0 +1,2014 @@
+{
+  "modules": [
+    {
+      "module": "PageAPI.tsx",
+      "lines": 333,
+      "handlers": 17,
+      "endpoints": [
+        "/api/api-xyra",
+        "/api/v1",
+        "/api/v1/analytique",
+        "/api/v1/clients",
+        "/api/v1/clients/",
+        "/api/v1/deals",
+        "/api/v1/factures",
+        "/api/v1/wallet/solde",
+        "/api/v1/wallet/virement"
+      ],
+      "actions": [
+        "create_key",
+        "create_webhook",
+        "expliquer_erreur",
+        "revoquer_key",
+        "tester_webhook"
+      ]
+    },
+    {
+      "module": "PageAccueil.tsx",
+      "lines": 199,
+      "handlers": 5,
+      "endpoints": [
+        "/api/brief-ia",
+        "/api/charges",
+        "/api/crm",
+        "/api/factures",
+        "/api/planning-missions",
+        "/api/signalements",
+        "/api/tenant-info",
+        "/api/wallet"
+      ],
+      "actions": [
+        "generer"
+      ]
+    },
+    {
+      "module": "PageAnalytique.tsx",
+      "lines": 269,
+      "handlers": 4,
+      "endpoints": [
+        "/api/analytique"
+      ],
+      "actions": [
+        "analyse_ia",
+        "rapport_mensuel_whatsapp"
+      ]
+    },
+    {
+      "module": "PageAnnuaire.tsx",
+      "lines": 216,
+      "handlers": 10,
+      "endpoints": [
+        "/api/annuaire",
+        "/api/chat"
+      ],
+      "actions": [
+        "creer_contact",
+        "creer_conversation",
+        "definir_montant",
+        "demander_mise_en_relation",
+        "marquer_commission_payee",
+        "supprimer_contact",
+        "valider_mise_en_relation"
+      ]
+    },
+    {
+      "module": "PageCRM.tsx",
+      "lines": 222,
+      "handlers": 15,
+      "endpoints": [
+        "/api/crm"
+      ],
+      "actions": [
+        "creer",
+        "envoyer_email",
+        "envoyer_whatsapp",
+        "generer_message_ia",
+        "modifier",
+        "supprimer"
+      ]
+    },
+    {
+      "module": "PageCartes.tsx",
+      "lines": 345,
+      "handlers": 14,
+      "endpoints": [
+        "/api/cartes"
+      ],
+      "actions": [
+        "analyser_ia",
+        "approuver_transaction",
+        "create",
+        "create_budget",
+        "delete",
+        "toggle"
+      ]
+    },
+    {
+      "module": "PageChat.tsx",
+      "lines": 612,
+      "handlers": 36,
+      "endpoints": [
+        "/api/chat",
+        "/api/stock"
+      ],
+      "actions": [
+        "contexte",
+        "creer_action",
+        "creer_conversation",
+        "creer_groupe",
+        "envoyer_message",
+        "lien_fichier",
+        "marquer_lu",
+        "participants",
+        "rechercher",
+        "resume_conversation",
+        "suggestion_reponse",
+        "supprimer_conversation",
+        "verifier_inactivite"
+      ]
+    },
+    {
+      "module": "PageClients.tsx",
+      "lines": 310,
+      "handlers": 14,
+      "endpoints": [
+        "/api/clients"
+      ],
+      "actions": [
+        "creer",
+        "envoyer_email",
+        "inviter_portail",
+        "modifier",
+        "toggle_vip"
+      ]
+    },
+    {
+      "module": "PageClubAffaires.tsx",
+      "lines": 598,
+      "handlers": 27,
+      "endpoints": [
+        "/api/chat",
+        "/api/club",
+        "/api/club-deals",
+        "/api/club-observateur",
+        "/api/club-paiement",
+        "/api/contrats",
+        "/api/evenements"
+      ],
+      "actions": [
+        "candidature",
+        "confirmer_virement_iban",
+        "creer_coinvestissement",
+        "creer_conversation",
+        "envoyer",
+        "ia_match"
+      ]
+    },
+    {
+      "module": "PageCompta.tsx",
+      "lines": 173,
+      "handlers": 4,
+      "endpoints": [
+        "/api/factures",
+        "/api/notefrais",
+        "/api/wallet"
+      ],
+      "actions": []
+    },
+    {
+      "module": "PageConversationsWhatsapp.tsx",
+      "lines": 193,
+      "handlers": 5,
+      "endpoints": [
+        "/api/conversations-whatsapp"
+      ],
+      "actions": [
+        "envoyer",
+        "reactiver_ia",
+        "supprimer_conversation",
+        "supprimer_message"
+      ]
+    },
+    {
+      "module": "PageDeals.tsx",
+      "lines": 311,
+      "handlers": 26,
+      "endpoints": [
+        "/api/deals",
+        "/api/devis"
+      ],
+      "actions": [
+        "ajouter_timeline",
+        "creer",
+        "envoyer_relance",
+        "modifier",
+        "relance_ia"
+      ]
+    },
+    {
+      "module": "PageDeploiementTenant.tsx",
+      "lines": 477,
+      "handlers": 23,
+      "endpoints": [
+        "/api/deploiement"
+      ],
+      "actions": [
+        "alerte_inactifs",
+        "demande_revendeur",
+        "generer_upsell",
+        "provisioner_tenant",
+        "rapport_mensuel",
+        "scoring_churn"
+      ]
+    },
+    {
+      "module": "PageDevis.tsx",
+      "lines": 482,
+      "handlers": 26,
+      "endpoints": [
+        "/api/branding",
+        "/api/devis",
+        "/api/devis/notify",
+        "/api/factures",
+        "/api/produits-catalogue",
+        "/api/services-catalogue",
+        "/api/whoami"
+      ],
+      "actions": [
+        "creer"
+      ]
+    },
+    {
+      "module": "PageEquipe.tsx",
+      "lines": 1687,
+      "handlers": 83,
+      "endpoints": [
+        "/api/absences",
+        "/api/chat",
+        "/api/contrats",
+        "/api/equipe",
+        "/api/equipe/route",
+        "/api/pulse-bienetre",
+        "/api/recrutement",
+        "/api/whoami"
+      ],
+      "actions": [
+        "ajouter_evaluation",
+        "ajouter_formation",
+        "ajouter_objectif",
+        "ajouter_obligation",
+        "ajouter_promotion",
+        "analyse_ia",
+        "apercu_registre_personnel",
+        "corriger_pointage",
+        "creer",
+        "creer_conversation",
+        "creer_offre",
+        "declarer",
+        "deplacer_etape",
+        "envoyer",
+        "envoyer_contrat_whatsapp",
+        "envoyer_document",
+        "envoyer_rapport_rh",
+        "generer",
+        "generer_contrat",
+        "generer_duer",
+        "generer_fiche_paie",
+        "generer_obligations_ia",
+        "lier_employe",
+        "maj_formation",
+        "maj_objectif",
+        "maj_obligation",
+        "message_groupe",
+        "modifier",
+        "planifier_entretien",
+        "repondre_rh",
+        "revoquer_acces",
+        "supprimer",
+        "supprimer_document",
+        "supprimer_objectif",
+        "supprimer_obligation",
+        "toggle_onboarding",
+        "valider"
+      ]
+    },
+    {
+      "module": "PageEvenements.tsx",
+      "lines": 283,
+      "handlers": 15,
+      "endpoints": [
+        "/api/evenements"
+      ],
+      "actions": [
+        "analyse_roi",
+        "checkin",
+        "create",
+        "inscrire",
+        "inviter_reseau",
+        "rappels"
+      ]
+    },
+    {
+      "module": "PageFacturation.tsx",
+      "lines": 308,
+      "handlers": 11,
+      "endpoints": [
+        "/api/clients",
+        "/api/factures",
+        "/api/marges-cibles",
+        "/api/services-catalogue"
+      ],
+      "actions": [
+        "avoir",
+        "creer",
+        "definir",
+        "envoyer_paiement",
+        "marquer_payee",
+        "relancer"
+      ]
+    },
+    {
+      "module": "PageFormation.tsx",
+      "lines": 251,
+      "handlers": 20,
+      "endpoints": [
+        "/api/equipe"
+      ],
+      "actions": [
+        "ajouter_formation",
+        "maj_formation"
+      ]
+    },
+    {
+      "module": "PageFournisseurs.tsx",
+      "lines": 140,
+      "handlers": 6,
+      "endpoints": [
+        "/api/fournisseurs"
+      ],
+      "actions": [
+        "supprimer"
+      ]
+    },
+    {
+      "module": "PageInvestissement.tsx",
+      "lines": 272,
+      "handlers": 15,
+      "endpoints": [
+        "/api/charges",
+        "/api/fournisseurs",
+        "/api/investissement"
+      ],
+      "actions": [
+        "commander",
+        "creer",
+        "generer",
+        "supprimer"
+      ]
+    },
+    {
+      "module": "PageMultiSocietes.tsx",
+      "lines": 291,
+      "handlers": 12,
+      "endpoints": [
+        "/api/multi-societes"
+      ],
+      "actions": [
+        "create_company",
+        "delete_company",
+        "intercompany_transfer"
+      ]
+    },
+    {
+      "module": "PageNoteFrais.tsx",
+      "lines": 540,
+      "handlers": 14,
+      "endpoints": [
+        "/api/justificatif",
+        "/api/notefrais",
+        "/api/ocr"
+      ],
+      "actions": [
+        "budgets",
+        "create",
+        "update"
+      ]
+    },
+    {
+      "module": "PageNotifications.tsx",
+      "lines": 200,
+      "handlers": 9,
+      "endpoints": [
+        "/api/notifications"
+      ],
+      "actions": [
+        "digest_quotidien",
+        "marquer_lu",
+        "supprimer",
+        "traiter",
+        "update_preference"
+      ]
+    },
+    {
+      "module": "PageOverview.tsx",
+      "lines": 276,
+      "handlers": 7,
+      "endpoints": [
+        "/api/clients",
+        "/api/deals",
+        "/api/devis",
+        "/api/factures",
+        "/api/ia",
+        "/api/partenaires",
+        "/api/tresorerie",
+        "/api/wallet"
+      ],
+      "actions": []
+    },
+    {
+      "module": "PagePartenaires.tsx",
+      "lines": 568,
+      "handlers": 31,
+      "endpoints": [
+        "/api/partenaires"
+      ],
+      "actions": [
+        "ajouter_document",
+        "ajouter_lead",
+        "analyse_ia",
+        "creer",
+        "envoyer_email",
+        "envoyer_message",
+        "generer_contrat_pdf",
+        "inviter_portail",
+        "modifier_lead",
+        "payer_commission"
+      ]
+    },
+    {
+      "module": "PagePlanning.tsx",
+      "lines": 715,
+      "handlers": 39,
+      "endpoints": [
+        "/api/absences",
+        "/api/biens",
+        "/api/equipe",
+        "/api/feuilles-heures",
+        "/api/planning-missions",
+        "/api/position",
+        "/api/signalements"
+      ],
+      "actions": [
+        "affecter",
+        "confirmer_declaration_employeur",
+        "creer",
+        "declarer",
+        "desactiver",
+        "email_comptable",
+        "envoyer_cabinet",
+        "modifier_statut",
+        "remplacer",
+        "resoudre",
+        "retirer_collaborateur",
+        "suggerer_collaborateurs",
+        "supprimer",
+        "valider"
+      ]
+    },
+    {
+      "module": "PageProspection.tsx",
+      "lines": 584,
+      "handlers": 16,
+      "endpoints": [
+        "/api/crm",
+        "/api/entreprises-recherche",
+        "/api/prospection",
+        "/api/relance"
+      ],
+      "actions": [
+        "call",
+        "creer",
+        "enrichir_lead",
+        "envoyer_email",
+        "envoyer_whatsapp",
+        "generer_sequence",
+        "relance_sequence"
+      ]
+    },
+    {
+      "module": "PageRevendeur.tsx",
+      "lines": 209,
+      "handlers": 5,
+      "endpoints": [
+        "/api/revendeur"
+      ],
+      "actions": [
+        "creer_client",
+        "maj_marque",
+        "statut_client"
+      ]
+    },
+    {
+      "module": "PageScoring.tsx",
+      "lines": 394,
+      "handlers": 21,
+      "endpoints": [
+        "/api/scoring"
+      ],
+      "actions": [
+        "Atteindre 50+ avis Google pour maximiser la visibilité",
+        "Collecter le NPS mensuellement pour mesurer l",
+        "Envoyer des demandes d",
+        "Répondre aux avis négatifs avec l",
+        "ajouter_avis",
+        "ajouter_csat",
+        "ajouter_nps",
+        "analyse_concurrentielle",
+        "demander_avis_whatsapp",
+        "rapport_reputation_whatsapp",
+        "repondre_ia"
+      ]
+    },
+    {
+      "module": "PageServices.tsx",
+      "lines": 302,
+      "handlers": 16,
+      "endpoints": [
+        "/api/produits-catalogue",
+        "/api/services-catalogue",
+        "/api/stock"
+      ],
+      "actions": [
+        "creer",
+        "creer_service",
+        "modifier",
+        "supprimer",
+        "supprimer_service"
+      ]
+    },
+    {
+      "module": "PageSettings.tsx",
+      "lines": 1230,
+      "handlers": 63,
+      "endpoints": [
+        "/api/2fa",
+        "/api/branding",
+        "/api/change-password",
+        "/api/create-checkout",
+        "/api/create-checkout-flutterwave",
+        "/api/domaine",
+        "/api/equipe",
+        "/api/ia-config",
+        "/api/integrations",
+        "/api/notifications",
+        "/api/paiements-historique",
+        "/api/profil-entreprise",
+        "/api/rgpd",
+        "/api/secteur",
+        "/api/sessions",
+        "/api/tenant-info",
+        "/api/tickets",
+        "/api/whatsapp-config",
+        "/api/whoami"
+      ],
+      "actions": [
+        "ajouter",
+        "changer",
+        "creer",
+        "demander",
+        "desactiver",
+        "envoyer_code",
+        "exporter",
+        "generer_codes_secours",
+        "maj_couleurs",
+        "modifier",
+        "modifier_terme",
+        "retirer",
+        "revoquer",
+        "revoquer_toutes_sauf_actuelle",
+        "sauvegarder",
+        "supprimer",
+        "supprimer_compte",
+        "update_preference",
+        "upload_logo",
+        "verifier_code",
+        "verifier_donnees",
+        "verifier_siret"
+      ]
+    },
+    {
+      "module": "PageSignatures.tsx",
+      "lines": 270,
+      "handlers": 22,
+      "endpoints": [
+        "/api/contrats"
+      ],
+      "actions": [
+        "annuler",
+        "creer_modele",
+        "dupliquer_modele",
+        "envoyer",
+        "generer",
+        "supprimer_modele"
+      ]
+    },
+    {
+      "module": "PageStock.tsx",
+      "lines": 395,
+      "handlers": 19,
+      "endpoints": [
+        "/api/stock"
+      ],
+      "actions": [
+        "analyse_ia",
+        "mouvement"
+      ]
+    },
+    {
+      "module": "PageTresorerie.tsx",
+      "lines": 535,
+      "handlers": 11,
+      "endpoints": [
+        "/api/tresorerie"
+      ],
+      "actions": [
+        "ajouter_ligne_manuelle",
+        "alerte_critique_whatsapp",
+        "alerte_intelligente",
+        "analyse_ia",
+        "rapport_email",
+        "rapport_hebdo",
+        "scoring_clients",
+        "set_parametres"
+      ]
+    },
+    {
+      "module": "PageWallet.tsx",
+      "lines": 462,
+      "handlers": 17,
+      "endpoints": [
+        "/api/devis",
+        "/api/equipe",
+        "/api/factures",
+        "/api/wallet",
+        "/api/wallet-objectifs"
+      ],
+      "actions": [
+        "archiver",
+        "creer",
+        "definir_seuil",
+        "encaisser",
+        "marquer_vire",
+        "payer"
+      ]
+    },
+    {
+      "module": "PageWalletMembres.tsx",
+      "lines": 271,
+      "handlers": 11,
+      "endpoints": [
+        "/api/wallet-membres"
+      ],
+      "actions": [
+        "alertes_expiration",
+        "analyse_churn",
+        "rapport_mrr"
+      ]
+    }
+  ],
+  "apiRoutes": [
+    {
+      "file": "app/api/2fa/route.ts",
+      "methods": [
+        "POST"
+      ],
+      "actions": [
+        "desactiver",
+        "envoyer_code",
+        "generer_codes_secours",
+        "verifier_code",
+        "verifier_code_secours"
+      ]
+    },
+    {
+      "file": "app/api/abonnes/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "changer_plan",
+        "creer",
+        "envoyer_email",
+        "envoyer_groupe",
+        "reactiver",
+        "relance_ia",
+        "supprimer",
+        "suspendre",
+        "verifier_solvabilite"
+      ]
+    },
+    {
+      "file": "app/api/absences/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "confirmer_declaration_employeur",
+        "declarer",
+        "valider",
+        "valider_responsable"
+      ]
+    },
+    {
+      "file": "app/api/ajouter-societe/route.ts",
+      "methods": [
+        "POST"
+      ],
+      "actions": []
+    },
+    {
+      "file": "app/api/analytique/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "analyse_ia",
+        "rapport_mensuel_whatsapp"
+      ]
+    },
+    {
+      "file": "app/api/annuaire/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "contacts",
+        "creer_contact",
+        "deals",
+        "definir_montant",
+        "demander_mise_en_relation",
+        "marquer_commission_payee",
+        "supprimer_contact",
+        "valider_mise_en_relation"
+      ]
+    },
+    {
+      "file": "app/api/api-xyra/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "all",
+        "create_key",
+        "create_webhook",
+        "expliquer_erreur",
+        "log_appel",
+        "revoquer_key",
+        "tester_webhook",
+        "toggle_webhook"
+      ]
+    },
+    {
+      "file": "app/api/biens/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "creer",
+        "desactiver",
+        "modifier",
+        "nouveau_qr",
+        "scan"
+      ]
+    },
+    {
+      "file": "app/api/boutique/route.ts",
+      "methods": [
+        "GET"
+      ],
+      "actions": [
+        "liste"
+      ]
+    },
+    {
+      "file": "app/api/branding/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "maj_couleurs",
+        "upload_logo"
+      ]
+    },
+    {
+      "file": "app/api/brief-ia/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": []
+    },
+    {
+      "file": "app/api/cartes/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "ajouter_transaction",
+        "analyser_ia",
+        "approuver_transaction",
+        "budgets",
+        "cartes",
+        "create",
+        "create_budget",
+        "delete",
+        "en_attente",
+        "toggle",
+        "transactions",
+        "transactions_all",
+        "update_solde"
+      ]
+    },
+    {
+      "file": "app/api/change-password/route.ts",
+      "methods": [
+        "POST"
+      ],
+      "actions": []
+    },
+    {
+      "file": "app/api/changer-societe/route.ts",
+      "methods": [
+        "POST"
+      ],
+      "actions": []
+    },
+    {
+      "file": "app/api/charges/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "creer",
+        "modifier",
+        "supprimer"
+      ]
+    },
+    {
+      "file": "app/api/chat/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "ajouter_participant",
+        "categoriser",
+        "contexte",
+        "creer_action",
+        "creer_conversation",
+        "creer_groupe",
+        "envoyer_message",
+        "lien_fichier",
+        "marquer_lu",
+        "mes_conversations",
+        "participants",
+        "recevoir_message",
+        "rechercher",
+        "resume_conversation",
+        "retirer_participant",
+        "suggestion_reponse",
+        "supprimer_conversation",
+        "verifier_inactivite"
+      ]
+    },
+    {
+      "file": "app/api/clients/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "creer",
+        "envoyer_email",
+        "envoyer_whatsapp",
+        "inviter_portail",
+        "modifier",
+        "supprimer",
+        "toggle_vip"
+      ]
+    },
+    {
+      "file": "app/api/club/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "candidature",
+        "candidatures",
+        "coinvestissements",
+        "contenu",
+        "creer_coinvestissement",
+        "ia_match",
+        "maj_score",
+        "membres",
+        "participer_coinvestissement",
+        "planifier_meeting",
+        "rejeter_candidature",
+        "speed_meetings",
+        "valider_candidature"
+      ]
+    },
+    {
+      "file": "app/api/club-connect/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "connecter"
+      ]
+    },
+    {
+      "file": "app/api/club-deals/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "accepter",
+        "livrer",
+        "payer",
+        "proposer",
+        "refuser",
+        "valider"
+      ]
+    },
+    {
+      "file": "app/api/club-document/route.ts",
+      "methods": [
+        "POST"
+      ],
+      "actions": []
+    },
+    {
+      "file": "app/api/club-espace/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "accueil",
+        "bilan",
+        "classement",
+        "epingler_publication",
+        "fermer_demande",
+        "maj_profil",
+        "places",
+        "plan_expansion",
+        "proposer_avantage",
+        "publier",
+        "publier_demande",
+        "retirer_avantage",
+        "retirer_publication"
+      ]
+    },
+    {
+      "file": "app/api/club-messages/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "envoyer",
+        "lien_document",
+        "modifier",
+        "ouvrir",
+        "ouvrir_litige",
+        "supprimer"
+      ]
+    },
+    {
+      "file": "app/api/club-observateur/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "inscrire_evenement"
+      ]
+    },
+    {
+      "file": "app/api/club-paiement/route.ts",
+      "methods": [
+        "POST"
+      ],
+      "actions": [
+        "confirmer_virement_iban"
+      ]
+    },
+    {
+      "file": "app/api/commandes/route.ts",
+      "methods": [
+        "POST"
+      ],
+      "actions": []
+    },
+    {
+      "file": "app/api/config-status/route.ts",
+      "methods": [
+        "GET"
+      ],
+      "actions": []
+    },
+    {
+      "file": "app/api/contrats/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "annuler",
+        "contrats",
+        "creer_modele",
+        "dupliquer_modele",
+        "envoyer",
+        "generer",
+        "modeles",
+        "modifier_modele",
+        "pdf",
+        "signer",
+        "supprimer_modele",
+        "verifier_code"
+      ]
+    },
+    {
+      "file": "app/api/conversations-whatsapp/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "envoyer",
+        "reactiver_ia",
+        "supprimer_conversation",
+        "supprimer_message"
+      ]
+    },
+    {
+      "file": "app/api/create-checkout/route.ts",
+      "methods": [
+        "POST"
+      ],
+      "actions": []
+    },
+    {
+      "file": "app/api/create-checkout-flutterwave/route.ts",
+      "methods": [
+        "POST"
+      ],
+      "actions": []
+    },
+    {
+      "file": "app/api/crm/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "creer",
+        "envoyer_email",
+        "envoyer_whatsapp",
+        "generer_message_ia",
+        "modifier",
+        "supprimer"
+      ]
+    },
+    {
+      "file": "app/api/cron/quotidien/route.ts",
+      "methods": [
+        "GET"
+      ],
+      "actions": []
+    },
+    {
+      "file": "app/api/deals/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "ajouter_timeline",
+        "creer",
+        "envoyer_relance",
+        "modifier",
+        "relance_ia",
+        "set_objectif",
+        "supprimer"
+      ]
+    },
+    {
+      "file": "app/api/deploiement/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "alerte_inactifs",
+        "commission_deal",
+        "dashboard",
+        "demande_revendeur",
+        "generer_upsell",
+        "health_scores",
+        "provisioner_tenant",
+        "rapport_mensuel",
+        "revendeurs",
+        "scoring_churn"
+      ]
+    },
+    {
+      "file": "app/api/devis/notify/route.ts",
+      "methods": [
+        "POST"
+      ],
+      "actions": []
+    },
+    {
+      "file": "app/api/devis/refuser/route.ts",
+      "methods": [
+        "POST"
+      ],
+      "actions": []
+    },
+    {
+      "file": "app/api/devis/route.ts",
+      "methods": [
+        "POST",
+        "PATCH",
+        "DELETE",
+        "GET"
+      ],
+      "actions": [
+        "list",
+        "public"
+      ]
+    },
+    {
+      "file": "app/api/devis/signer/route.ts",
+      "methods": [
+        "POST"
+      ],
+      "actions": []
+    },
+    {
+      "file": "app/api/domaine/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "demander"
+      ]
+    },
+    {
+      "file": "app/api/email-entrant/route.ts",
+      "methods": [
+        "POST"
+      ],
+      "actions": []
+    },
+    {
+      "file": "app/api/entreprises-recherche/route.ts",
+      "methods": [
+        "GET"
+      ],
+      "actions": []
+    },
+    {
+      "file": "app/api/equipe/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "ajouter_evaluation",
+        "ajouter_formation",
+        "ajouter_objectif",
+        "ajouter_obligation",
+        "ajouter_promotion",
+        "analyse_ia",
+        "apercu_registre_personnel",
+        "corriger_pointage",
+        "creer",
+        "demander_acompte",
+        "document_url",
+        "envoyer_contrat_whatsapp",
+        "envoyer_document",
+        "envoyer_rapport_rh",
+        "export_paie",
+        "generer_contrat",
+        "generer_duer",
+        "generer_fiche_paie",
+        "generer_obligations_ia",
+        "info_entreprise",
+        "inviter_espace",
+        "maj_formation",
+        "maj_objectif",
+        "maj_obligation",
+        "mes_acomptes",
+        "mes_formations",
+        "message_groupe",
+        "modifier",
+        "planifier_entretien",
+        "refuser_acompte",
+        "refuser_conge",
+        "rentabilite",
+        "revoquer_acces",
+        "supprimer",
+        "supprimer_document",
+        "supprimer_objectif",
+        "supprimer_obligation",
+        "toggle_onboarding",
+        "valider_acompte",
+        "valider_conge"
+      ]
+    },
+    {
+      "file": "app/api/erreurs-systeme/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "creer",
+        "resoudre"
+      ]
+    },
+    {
+      "file": "app/api/espace-client/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "contrat_pdf",
+        "demande_devis",
+        "donnees",
+        "facture_pdf"
+      ]
+    },
+    {
+      "file": "app/api/evenements/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "analyse_roi",
+        "checkin",
+        "create",
+        "inscrire",
+        "inscrits",
+        "inviter_reseau",
+        "list",
+        "rappels"
+      ]
+    },
+    {
+      "file": "app/api/factures/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "avoir",
+        "creer",
+        "envoyer_paiement",
+        "list",
+        "marquer_payee",
+        "pdf",
+        "relancer"
+      ]
+    },
+    {
+      "file": "app/api/feuilles-heures/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "email_comptable",
+        "envoyer_cabinet",
+        "signer",
+        "valider"
+      ]
+    },
+    {
+      "file": "app/api/finaliser-inscription/route.ts",
+      "methods": [
+        "POST"
+      ],
+      "actions": []
+    },
+    {
+      "file": "app/api/flutterwave-webhook/route.ts",
+      "methods": [
+        "POST"
+      ],
+      "actions": []
+    },
+    {
+      "file": "app/api/fournisseurs/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "commander",
+        "creer",
+        "modifier",
+        "supprimer"
+      ]
+    },
+    {
+      "file": "app/api/generer-secteur/route.ts",
+      "methods": [
+        "POST"
+      ],
+      "actions": []
+    },
+    {
+      "file": "app/api/get-secteur/route.ts",
+      "methods": [
+        "GET"
+      ],
+      "actions": []
+    },
+    {
+      "file": "app/api/ia/route.ts",
+      "methods": [
+        "POST"
+      ],
+      "actions": []
+    },
+    {
+      "file": "app/api/ia-config/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "retirer",
+        "sauvegarder"
+      ]
+    },
+    {
+      "file": "app/api/impersonate/route.ts",
+      "methods": [
+        "POST"
+      ],
+      "actions": []
+    },
+    {
+      "file": "app/api/integrations/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "ajouter",
+        "retirer"
+      ]
+    },
+    {
+      "file": "app/api/investissement/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "generer",
+        "rejeter",
+        "valider"
+      ]
+    },
+    {
+      "file": "app/api/justificatif/route.ts",
+      "methods": [
+        "GET"
+      ],
+      "actions": []
+    },
+    {
+      "file": "app/api/marges-cibles/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "definir"
+      ]
+    },
+    {
+      "file": "app/api/mes-societes/route.ts",
+      "methods": [
+        "GET"
+      ],
+      "actions": []
+    },
+    {
+      "file": "app/api/moderer-tenant/route.ts",
+      "methods": [
+        "POST"
+      ],
+      "actions": [
+        "activer",
+        "bannir",
+        "reactiver",
+        "supprimer",
+        "suspendre"
+      ]
+    },
+    {
+      "file": "app/api/multi-societes/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "access",
+        "consolidee",
+        "create_company",
+        "delete_company",
+        "intercompany_transfer",
+        "list",
+        "remove_access",
+        "set_access",
+        "transfers",
+        "update_company"
+      ]
+    },
+    {
+      "file": "app/api/notefrais/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "budgets",
+        "create",
+        "update"
+      ]
+    },
+    {
+      "file": "app/api/notifications/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "declencher",
+        "digest_quotidien",
+        "marquer_lu",
+        "push_whatsapp",
+        "supprimer",
+        "traiter",
+        "update_preference"
+      ]
+    },
+    {
+      "file": "app/api/ocr/route.ts",
+      "methods": [
+        "POST"
+      ],
+      "actions": []
+    },
+    {
+      "file": "app/api/paiements-historique/route.ts",
+      "methods": [
+        "GET"
+      ],
+      "actions": []
+    },
+    {
+      "file": "app/api/partenaires/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "ajouter_document",
+        "ajouter_lead",
+        "analyse_ia",
+        "creer",
+        "envoyer_email",
+        "envoyer_message",
+        "generer_contrat_pdf",
+        "inviter_portail",
+        "modifier",
+        "modifier_lead",
+        "payer_commission",
+        "supprimer"
+      ]
+    },
+    {
+      "file": "app/api/planning-missions/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "affecter",
+        "creer",
+        "envoyer_rappel",
+        "modifier_statut",
+        "presence_collaborateur",
+        "rejoindre_liste_attente",
+        "remplacer",
+        "retirer_collaborateur",
+        "suggerer_collaborateurs",
+        "supprimer"
+      ]
+    },
+    {
+      "file": "app/api/pointage/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "arrivee",
+        "depart"
+      ]
+    },
+    {
+      "file": "app/api/position/route.ts",
+      "methods": [
+        "POST",
+        "GET"
+      ],
+      "actions": []
+    },
+    {
+      "file": "app/api/produits-catalogue/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "creer",
+        "liste",
+        "lookup_barcode",
+        "modifier",
+        "supprimer"
+      ]
+    },
+    {
+      "file": "app/api/profil-entreprise/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "sauvegarder",
+        "verifier_siret"
+      ]
+    },
+    {
+      "file": "app/api/prospection/route.ts",
+      "methods": [
+        "POST",
+        "GET"
+      ],
+      "actions": [
+        "assistants",
+        "call",
+        "calls",
+        "enrichir_lead",
+        "quota_lea",
+        "signal_ajouter_crm",
+        "signal_ignorer",
+        "signaux"
+      ]
+    },
+    {
+      "file": "app/api/pulse-bienetre/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "aggregate",
+        "moi",
+        "repondre",
+        "repondre_rh"
+      ]
+    },
+    {
+      "file": "app/api/recrutement/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "creer_offre",
+        "cv_url",
+        "deplacer_etape",
+        "fermer_offre",
+        "lier_employe",
+        "noter_candidature",
+        "public_offres",
+        "rouvrir_offre",
+        "slug"
+      ]
+    },
+    {
+      "file": "app/api/registration-intent/route.ts",
+      "methods": [
+        "POST"
+      ],
+      "actions": []
+    },
+    {
+      "file": "app/api/relance/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "generer_sequence",
+        "relance_sequence",
+        "traiter_envois_dus"
+      ]
+    },
+    {
+      "file": "app/api/rendez-vous/disponibilites/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "creer",
+        "supprimer"
+      ]
+    },
+    {
+      "file": "app/api/rendez-vous/meetings/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "annuler",
+        "proposer",
+        "repondre"
+      ]
+    },
+    {
+      "file": "app/api/rendez-vous/types/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "creer",
+        "modifier",
+        "supprimer"
+      ]
+    },
+    {
+      "file": "app/api/reservation-publique/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": []
+    },
+    {
+      "file": "app/api/revendeur/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "creer_client",
+        "dashboard",
+        "maj_marque",
+        "statut_client"
+      ]
+    },
+    {
+      "file": "app/api/rgpd/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "exporter",
+        "supprimer_compte"
+      ]
+    },
+    {
+      "file": "app/api/save-secteur/route.ts",
+      "methods": [
+        "POST"
+      ],
+      "actions": []
+    },
+    {
+      "file": "app/api/scoring/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "ajouter_avis",
+        "ajouter_csat",
+        "ajouter_nps",
+        "analyse_concurrentielle",
+        "demander_avis_whatsapp",
+        "rapport_reputation_whatsapp",
+        "repondre_ia"
+      ]
+    },
+    {
+      "file": "app/api/secteur/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "changer",
+        "modifier_terme",
+        "reinitialiser_termes",
+        "verifier_donnees"
+      ]
+    },
+    {
+      "file": "app/api/send-email/route.ts",
+      "methods": [
+        "POST"
+      ],
+      "actions": []
+    },
+    {
+      "file": "app/api/services-catalogue/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "catalogue",
+        "creer_package",
+        "creer_service",
+        "modifier_service",
+        "packages",
+        "stats",
+        "supprimer_package",
+        "supprimer_service"
+      ]
+    },
+    {
+      "file": "app/api/session/route.ts",
+      "methods": [
+        "POST",
+        "DELETE"
+      ],
+      "actions": []
+    },
+    {
+      "file": "app/api/sessions/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "creer",
+        "revoquer",
+        "revoquer_toutes_sauf_actuelle"
+      ]
+    },
+    {
+      "file": "app/api/signalements/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "ajouter_destinataire",
+        "creer",
+        "marquer_vu",
+        "resoudre"
+      ]
+    },
+    {
+      "file": "app/api/sms-entrant/route.ts",
+      "methods": [
+        "POST",
+        "GET"
+      ],
+      "actions": []
+    },
+    {
+      "file": "app/api/stock/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "analyse_ia",
+        "creer",
+        "generer_commande_pdf",
+        "modifier",
+        "mouvement",
+        "rapport_mensuel",
+        "supprimer",
+        "transfert"
+      ]
+    },
+    {
+      "file": "app/api/stripe-webhook/route.ts",
+      "methods": [
+        "POST"
+      ],
+      "actions": []
+    },
+    {
+      "file": "app/api/tenant-info/route.ts",
+      "methods": [
+        "GET"
+      ],
+      "actions": []
+    },
+    {
+      "file": "app/api/tickets/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "creer",
+        "repondre"
+      ]
+    },
+    {
+      "file": "app/api/tresorerie/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "ajouter_ligne_manuelle",
+        "alerte_critique_whatsapp",
+        "alerte_intelligente",
+        "analyse_ia",
+        "rapport_email",
+        "rapport_hebdo",
+        "scoring_clients",
+        "set_parametres"
+      ]
+    },
+    {
+      "file": "app/api/trial-ending/route.ts",
+      "methods": [
+        "POST"
+      ],
+      "actions": []
+    },
+    {
+      "file": "app/api/wallet/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "definir_seuil",
+        "encaisser",
+        "list",
+        "marquer_vire",
+        "parametres",
+        "payer"
+      ]
+    },
+    {
+      "file": "app/api/wallet-ibans/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "ajouter",
+        "supprimer"
+      ]
+    },
+    {
+      "file": "app/api/wallet-membres/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "alertes_expiration",
+        "analyse_churn",
+        "downgrade",
+        "historique",
+        "membres",
+        "rapport_mrr",
+        "reactiver",
+        "suspendre",
+        "upgrade"
+      ]
+    },
+    {
+      "file": "app/api/wallet-objectifs/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": [
+        "archiver",
+        "creer",
+        "modifier"
+      ]
+    },
+    {
+      "file": "app/api/webhook/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": []
+    },
+    {
+      "file": "app/api/whatsapp-config/route.ts",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "actions": []
+    },
+    {
+      "file": "app/api/whatsapp-diagnostic/route.ts",
+      "methods": [
+        "GET"
+      ],
+      "actions": []
+    },
+    {
+      "file": "app/api/whoami/route.ts",
+      "methods": [
+        "GET"
+      ],
+      "actions": []
+    }
+  ],
+  "pages": [
+    "app/admin/login/page.tsx",
+    "app/admin/page.tsx",
+    "app/api/paiement/page.tsx",
+    "app/b/[token]/page.tsx",
+    "app/boutique/[slug]/page.tsx",
+    "app/carrieres/[slug]/page.tsx",
+    "app/club/a-propos/page.tsx",
+    "app/club/bienvenue/page.tsx",
+    "app/club/connexion/page.tsx",
+    "app/club/espace/page.tsx",
+    "app/club/le-club/page.tsx",
+    "app/club/page.tsx",
+    "app/club/rejoindre/page.tsx",
+    "app/dashboard/page.tsx",
+    "app/demande/page.tsx",
+    "app/demo/page.tsx",
+    "app/devis/[reference]/page.tsx",
+    "app/espace-client/page.tsx",
+    "app/espace-equipe/page.tsx",
+    "app/espace-partenaire/page.tsx",
+    "app/inscription/page.tsx",
+    "app/login/page.tsx",
+    "app/marketplace/page.tsx",
+    "app/mon-espace/page.tsx",
+    "app/page.tsx",
+    "app/portail/page.tsx",
+    "app/pricing/page.tsx",
+    "app/prospection/page.tsx",
+    "app/reseau/page.tsx",
+    "app/reserver/page.tsx",
+    "app/reset-password/page.tsx",
+    "app/signature/[token]/page.tsx"
+  ],
+  "counts": {
+    "modules": 36,
+    "handlers": 689,
+    "apiRoutes": 107,
+    "pages": 32
+  }
+}

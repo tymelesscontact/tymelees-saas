@@ -79,7 +79,8 @@ export default function LoginPage() {
           setAttente2FA(true);
           await fetch('/api/2fa', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'envoyer_code' }) });
         } else {
-          await fetch('/api/sessions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'creer', userId }) });
+          const session = await fetch('/api/sessions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'creer', userId }) });
+          if (!session.ok) throw new Error('Creation de session impossible');
           window.location.replace(cible);
         }
       }
@@ -97,7 +98,8 @@ export default function LoginPage() {
       const res = await fetch('/api/2fa', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, code: code2FA }) });
       const data = await res.json();
       if (data.success) {
-        await fetch('/api/sessions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'creer', userId: userId2FA }) });
+        const session = await fetch('/api/sessions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'creer', userId: userId2FA }) });
+        if (!session.ok) throw new Error('Creation de session impossible');
         window.location.replace(destination2FA);
       } else {
         setError(data.error || "Code incorrect");

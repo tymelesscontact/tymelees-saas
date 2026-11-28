@@ -151,7 +151,7 @@ export async function proxy(req: NextRequest) {
       process.env.NEXT_PUBLIC_SUPABASE_URL!,
       process.env.SUPABASE_SERVICE_ROLE_KEY!
     )
-    const { data: sessionActive } = await sbSessions.from('sessions_actives').select('revoquee').eq('session_token', sessionId).maybeSingle()
+    const { data: sessionActive } = await sbSessions.from('sessions_actives').select('revoquee').eq('session_token', sessionId).eq('user_id', data.user.id).maybeSingle()
     if (!sessionActive || sessionActive.revoquee) {
       return refus(loginUrl)
     }

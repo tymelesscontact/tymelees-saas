@@ -91,13 +91,14 @@ export async function POST(req: NextRequest) {
     const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'inconnue';
     const sessionToken = randomUUID();
 
-    await sb.from('sessions_actives').insert({
+    const { error } = await sb.from('sessions_actives').insert({
       tenant_id: tenantId,
       user_id: userId,
       session_token: sessionToken,
       appareil: deviceLisible(userAgent),
       ip,
     });
+    if (error) return NextResponse.json({ success: false, error: 'Impossible de creer la session' }, { status: 500 });
 
     const reponse = NextResponse.json({ success: true });
     reponse.cookies.set('session_id', sessionToken, {
