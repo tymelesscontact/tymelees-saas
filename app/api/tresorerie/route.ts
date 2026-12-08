@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { getTenantIdFromRequest, verifierAccesModule } from '../../lib/supabaseServer';
 import { alerterEntreprise } from '../../lib/rappels';
+import { sommeSolde } from '../../lib/walletValidation';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 // Service role : le tenant_id est deja verifie et impose dans chaque requete
@@ -20,6 +21,31 @@ function startOfWeek(d: Date) {
   date.setDate(date.getDate() - day + (day === 0 ? -6 : 1));
   date.setHours(0, 0, 0, 0);
   return date;
+}
+
+// Solde de tresorerie, aligne sur le Wallet (sommeSolde = meme regle que calculerSolde) :
+// - encaissements comptes nets de la commission Xyra ;
+// - un paiement sortant "a_virer" est deja engage : il est deduit du solde disponible ;
+// - une facture "payee" n'est ajoutee que si son encaissement n'est pas deja dans le Wallet
+//   (paiement Stripe -> le webhook cree une entree wallet ref = numero de facture), sinon elle
+//   etait comptee deux fois. Une facture passee "payee" a la main (virement recu hors Xyra) compte.
+const STATUTS_SOLDE = ['confirmé', 'viré', 'à_virer'];
+type TxSolde = { type: string; montant: number | string; commission?: number | string | null; statut?: string; methode?: string | null; libelle?: string | null; ref?: string | null };
+type FactureSolde = { numero?: string | null; statut?: string; montant_ttc?: number | string | null };
+function refsFacturesDansWallet(wallet: TxSolde[]): Set<string> {
+  return new Set(wallet
+    .filter(t => t.type === 'entree' && t.methode === 'stripe' && String(t.libelle || '').startsWith('Facture') && t.ref)
+    .map(t => String(t.ref)));
+}
+function calculerSoldesTresorerie(wallet: TxSolde[], factures: FactureSolde[]) {
+  const soldeWallet = sommeSolde(wallet.filter(t => STATUTS_SOLDE.includes(String(t.statut))));
+  const engage = wallet.filter(t => t.type !== 'entree' && t.statut === 'à_virer').reduce((a, t) => a + Number(t.montant || 0), 0);
+  const refs = refsFacturesDansWallet(wallet);
+  const facturesHorsWallet = factures
+    .filter(f => f.statut === 'payée' && !(f.numero && refs.has(String(f.numero))))
+    .reduce((a, f) => a + Number(f.montant_ttc || 0), 0);
+  const soldeActuel = soldeWallet + facturesHorsWallet; // disponible (engagements deduits)
+  return { soldeActuel, soldeBanque: soldeActuel + engage, engage };
 }
 
 async function askClaude(prompt: string, maxTokens = 400) {
@@ -75,19 +101,17 @@ export async function GET(req: NextRequest) {
   const montantDevisSignesNonFactures = devisSignesNonFactures.reduce((a: number, d: any) => a + Number(d.montant || 0), 0);
 
   // ── SOLDE ACTUEL ─────────────────────────────────────────
-  const entreesConfirmees = wallet.filter((t: any) => t.type === 'entree' && t.statut === 'confirmé').reduce((a: number, t: any) => a + Number(t.montant || 0), 0);
-  const sortiesVirees = wallet.filter((t: any) => t.type !== 'entree' && t.statut === 'viré').reduce((a: number, t: any) => a + Number(t.montant || 0), 0);
-  const facturesPayees = factures.filter((f: any) => f.statut === 'payée').reduce((a: number, f: any) => a + Number(f.montant_ttc || 0), 0);
-  const soldeActuel = entreesConfirmees + facturesPayees - sortiesVirees;
+  const { soldeActuel, soldeBanque, engage } = calculerSoldesTresorerie(wallet, factures);
+  const refsFacturesWallet = refsFacturesDansWallet(wallet);
 
   // ── HISTORIQUE 8 SEMAINES ─────────────────────────────────
   const now = new Date();
   const evenements: any[] = [];
   wallet.forEach((t: any) => {
-    if (t.type === 'entree' && t.statut === 'confirmé') evenements.push({ date: t.created_at, montant: Number(t.montant || 0), sens: 'entree', categorie: t.libelle?.toLowerCase().includes('airbnb') ? 'Airbnb' : t.libelle?.toLowerCase().includes('jet') || t.libelle?.toLowerCase().includes('yacht') ? 'Jet/Yacht' : t.libelle?.toLowerCase().includes('rapatri') ? 'Rapatriement' : t.type === 'commission' ? 'Partenaires' : 'Autres' });
+    if (t.type === 'entree' && t.statut === 'confirmé') evenements.push({ date: t.created_at, montant: Number(t.montant || 0) - Number(t.commission || 0), sens: 'entree', categorie: t.libelle?.toLowerCase().includes('airbnb') ? 'Airbnb' : t.libelle?.toLowerCase().includes('jet') || t.libelle?.toLowerCase().includes('yacht') ? 'Jet/Yacht' : t.libelle?.toLowerCase().includes('rapatri') ? 'Rapatriement' : t.type === 'commission' ? 'Partenaires' : 'Autres' });
     if (t.type !== 'entree' && t.statut === 'viré') evenements.push({ date: t.created_at, montant: Number(t.montant || 0), sens: 'sortie', categorie: t.type === 'commission' ? 'Commissions' : t.type === 'fournisseur' ? 'Fournisseurs' : 'Autres' });
   });
-  factures.forEach((f: any) => { if (f.statut === 'payée') evenements.push({ date: f.date_emission || f.created_at, montant: Number(f.montant_ttc || 0), sens: 'entree', categorie: 'Facturation' }); });
+  factures.forEach((f: any) => { if (f.statut === 'payée' && !(f.numero && refsFacturesWallet.has(String(f.numero)))) evenements.push({ date: f.date_emission || f.created_at, montant: Number(f.montant_ttc || 0), sens: 'entree', categorie: 'Facturation' }); });
   evenements.sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
 
   const semaines: any[] = [];
@@ -99,7 +123,9 @@ export async function GET(req: NextRequest) {
     const sorties = evts.filter(e => e.sens === 'sortie').reduce((a, e) => a + e.montant, 0);
     semaines.push({ debut: debut.toISOString().slice(0, 10), entrees, sorties, net: entrees - sorties, pred: false });
   }
-  let runningSolde = soldeActuel;
+  // L'historique retrace l'argent reellement passe (virements faits) : il part du solde en banque,
+  // pas du solde disponible (qui deduit des paiements pas encore executes).
+  let runningSolde = soldeBanque;
   for (let i = semaines.length - 1; i >= 0; i--) { semaines[i].sol = runningSolde; runningSolde -= semaines[i].net; }
 
   // ── TENDANCE & SAISONNALITÉ ───────────────────────────────
@@ -214,6 +240,8 @@ export async function GET(req: NextRequest) {
 
   return NextResponse.json({
     soldeActuel,
+    soldeBanque,
+    engage,
     semaines,
     prevRealiste,
     prevOptimiste,
@@ -327,11 +355,33 @@ Inclus : 1 chiffre clé, 1 risque, 1 priorité cette semaine. Commence par "Bonj
   // ── ALERTE CRITIQUE WHATSAPP ──────────────────────────────
   if (action === 'alerte_critique_whatsapp') {
     if (!tenantId) return NextResponse.json({ error: 'non_autorise' }, { status: 401 });
-    const { soldeActuel, seuil } = body;
+    // Le solde et le seuil sont recalcules ici, cote serveur : on ne se fie pas aux chiffres
+    // envoyes par la page. Et l'alerte part au plus une fois par 24 h, sauf si le solde a encore
+    // baisse depuis la derniere alerte -- avant, chaque ouverture de la page renvoyait le meme email.
     try {
+      const [walletR, facturesR, paramR] = await Promise.all([
+        sb.from('wallet_transactions').select('type,montant,commission,statut,methode,libelle,ref').eq('tenant_id', tenantId),
+        sb.from('factures').select('numero,statut,montant_ttc').eq('tenant_id', tenantId),
+        sb.from('tresorerie_parametres').select('*').eq('tenant_id', tenantId).limit(1).maybeSingle(),
+      ]);
+      if (walletR.error || facturesR.error) return NextResponse.json({ error: 'lecture_impossible' }, { status: 500 });
+      const soldeActuel = Math.round(calculerSoldesTresorerie(walletR.data || [], facturesR.data || []).soldeActuel);
+      const p = paramR.data as { id?: string; seuil_alerte_critique?: number | null; derniere_alerte_le?: string | null; derniere_alerte_solde?: number | null } | null;
+      const seuil = Number(p?.seuil_alerte_critique ?? 2000);
+      if (soldeActuel >= seuil) return NextResponse.json({ success: true, envoye: false, raison: 'au_dessus_du_seuil' });
+      const derniere = p?.derniere_alerte_le ? new Date(p.derniere_alerte_le).getTime() : 0;
+      const recente = Date.now() - derniere < 24 * 60 * 60 * 1000;
+      const aBaisse = p?.derniere_alerte_solde == null || soldeActuel < Number(p.derniere_alerte_solde);
+      if (recente && !aBaisse) return NextResponse.json({ success: true, envoye: false, raison: 'deja_alerte' });
+
       const canal = await alerterEntreprise(tenantId, 'Alerte trésorerie', `Xyra ALERTE TRESORERIE - Solde actuel : ${soldeActuel}€ est passe sous le seuil critique de ${seuil}€. Action requise immediatement.`);
       if (!canal) return NextResponse.json({ error: 'Aucun numero ni email configure pour ce compte (Parametres)' }, { status: 400 });
-      return NextResponse.json({ success: true, canal });
+      const trace = { derniere_alerte_le: new Date().toISOString(), derniere_alerte_solde: soldeActuel };
+      const { error: errTrace } = p?.id
+        ? await sb.from('tresorerie_parametres').update(trace).eq('id', p.id).eq('tenant_id', tenantId)
+        : await sb.from('tresorerie_parametres').insert({ seuil_alerte_bas: 5000, seuil_alerte_critique: 2000, seuil_sortie_importante: 3000, placement_seuil: 20000, ...trace, tenant_id: tenantId });
+      if (errTrace) console.error('Alerte tresorerie: trace non enregistree:', errTrace.message);
+      return NextResponse.json({ success: true, envoye: true, canal });
     } catch (e: any) {
       return NextResponse.json({ error: e.message }, { status: 500 });
     }

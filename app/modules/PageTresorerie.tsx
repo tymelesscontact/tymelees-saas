@@ -62,7 +62,7 @@ const PageTresorerie=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})
         .then(r=>r.json()).then(d=>{if(d.success&&d.alerte)setAlerteIA(d.alerte);}).catch(()=>{});
       // Alerte WhatsApp si critique
       if(data.soldeActuel<seuils.seuil_alerte_critique){
-        fetch('/api/tresorerie',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'alerte_critique_whatsapp',soldeActuel:data.soldeActuel,seuil:seuils.seuil_alerte_critique})}).catch(()=>{});
+        fetch('/api/tresorerie',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'alerte_critique_whatsapp'})}).catch(()=>{});
       }
     }
   },[data,seuils]);
@@ -152,7 +152,7 @@ const PageTresorerie=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})
         <div style={{fontSize:28,fontWeight:700,color:scoreColor}}>{scoreFinancier}</div>
         <div style={{fontSize:10,color:scoreColor}}>{scoreLabel}</div>
       </CT>
-      <CT><div style={{fontSize:9,color:C.muted,marginBottom:4}}>SOLDE ACTUEL</div><div style={{fontSize:18,fontWeight:700,color:C.gold}}>{fmt(conv(soldeActuel,"EUR",devise),devise)}</div></CT>
+      <CT><div style={{fontSize:9,color:C.muted,marginBottom:4}}>SOLDE ACTUEL</div><div style={{fontSize:18,fontWeight:700,color:C.gold}}>{fmt(conv(soldeActuel,"EUR",devise),devise)}</div>{(data?.engage||0)>0&&<div style={{fontSize:9,color:C.muted,marginTop:3}}>En banque {fmt(conv(data?.soldeBanque||0,"EUR",devise),devise)} · engagé {fmt(conv(data?.engage||0,"EUR",devise),devise)}</div>}</CT>
       <CT><div style={{fontSize:9,color:C.muted,marginBottom:4}}>SOLDE J+90</div><div style={{fontSize:18,fontWeight:700,color:soldeJ90>=soldeActuel?C.teal:C.orange}}>{fmt(conv(soldeJ90,"EUR",devise),devise)}</div></CT>
       <CT><div style={{fontSize:9,color:C.muted,marginBottom:4}}>POINT MORT/SEMAINE</div><div style={{fontSize:18,fontWeight:700,color:C.blue}}>{fmt(conv(pointMort,"EUR",devise),devise)}</div></CT>
       <CT><div style={{fontSize:9,color:C.muted,marginBottom:4}}>BFR</div><div style={{fontSize:18,fontWeight:700,color:C.purple}}>{fmt(conv(bfr,"EUR",devise),devise)}</div></CT>
