@@ -44,6 +44,60 @@ async function estOwner(req: NextRequest): Promise<boolean> {
   }
 }
 
+// Abonnes qui paient Xyra dans Stripe mais qu'aucun compte Xyra ne represente (ex. abonnement
+// cree a la main dans Stripe) : sans cette liste ils sont invisibles dans le tableau de bord.
+// Best-effort : si Stripe ne repond pas, le tableau de bord s'affiche quand meme.
+type TenantResume = { stripe_subscription_id?: string | null; stripe_customer_id?: string | null; email?: string | null };
+type AbonneSansCompte = { abonnement: string; client: string; email: string; produit: string; montant: number; statut: string; depuis: string };
+
+async function abonnesStripeSansCompte(tenants: TenantResume[]): Promise<AbonneSansCompte[]> {
+  try {
+    if (!process.env.STRIPE_SECRET_KEY) return [];
+    const { default: Stripe } = await import('stripe');
+    const stripe = new Stripe(process.env.STRIPE_SECRET_KEY, { apiVersion: '2026-05-27.dahlia' });
+    const abos = await stripe.subscriptions.list({ status: 'all', limit: 100, expand: ['data.customer'] });
+    const { data: modules } = await sb.from('modules_actifs').select('stripe_subscription_id').not('stripe_subscription_id', 'is', null);
+    const subsConnus = new Set<string>([
+      ...tenants.map(x => x.stripe_subscription_id || '').filter(Boolean),
+      ...((modules || []) as { stripe_subscription_id: string | null }[]).map(m => m.stripe_subscription_id || '').filter(Boolean),
+    ]);
+    const clientsConnus = new Set(tenants.map(x => x.stripe_customer_id || '').filter(Boolean));
+    const emailsConnus = new Set(tenants.map(x => String(x.email || '').toLowerCase()).filter(Boolean));
+    const nomsProduits = new Map<string, string>();
+    const resultat: AbonneSansCompte[] = [];
+    for (const a of abos.data) {
+      if (!['active', 'past_due', 'trialing', 'unpaid'].includes(a.status)) continue;
+      const client = typeof a.customer === 'object' && a.customer && !('deleted' in a.customer && a.customer.deleted)
+        ? (a.customer as { id: string; name?: string | null; email?: string | null })
+        : null;
+      const email = String(client?.email || '').toLowerCase();
+      if (subsConnus.has(a.id) || (client && clientsConnus.has(client.id)) || (email && emailsConnus.has(email))) continue;
+      const item = a.items.data[0];
+      const produitBrut = item?.price?.product;
+      const produitId = typeof produitBrut === 'string' ? produitBrut : produitBrut?.id;
+      if (produitId && !nomsProduits.has(produitId)) {
+        try { nomsProduits.set(produitId, (await stripe.products.retrieve(produitId)).name || ''); }
+        catch { nomsProduits.set(produitId, ''); }
+      }
+      const produit = produitId ? nomsProduits.get(produitId) || '' : '';
+      if (!/xyra/i.test(produit)) continue;
+      resultat.push({
+        abonnement: a.id,
+        client: client?.name || '',
+        email: client?.email || '',
+        produit,
+        montant: Number(item?.price?.unit_amount || 0) / 100 * Number(item?.quantity || 1),
+        statut: a.status,
+        depuis: new Date(a.start_date * 1000).toISOString(),
+      });
+    }
+    return resultat;
+  } catch (e) {
+    console.error('Abonnes Stripe sans compte:', e);
+    return [];
+  }
+}
+
 export async function GET(req: NextRequest) {
   if (!(await estOwner(req))) {
     return NextResponse.json({ error: 'non_autorise' }, { status: 403 });
@@ -64,7 +118,8 @@ export async function GET(req: NextRequest) {
       return days > 14;
     }).length;
     const commissions = mrr * 0.05;
-    return NextResponse.json({ tenants: t, mrr, actifs, essais, churnes, inactifs, commissions, arr: mrr * 12 });
+    const abonnesSansCompte = await abonnesStripeSansCompte(t);
+    return NextResponse.json({ tenants: t, mrr, actifs, essais, churnes, inactifs, commissions, arr: mrr * 12, abonnesSansCompte });
   }
 
   if (action === 'health_scores') {

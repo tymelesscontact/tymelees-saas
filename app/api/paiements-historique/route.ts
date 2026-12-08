@@ -9,6 +9,18 @@ function getAdminClient() {
   return createClient(url, key);
 }
 
+async function estOwner(req: NextRequest, sb: ReturnType<typeof getAdminClient>): Promise<boolean> {
+  const token = req.cookies.get('sb-access-token')?.value;
+  const ownerEmail = process.env.OWNER_EMAIL;
+  if (!token || !ownerEmail) return false;
+  try {
+    const { data } = await sb.auth.getUser(token);
+    return data?.user?.email?.toLowerCase() === ownerEmail.toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
 export async function GET(req: NextRequest) {
   const tenantId = await getTenantIdFromRequest(req);
   if (!tenantId) return NextResponse.json({ error: 'Session invalide' }, { status: 401 });
@@ -18,11 +30,12 @@ export async function GET(req: NextRequest) {
   const { data: tenant } = await sb.from('tenants').select('societe, email').eq('id', tenantId).single();
   if (!tenant) return NextResponse.json({ error: 'Tenant introuvable' }, { status: 404 });
 
-  const { data: abosData } = await sb
-    .from('abonnements_paiements')
-    .select('*')
-    .eq('tenant_email', tenant.email)
-    .order('created_at', { ascending: false });
+  // ?tous=1 : tableau de bord editeur -> les abonnements de TOUS les clients. Reserve au proprietaire
+  // de la plateforme (meme regle que /api/deploiement) ; pour tout autre compte, le parametre est ignore.
+  const tous = req.nextUrl.searchParams.get('tous') === '1' && (await estOwner(req, sb));
+  let requeteAbos = sb.from('abonnements_paiements').select('*').order('created_at', { ascending: false });
+  if (!tous) requeteAbos = requeteAbos.eq('tenant_email', tenant.email);
+  const { data: abosData } = await requeteAbos;
 
   const { data: businessData } = await sb
     .from('paiements')
@@ -33,7 +46,7 @@ export async function GET(req: NextRequest) {
   const abonnements = (abosData || []).map((p: any) => ({
     date: p.created_at,
     categorie: 'Abonnement Xyra',
-    entite: p.societe,
+    entite: p.societe || p.tenant_email || '—',
     montant: p.montant,
     devise: p.devise,
     methode: p.provider,
