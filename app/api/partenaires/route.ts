@@ -284,7 +284,10 @@ export async function POST(req: NextRequest) {
     // Meme garde-fou que le Wallet : jamais payer plus que ce qui est reellement disponible.
     const soldeDisponible = await calculerSolde(sb, tenantId, null);
     if (dues > soldeDisponible) {
-      return NextResponse.json({ error: `Solde insuffisant : ${soldeDisponible.toFixed(2)} disponible(s) pour ${dues.toFixed(2)} de commission due` }, { status: 400 });
+      return NextResponse.json({
+        error: `Solde insuffisant : ${soldeDisponible.toFixed(2)} disponible(s) pour ${dues.toFixed(2)} de commission due`,
+        code: 'solde_insuffisant', disponible: soldeDisponible, montant: dues, manque: dues - soldeDisponible,
+      }, { status: 400 });
     }
 
     const { data: tx, error: errTx } = await sb.from('wallet_transactions').insert({

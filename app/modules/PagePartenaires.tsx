@@ -58,13 +58,21 @@ const PagePartenaires=({plan, modulesActifs,showToast,UpgradeWall,activeCompany,
   const couleurs=[C.blue,C.gold,C.purple,C.green,C.teal,C.pink,C.orange];
   const coul=(i)=>couleurs[i%couleurs.length];
 
+  // Solde trop bas : on dit combien il manque et on propose d'aller encaisser dans le Wallet.
+  const soldeInsuffisant=(data,nom)=>{
+    const msg=`Il te manque ${fmt(data.manque)} pour enregistrer la commission de ${nom} (${fmt(data.montant)}).\n\nSolde disponible : ${fmt(data.disponible)}.\nEncaisse un paiement d'abord.\n\nOuvrir le Wallet pour encaisser ?`;
+    if(window.confirm(msg))ouvrirWalletOnglet("encaisser",setPage);
+    else showToast(`⚠️ Il manque ${fmt(data.manque)} pour enregistrer cette commission`);
+  };
+
   const payerCommission=async(p)=>{
     if(!p.dues||p.dues<=0)return showToast("✅ Aucune commission due pour ce partenaire");
     showToast(`⏳ Enregistrement du virement pour ${p.nom}...`);
     try{
       const res=await fetch('/api/partenaires',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'payer_commission',id:p.id})});
       const data=await res.json();
-      if(data.success){showToast(`✅ ${fmt(data.montant)} enregistré à virer pour ${p.nom}`);loadAll();}
+      if(data.success){showToast(`✅ ${fmt(data.montant)} enregistré à virer pour ${p.nom}`);voirAVirer();}
+      else if(data.code==="solde_insuffisant")soldeInsuffisant(data,p.nom);
       else showToast("❌ "+(data.error||"Erreur"));
     }catch(e){showToast("❌ Erreur de connexion");}
   };
@@ -84,15 +92,16 @@ const PagePartenaires=({plan, modulesActifs,showToast,UpgradeWall,activeCompany,
     const aPayer=parts.filter(p=>p.dues>0);
     if(aPayer.length===0)return showToast("✅ Aucune commission due");
     showToast(`⏳ Enregistrement de ${aPayer.length} virement(s)...`);
-    let ok=0;let premiereErreur="";
+    let ok=0;let premiereErreur="";let manque=null;
     for(const p of aPayer){
       try{
         const res=await fetch('/api/partenaires',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'payer_commission',id:p.id})});
         const data=await res.json();
-        if(data.success)ok++;else if(!premiereErreur)premiereErreur=data.error||"Erreur";
+        if(data.success)ok++;else{if(data.code==="solde_insuffisant"&&!manque)manque={...data,nom:p.nom};if(!premiereErreur)premiereErreur=data.error||"Erreur";}
       }catch(e){if(!premiereErreur)premiereErreur="Erreur de connexion";}
     }
-    if(ok===aPayer.length)showToast(`✅ ${ok} commission(s) enregistrée(s) à virer — voir le Wallet`);
+    if(ok===aPayer.length){showToast(`✅ ${ok} commission(s) enregistrée(s) à virer`);voirAVirer();return;}
+    else if(ok===0&&manque){soldeInsuffisant(manque,manque.nom);}
     else if(ok===0)showToast(`❌ Aucun virement enregistré — ${premiereErreur}`);
     else showToast(`⚠️ ${ok}/${aPayer.length} enregistré(s) — le reste a échoué : ${premiereErreur}`);
     loadAll();
