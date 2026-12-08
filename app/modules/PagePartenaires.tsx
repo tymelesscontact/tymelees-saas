@@ -4,6 +4,7 @@ import { C, fmt, Card, CT, Btn, BtnGhost, TH, Td, KPI, STitle, Pill, Inp, Sel, S
 import { PARTENAIRES, ANNUAIRE, CONTRATS } from "../lib/seedData";
 import { hasAccess } from "../lib/plans";
 import { ouvrirChat } from "../lib/ouvrirChat";
+import { ouvrirWalletOnglet } from "../lib/ouvrirWallet";
 
 const PagePartenaires=({plan, modulesActifs,showToast,UpgradeWall,activeCompany,Chat,setPage})=>{
   const[parts,setParts]=useState([]);
@@ -48,7 +49,9 @@ const PagePartenaires=({plan, modulesActifs,showToast,UpgradeWall,activeCompany,
   if(!hasAccess(plan,"partenaires",modulesActifs))return <div style={{padding:20}}><UpgradeWall page="partenaires" plan={plan}/></div>;
 
   const totalCA=parts.reduce((a,p)=>a+p.ca,0);
-  const totalDues=parts.reduce((a,p)=>a+p.dues,0);
+  const totalDues=parts.reduce((a,p)=>a+p.dues,0); // gagné mais pas encore enregistré dans le Wallet
+  const totalAVirer=parts.reduce((a,p)=>a+(p.aVirer||0),0); // enregistré, somme exacte à virer au partenaire
+  const voirAVirer=()=>ouvrirWalletOnglet("commissions",setPage);
   const totalPaye=parts.reduce((a,p)=>a+p.paye,0);
   const totalLeads=parts.reduce((a,p)=>a+p.leads.length,0);
   const totalGagnes=parts.reduce((a,p)=>a+p.leads.filter(l=>l.statut==="gagné").length,0);
@@ -196,8 +199,8 @@ const PagePartenaires=({plan, modulesActifs,showToast,UpgradeWall,activeCompany,
     {loadingParts&&<div style={{fontSize:11,color:C.muted,marginBottom:12}}>Chargement...</div>}
 
     {/* KPIs */}
-    <div style={{display:"grid",gridTemplateColumns:"repeat(5,1fr)",gap:10,marginBottom:14}}>
-      {[["CA total apporté",fmt(totalCA),C.green],["Commissions dues",fmt(totalDues),C.orange],["Commissions payées",fmt(totalPaye),C.gold],["Leads soumis",totalLeads,C.blue],["Leads gagnés",totalGagnes,C.teal]].map(([l,v,c],i)=><CT key={i}><div style={{fontSize:9,color:C.muted,textTransform:"uppercase",letterSpacing:"0.1em",marginBottom:6}}>{l}</div><div style={{fontSize:18,fontWeight:700,color:c,fontFamily:"Georgia,serif"}}>{v}</div></CT>)}
+    <div style={{display:"grid",gridTemplateColumns:"repeat(6,1fr)",gap:10,marginBottom:14}}>
+      {[["CA total apporté",fmt(totalCA),C.green],["Commissions à virer",fmt(totalAVirer),C.red,voirAVirer],["Commissions à enregistrer",fmt(totalDues),C.orange,()=>setOnglet("commissions")],["Commissions payées",fmt(totalPaye),C.gold],["Leads soumis",totalLeads,C.blue],["Leads gagnés",totalGagnes,C.teal]].map(([l,v,c,clic],i)=><div key={i} onClick={clic||undefined} title={clic?"Voir le détail":undefined} style={{cursor:clic?"pointer":"default"}}><CT><div style={{fontSize:9,color:C.muted,textTransform:"uppercase",letterSpacing:"0.1em",marginBottom:6}}>{l}{clic?" →":""}</div><div style={{fontSize:18,fontWeight:700,color:c,fontFamily:"Georgia,serif"}}>{v}</div></CT></div>)}
     </div>
 
     {/* TABS */}
@@ -221,19 +224,31 @@ const PagePartenaires=({plan, modulesActifs,showToast,UpgradeWall,activeCompany,
             </div>
             <div style={{textAlign:"right"}}>
               <div style={{fontSize:12,fontWeight:700,color:C.green}}>{fmt(p.ca)}</div>
-              {p.dues>0&&<div style={{fontSize:9,color:C.orange}}>⚠ {fmt(p.dues)} dues</div>}
+              {p.aVirer>0&&<div style={{fontSize:9,color:C.red}}>💸 {fmt(p.aVirer)} à virer</div>}
+              {p.dues>0&&<div style={{fontSize:9,color:C.orange}}>📝 {fmt(p.dues)} à enregistrer</div>}
             </div>
           </div>)}
         </Card>
         <div style={{display:"flex",flexDirection:"column",gap:10}}>
           <Card>
-            <STitle>💰 Commissions à payer</STitle>
-            {parts.filter(p=>p.dues>0).length===0&&<div style={{fontSize:11,color:C.muted,textAlign:"center",padding:12}}>Tout est réglé ✅</div>}
+            <STitle>💸 Commissions à virer</STitle>
+            {parts.filter(p=>p.aVirer>0).length===0&&<div style={{fontSize:11,color:C.muted,textAlign:"center",padding:12}}>Rien à virer ✅</div>}
+            {parts.filter(p=>p.aVirer>0).map(p=><div key={"av-"+p.id} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"8px 0",borderBottom:`1px solid ${C.border}22`}}>
+              <div><div style={{fontSize:12,fontWeight:600}}>{p.nom}</div><div style={{fontSize:10,color:C.muted}}>{p.rib?p.rib.slice(0,12)+"...":"RIB non renseigné"}</div></div>
+              <div style={{textAlign:"right"}}>
+                <div style={{fontSize:14,fontWeight:700,color:C.red}}>{fmt(p.aVirer)}</div>
+                <Btn onClick={voirAVirer} style={{fontSize:9,padding:"3px 8px",marginTop:4}}>Virer →</Btn>
+              </div>
+            </div>)}
+          </Card>
+          <Card>
+            <STitle>📝 Commissions à enregistrer</STitle>
+            {parts.filter(p=>p.dues>0).length===0&&<div style={{fontSize:11,color:C.muted,textAlign:"center",padding:12}}>Tout est enregistré ✅</div>}
             {parts.filter(p=>p.dues>0).map((p,i)=><div key={p.id} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"8px 0",borderBottom:`1px solid ${C.border}22`}}>
               <div><div style={{fontSize:12,fontWeight:600}}>{p.nom}</div><div style={{fontSize:10,color:C.muted}}>{p.comm}% · {p.rib?p.rib.slice(0,12)+"...":"RIB non renseigné"}</div></div>
               <div style={{textAlign:"right"}}>
                 <div style={{fontSize:14,fontWeight:700,color:C.orange}}>{fmt(p.dues)}</div>
-                <Btn onClick={()=>payerCommission(p)} style={{fontSize:9,padding:"3px 8px",marginTop:4}}>Payer</Btn>
+                <Btn onClick={()=>payerCommission(p)} style={{fontSize:9,padding:"3px 8px",marginTop:4}}>Enregistrer</Btn>
               </div>
             </div>)}
           </Card>
@@ -256,14 +271,15 @@ const PagePartenaires=({plan, modulesActifs,showToast,UpgradeWall,activeCompany,
               <div style={{width:52,height:52,borderRadius:"50%",background:`${C.blue}22`,border:`2px solid ${C.blue}55`,display:"flex",alignItems:"center",justifyContent:"center",fontSize:20,fontWeight:700,color:C.blue}}>{sel.nom[0]}</div>
               <div><div style={{fontSize:16,fontWeight:700}}>{sel.nom}</div><div style={{fontSize:11,color:C.muted}}>{sel.role}</div><Pill color={C.blue}>{sel.comm}% commission</Pill></div>
             </div>
-            {[["📧 Email",sel.email||"—"],["📱 Téléphone",sel.tel||"—"],["🏠 Adresse",sel.adresse||"—"],["📅 Partenaire depuis",new Date(sel.created_at).toLocaleDateString("fr")],["🏦 RIB",sel.rib||"Non renseigné"],["💰 CA total apporté",fmt(sel.ca)],["💸 Commissions dues",fmt(sel.dues)],["✅ Commissions payées",fmt(sel.paye)],["📋 Contrats gagnés",sel.contrats+" contrat(s)"]].map(([k,v],i)=><div key={i} style={{display:"flex",justifyContent:"space-between",padding:"7px 0",borderBottom:`1px solid ${C.border}22`,fontSize:12}}><span style={{color:C.muted}}>{k}</span><span style={{fontWeight:600,color:k.includes("dues")?C.orange:k.includes("payées")?C.green:C.text}}>{v}</span></div>)}
+            {[["📧 Email",sel.email||"—"],["📱 Téléphone",sel.tel||"—"],["🏠 Adresse",sel.adresse||"—"],["📅 Partenaire depuis",new Date(sel.created_at).toLocaleDateString("fr")],["🏦 RIB",sel.rib||"Non renseigné"],["💰 CA total apporté",fmt(sel.ca)],["💸 À virer",fmt(sel.aVirer||0)],["📝 À enregistrer",fmt(sel.dues)],["✅ Commissions payées",fmt(sel.paye)],["📋 Contrats gagnés",sel.contrats+" contrat(s)"]].map(([k,v],i)=><div key={i} style={{display:"flex",justifyContent:"space-between",padding:"7px 0",borderBottom:`1px solid ${C.border}22`,fontSize:12}}><span style={{color:C.muted}}>{k}</span><span style={{fontWeight:600,color:k.includes("À virer")?C.red:k.includes("enregistrer")?C.orange:k.includes("payées")?C.green:C.text}}>{v}</span></div>)}
           </Card>
           <div style={{display:"flex",flexDirection:"column",gap:10}}>
             <Card>
               <STitle>⚡ Actions rapides</STitle>
               <div style={{display:"flex",flexDirection:"column",gap:8}}>
                 <Btn onClick={()=>ouvrirChat({nom:sel.nom,email:sel.email,tel:sel.tel,type:"partenaire"},setPage,showToast)} style={{background:C.green}}>💬 Discuter</Btn>
-                {sel.dues>0&&<Btn onClick={()=>payerCommission(sel)} style={{background:C.orange}}>💰 Payer {fmt(sel.dues)} commission</Btn>}
+                {sel.aVirer>0&&<Btn onClick={voirAVirer} style={{background:C.red}}>💸 Virer {fmt(sel.aVirer)} →</Btn>}
+                {sel.dues>0&&<Btn onClick={()=>payerCommission(sel)} style={{background:C.orange}}>📝 Enregistrer {fmt(sel.dues)} de commission</Btn>}
                 {!sel.accesPortail&&<Btn onClick={()=>activerPortail(sel)} style={{background:C.purple}}>🔑 Activer l'espace partenaire</Btn>}
                 <Btn onClick={()=>genererContratPdf(sel)} style={{background:C.blue}}>📄 Générer contrat PDF</Btn>
                 <BtnGhost onClick={()=>ouvrirWhatsApp(sel.tel)}>📱 WhatsApp</BtnGhost>
@@ -275,17 +291,19 @@ const PagePartenaires=({plan, modulesActifs,showToast,UpgradeWall,activeCompany,
         </div>
       </div>:<Card>
         <table style={{width:"100%",borderCollapse:"collapse"}}>
-          <thead><tr><TH>Partenaire</TH><TH>Rôle</TH><TH>Commission</TH><TH>CA apporté</TH><TH>Leads</TH><TH>Comm. dues</TH><TH>Statut</TH><TH>Actions</TH></tr></thead>
+          <thead><tr><TH>Partenaire</TH><TH>Rôle</TH><TH>Commission</TH><TH>CA apporté</TH><TH>Leads</TH><TH>À virer</TH><TH>À enregistrer</TH><TH>Statut</TH><TH>Actions</TH></tr></thead>
           <tbody>{parts.map((p,i)=><tr key={p.id} style={{cursor:"pointer"}} onClick={()=>setSel(p)}>
             <Td><div style={{display:"flex",alignItems:"center",gap:8}}><div style={{width:28,height:28,borderRadius:"50%",background:coul(i)+"22",display:"flex",alignItems:"center",justifyContent:"center",fontSize:11,fontWeight:700,color:coul(i)}}>{p.nom[0]}</div><span style={{fontWeight:700}}>{p.nom}</span></div></Td>
             <Td style={{color:C.muted,fontSize:11}}>{p.role}</Td>
             <Td><Pill color={C.gold}>{p.comm}%</Pill></Td>
             <Td style={{color:C.green,fontWeight:700}}>{fmt(p.ca)}</Td>
             <Td style={{color:C.blue}}>{p.leads.length} <span style={{color:C.muted,fontSize:10}}>({p.leads.filter(l=>l.statut==="gagné").length} ✓)</span></Td>
+            <Td style={{color:p.aVirer>0?C.red:C.muted,fontWeight:700}}>{p.aVirer>0?fmt(p.aVirer):"—"}</Td>
             <Td style={{color:p.dues>0?C.orange:C.muted,fontWeight:700}}>{p.dues>0?fmt(p.dues):"—"}</Td>
             <Td><St s={p.statut}/></Td>
             <Td onClick={e=>e.stopPropagation()}><div style={{display:"flex",gap:4}}>
-              {p.dues>0&&<Btn onClick={()=>payerCommission(p)} style={{fontSize:9,padding:"4px 8px",background:C.orange}}>💰 Payer</Btn>}
+              {p.aVirer>0&&<Btn onClick={voirAVirer} style={{fontSize:9,padding:"4px 8px",background:C.red}}>💸 Virer</Btn>}
+              {p.dues>0&&<Btn onClick={()=>payerCommission(p)} style={{fontSize:9,padding:"4px 8px",background:C.orange}}>📝 Enregistrer</Btn>}
               <BtnGhost onClick={()=>ouvrirWhatsApp(p.tel)} style={{fontSize:9,padding:"4px 8px"}}>WA</BtnGhost>
             </div></Td>
           </tr>)}</tbody>
@@ -329,16 +347,29 @@ const PagePartenaires=({plan, modulesActifs,showToast,UpgradeWall,activeCompany,
 
     {/* ── COMMISSIONS ───────────────────────────────────── */}
     {onglet==="commissions"&&parts.length>0&&<div>
-      <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:10,marginBottom:14}}>
-        <KPI label="Total à payer" val={fmt(totalDues)} color={C.orange}/>
+      <div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:10,marginBottom:14}}>
+        <div onClick={voirAVirer} style={{cursor:"pointer"}} title="Voir le détail dans le Wallet"><KPI label="À virer →" val={fmt(totalAVirer)} color={C.red}/></div>
+        <KPI label="À enregistrer" val={fmt(totalDues)} color={C.orange}/>
         <KPI label="Total payé (historique)" val={fmt(totalPaye)} color={C.green}/>
-        <KPI label="Total cumulé" val={fmt(totalDues+totalPaye)} color={C.gold}/>
+        <KPI label="Total cumulé" val={fmt(totalAVirer+totalDues+totalPaye)} color={C.gold}/>
       </div>
+      {totalAVirer>0&&<Card style={{marginBottom:12}}>
+        <STitle>💸 Commissions à virer — somme exacte à donner</STitle>
+        <table style={{width:"100%",borderCollapse:"collapse"}}>
+          <thead><tr><TH>Partenaire</TH><TH>À virer</TH><TH>RIB</TH><TH>Action</TH></tr></thead>
+          <tbody>{parts.filter(p=>p.aVirer>0).map(p=><tr key={"cv-"+p.id}>
+            <Td style={{fontWeight:700}}>{p.nom}</Td>
+            <Td style={{color:C.red,fontWeight:700,fontSize:14}}>{fmt(p.aVirer)}</Td>
+            <Td style={{fontSize:10,color:p.rib?C.text:C.red}}>{p.rib||"⚠ Manquant"}</Td>
+            <Td><Btn onClick={voirAVirer} style={{fontSize:10,padding:"5px 10px",background:C.red}}>💸 Virer dans le Wallet →</Btn></Td>
+          </tr>)}</tbody>
+        </table>
+      </Card>}
       <Card style={{marginBottom:12}}>
-        <STitle>💰 Commissions dues — À enregistrer maintenant</STitle>
-        {parts.filter(p=>p.dues>0).length===0&&<div style={{fontSize:12,color:C.muted,textAlign:"center",padding:16}}>Aucune commission due pour le moment.</div>}
+        <STitle>📝 Commissions à enregistrer</STitle>
+        {parts.filter(p=>p.dues>0).length===0&&<div style={{fontSize:12,color:C.muted,textAlign:"center",padding:16}}>Aucune commission à enregistrer pour le moment.</div>}
         {parts.filter(p=>p.dues>0).length>0&&<table style={{width:"100%",borderCollapse:"collapse"}}>
-          <thead><tr><TH>Partenaire</TH><TH>Taux</TH><TH>CA apporté</TH><TH>Commission due</TH><TH>RIB</TH><TH>Actions</TH></tr></thead>
+          <thead><tr><TH>Partenaire</TH><TH>Taux</TH><TH>CA apporté</TH><TH>À enregistrer</TH><TH>RIB</TH><TH>Actions</TH></tr></thead>
           <tbody>{parts.filter(p=>p.dues>0).map(p=><tr key={p.id}>
             <Td style={{fontWeight:700}}>{p.nom}</Td>
             <Td><Pill color={C.gold}>{p.comm}%</Pill></Td>
@@ -419,7 +450,7 @@ const PagePartenaires=({plan, modulesActifs,showToast,UpgradeWall,activeCompany,
       <div style={{display:"grid",gridTemplateColumns:"repeat(2,1fr)",gap:12}}>
         <Card>
           <STitle>💰 Commissions versées par partenaire</STitle>
-          {parts.map(p=><div key={p.id} style={{display:"flex",justifyContent:"space-between",padding:"7px 0",borderBottom:`1px solid ${C.border}22`,fontSize:12}}><span style={{fontWeight:600}}>{p.nom}</span><div style={{textAlign:"right"}}><div style={{color:C.green,fontWeight:700}}>{fmt(p.paye)} payé</div><div style={{color:C.orange,fontSize:10}}>{p.dues>0?`${fmt(p.dues)} dû`:"À jour"}</div></div></div>)}
+          {parts.map(p=><div key={p.id} style={{display:"flex",justifyContent:"space-between",padding:"7px 0",borderBottom:`1px solid ${C.border}22`,fontSize:12}}><span style={{fontWeight:600}}>{p.nom}</span><div style={{textAlign:"right"}}><div style={{color:C.green,fontWeight:700}}>{fmt(p.paye)} payé</div><div style={{color:C.orange,fontSize:10}}>{p.aVirer>0?`${fmt(p.aVirer)} à virer`:""}{p.aVirer>0&&p.dues>0?" · ":""}{p.dues>0?`${fmt(p.dues)} à enregistrer`:""}{!(p.aVirer>0)&&!(p.dues>0)?"À jour":""}</div></div></div>)}
         </Card>
         <Card>
           <STitle>📊 Leads par statut (global)</STitle>

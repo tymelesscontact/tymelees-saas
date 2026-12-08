@@ -1,10 +1,11 @@
 "use client";
+import { ouvrirWalletOnglet } from "../lib/ouvrirWallet";
 import { useState, useEffect } from "react";
 import { C, fmt, Card, CT, Btn, BtnGhost, TH, Td, STitle, Pill, Inp, Sel, SM, conv, DEVISES } from "../lib/ui";
 import { CLIENTS } from "../lib/seedData";
 import { hasAccess } from "../lib/plans";
 
-const PageTresorerie=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
+const PageTresorerie=({plan, modulesActifs,showToast,UpgradeWall,activeCompany,setPage})=>{
   const[devise,setDevise]=useState("EUR");
   const[onglet,setOnglet]=useState("dashboard");
   const[loading,setLoading]=useState(true);
@@ -273,7 +274,7 @@ const PageTresorerie=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})
             {[
               ["Couverture en semaines",`${data?.couvertureEnSemaines||0} sem.`,(data?.couvertureEnSemaines||0)>=4],
               ["Tendance 4 dernières semaines",(data?.semaines||[]).slice(-4).reduce((a,s)=>a+s.net,0)>0?"↗ Positive":"↘ Négative",(data?.semaines||[]).slice(-4).reduce((a,s)=>a+s.net,0)>0],
-              ["Commissions dues",fmt(data?.commissionsDues||0),(data?.commissionsDues||0)===0],
+              ["Commissions partenaires à virer",fmt(data?.commissionsDues||0),(data?.commissionsDues||0)===0],
               ["Solde > seuil critique",soldeActuel>=seuils.seuil_alerte_critique?"✅ Oui":"❌ Non",soldeActuel>=seuils.seuil_alerte_critique],
             ].map(([l,v,ok],i)=><div key={i} style={{display:"flex",justifyContent:"space-between",padding:"5px 0",borderBottom:`1px solid ${C.border}22`,fontSize:11}}>
               <span style={{color:C.muted}}>{l}</span>
@@ -459,7 +460,7 @@ const PageTresorerie=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})
         <div>
           <label style={{fontSize:11,color:C.muted,display:"block",marginBottom:6}}>Scénarios réels rapides</label>
           <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>
-            {[["Commissions dues",data?.commissionsDues||0],["Charges du mois",data?.chargesMensuelles||0],["BFR",data?.bfr||0]].filter(([,v])=>Number(v)>0).map(([l,v])=><button key={l} onClick={()=>setSimDepense(Math.round(Number(v)))} style={{background:C.card2,border:`1px solid ${C.border}`,borderRadius:6,padding:"5px 10px",cursor:"pointer",fontSize:10,fontFamily:"inherit",color:C.muted}}>{l} ({fmt(Number(v))})</button>)}
+            {[["Commissions à virer",data?.commissionsDues||0],["Charges du mois",data?.chargesMensuelles||0],["BFR",data?.bfr||0]].filter(([,v])=>Number(v)>0).map(([l,v])=><button key={l} onClick={()=>setSimDepense(Math.round(Number(v)))} style={{background:C.card2,border:`1px solid ${C.border}`,borderRadius:6,padding:"5px 10px",cursor:"pointer",fontSize:10,fontFamily:"inherit",color:C.muted}}>{l} ({fmt(Number(v))})</button>)}
           </div>
         </div>
       </Card>
@@ -468,8 +469,9 @@ const PageTresorerie=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})
     {/* ── ALERTES ── */}
     {onglet==="alertes"&&<div style={{display:"flex",flexDirection:"column",gap:10}}>
       {data?.commissionsDues>0&&<div style={{background:`${C.red}11`,border:`1px solid ${C.red}33`,borderRadius:10,padding:14}}>
-        <div style={{fontSize:12,fontWeight:700,color:C.red,marginBottom:4}}>🔴 Commissions partenaires en attente</div>
-        <div style={{fontSize:11,color:C.text,lineHeight:1.6}}>{fmt(data.commissionsDues)} de commissions dues. Va dans le Wallet pour les enregistrer et virer.</div>
+        <div style={{fontSize:12,fontWeight:700,color:C.red,marginBottom:4}}>🔴 Commissions partenaires à virer</div>
+        <div style={{fontSize:11,color:C.text,lineHeight:1.6}}>{fmt(data.commissionsDues)} de commissions à virer aux partenaires.</div>
+        {setPage&&<button onClick={()=>ouvrirWalletOnglet("commissions",setPage)} style={{marginTop:8,background:C.red,color:"#fff",border:"none",borderRadius:6,padding:"5px 12px",cursor:"pointer",fontSize:11,fontFamily:"inherit",fontWeight:600}}>💸 Voir le détail et virer →</button>}
       </div>}
       {soldeJ90<seuils.seuil_alerte_bas&&<div style={{background:`${C.orange}11`,border:`1px solid ${C.orange}33`,borderRadius:10,padding:14}}>
         <div style={{fontSize:12,fontWeight:700,color:C.orange,marginBottom:4}}>🟡 Projection J+90 sous le seuil d'alerte</div>

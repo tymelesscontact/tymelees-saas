@@ -81,6 +81,8 @@ function genererPdfContrat(p: any): Promise<Buffer> {
   });
 }
 
+type TxCommission = { partenaire_id?: string | null; destinataire_nom?: string | null; statut?: string; montant?: number | string | null };
+
 export async function GET(req: NextRequest) {
   const acces = await verifierAccesModule(req, "partenaires");
   if (!acces.ok) return acces.reponse;
@@ -93,9 +95,15 @@ export async function GET(req: NextRequest) {
   const { data: parts, error } = await partsQuery;
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
-  const { data: leads } = await sb.from('leads_partenaires').select('*').order('created_at', { ascending: false });
-  const { data: docs } = await sb.from('partner_documents').select('*').order('created_at', { ascending: false });
-  const { data: msgs } = await sb.from('partner_messages').select('*').order('created_at', { ascending: true });
+  // Ces 3 tables n'ont pas de tenant_id : on ne lit QUE les lignes des partenaires de ce compte
+  // (id du partenaire, ou id de son compte portail pour les leads deposes depuis l'espace partenaire).
+  const listeParts = (parts || []) as { id: string; user_id?: string | null }[];
+  const idsParts = listeParts.map((p) => p.id);
+  const idsLeads = [...new Set([...idsParts, ...listeParts.map((p) => p.user_id).filter((u): u is string => !!u)])];
+  const vide: { data: Record<string, unknown>[] } = { data: [] };
+  const { data: leads } = idsLeads.length ? await sb.from('leads_partenaires').select('*').in('partenaire_id', idsLeads).order('created_at', { ascending: false }) : vide;
+  const { data: docs } = idsParts.length ? await sb.from('partner_documents').select('*').in('partenaire_id', idsParts).order('created_at', { ascending: false }) : vide;
+  const { data: msgs } = idsParts.length ? await sb.from('partner_messages').select('*').in('partenaire_id', idsParts).order('created_at', { ascending: true }) : vide;
   const { data: commTx } = await sb.from('wallet_transactions').select('*').eq('type', 'commission').eq('tenant_id', tenantId);
 
   const enriched = (parts || []).map((p: any) => {
@@ -120,11 +128,13 @@ export async function GET(req: NextRequest) {
     const commissionEnregistree = pTx.reduce((a: number, t: any) => a + Number(t.montant || 0), 0);
     const dues = Math.max(0, commissionTheorique - commissionEnregistree);
     const paye = pTx.filter((t: any) => t.statut === 'viré').reduce((a: number, t: any) => a + Number(t.montant || 0), 0);
+    // Deja enregistre dans le Wallet mais pas encore vire : la somme exacte a donner au partenaire.
+    const aVirer = (pTx as TxCommission[]).filter((t) => t.statut === 'à_virer').reduce((a, t) => a + Number(t.montant || 0), 0);
 
     return {
       ...p,
       comm: p.commission, // alias de compatibilité pour le dashboard interne
-      ca, contrats, leads: leadsMapped, docs: pDocs, msgs: pMsgs, dues, paye, commissionTheorique,
+      ca, contrats, leads: leadsMapped, docs: pDocs, msgs: pMsgs, dues, aVirer, paye, commissionTheorique,
       accesPortail: !!p.user_id,
     };
   });
@@ -257,13 +267,14 @@ export async function POST(req: NextRequest) {
     const { data: p, error: errP } = await sb.from('partenaires').select('*').eq('id', id).eq('tenant_id', tenantId).maybeSingle();
     if (errP || !p) return NextResponse.json({ error: 'Partenaire introuvable' }, { status: 404 });
 
-    const { data: leads } = await sb.from('leads_partenaires').select('*');
-    const pLeads = (leads || []).filter((l: any) => l.partenaire_id === p.id || (p.user_id && l.partenaire_id === p.user_id));
-    // Rattachement par ID reel : voir le meme choix dans le GET ci-dessus.
-    const { data: commTx } = await sb.from('wallet_transactions').select('*').eq('type', 'commission').eq('tenant_id', tenantId)
-      .or(`partenaire_id.eq.${p.id},and(partenaire_id.is.null,destinataire_nom.eq.${p.nom})`);
+    // Seulement les leads de CE partenaire (la table n'a pas de tenant_id).
+    const { data: pLeads } = await sb.from('leads_partenaires').select('*').in('partenaire_id', [p.id, p.user_id].filter(Boolean));
+    // Rattachement par ID reel : voir le meme choix dans le GET ci-dessus. Filtre fait ici en JS,
+    // jamais en inserant le nom du partenaire dans un filtre PostgREST (virgule, parenthese...).
+    const { data: txTenant } = await sb.from('wallet_transactions').select('*').eq('type', 'commission').eq('tenant_id', tenantId);
+    const commTx = ((txTenant || []) as TxCommission[]).filter((t) => t.partenaire_id ? t.partenaire_id === p.id : t.destinataire_nom === p.nom);
 
-    const ca = pLeads.filter((l: any) => l.statut === 'gagné').reduce((a: number, l: any) => a + Number(l.ca_estime || 0), 0);
+    const ca = (pLeads || []).filter((l: any) => l.statut === 'gagné').reduce((a: number, l: any) => a + Number(l.ca_estime || 0), 0);
     const commissionTheorique = Math.round(ca * (Number(p.commission) || 0) / 100);
     const commissionEnregistree = (commTx || []).reduce((a: number, t: any) => a + Number(t.montant || 0), 0);
     const dues = Math.max(0, commissionTheorique - commissionEnregistree);

@@ -3,7 +3,8 @@ import { useState, useEffect } from "react";
 import { C, fmt, Card, CT, Btn, BtnGhost, TH, Td, KPI, STitle, Pill, Inp, Sel, SM, Tabs, St, conv, DEVISES } from "../lib/ui";
 
 const PageWallet=({plan,showToast,profil,activeCompany,METHODES_PAY,Convertisseur,IbanMondial})=>{
-  const[onglet,setOnglet]=useState("solde");
+  // Ouverture directe sur un onglet demandé depuis un autre module (ex. clic sur « À virer » dans Partenaires).
+  const[onglet,setOnglet]=useState(()=>{try{const o=typeof window!=="undefined"?sessionStorage.getItem("xyra_wallet_onglet"):null;if(o){sessionStorage.removeItem("xyra_wallet_onglet");return o;}}catch{}return "solde";});
   const[devise,setDevise]=useState("EUR");
   const[histo,setHisto]=useState<any[]>([]);
   const[showPay,setShowPay]=useState(false);
@@ -57,7 +58,7 @@ const PageWallet=({plan,showToast,profil,activeCompany,METHODES_PAY,Convertisseu
       const res=await fetch('/api/wallet?action=list'+companyParam);
       const data=await res.json();
       if(data.transactions){
-        setHisto(data.transactions.map(t=>({id:t.id,type:t.type,libelle:t.libelle,montant:Number(t.montant),devise:t.devise,methode:t.methode,date:new Date(t.created_at).toLocaleString("fr"),rawDate:t.created_at,statut:t.statut,ref:t.ref,com:Number(t.commission||0)})));
+        setHisto(data.transactions.map(t=>({id:t.id,type:t.type,libelle:t.libelle,montant:Number(t.montant),devise:t.devise,methode:t.methode,date:new Date(t.created_at).toLocaleString("fr"),rawDate:t.created_at,statut:t.statut,ref:t.ref,com:Number(t.commission||0),benef:t.destinataire_nom||"",iban:t.destinataire_iban||""})));
         setSoldeReel(data.solde||0);
       }
     }catch(e){console.error("Wallet:",e);}
@@ -292,7 +293,7 @@ const PageWallet=({plan,showToast,profil,activeCompany,METHODES_PAY,Convertisseu
           <Sel value={devise} onChange={e=>setDevise(e.target.value)} style={{marginBottom:6}}>{DEVISES.map(d=><option key={d.code} value={d.code}>{d.flag} {d.code}</option>)}</Sel>
         </div>
         {devise!=="EUR"&&<div style={{fontSize:11,color:C.muted,marginBottom:4}}>{fmt(solde,"EUR")} · Taux de référence</div>}
-        <div style={{fontSize:11,color:C.muted,marginBottom:12}}>Solde net et disponible — la commission Xyra (5%) et les paiements déjà créés (« à virer », même pas encore exécutés à la banque) sont retirés.</div>
+        <div style={{fontSize:11,color:C.muted,marginBottom:12}}>Solde net et disponible — les frais Xyra (5%) et les paiements déjà créés (« à virer », même pas encore exécutés à la banque) sont retirés.</div>
         <div style={{display:"flex",gap:20,flexWrap:"wrap",marginBottom:16}}>
           <div style={{borderLeft:`2px solid ${C.green}`,paddingLeft:12}}><div style={{fontSize:9,color:C.muted}}>Encaissé ce mois</div><div style={{fontSize:18,fontWeight:700,color:C.green}}>{fmt(conv(histo.filter(h=>h.type==="entree"&&h.statut==="confirmé"&&new Date(h.rawDate).getMonth()===new Date().getMonth()&&new Date(h.rawDate).getFullYear()===new Date().getFullYear()).reduce((a,h)=>a+h.montant,0),"EUR",devise),devise)}</div></div>
           <div style={{borderLeft:`2px solid ${C.red}`,paddingLeft:12}}><div style={{fontSize:9,color:C.muted}}>Décaissé ce mois</div><div style={{fontSize:18,fontWeight:700,color:C.red}}>{fmt(conv(histo.filter(h=>h.type!=="entree"&&h.statut==="viré"&&new Date(h.rawDate).getMonth()===new Date().getMonth()&&new Date(h.rawDate).getFullYear()===new Date().getFullYear()).reduce((a,h)=>a+h.montant,0),"EUR",devise),devise)}</div></div>
@@ -307,7 +308,7 @@ const PageWallet=({plan,showToast,profil,activeCompany,METHODES_PAY,Convertisseu
       </div>}
       <div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:10,marginBottom:16}}>
         <KPI label="Transactions" val={histo.length} color={C.blue}/>
-        <KPI label="Commissions dues" val={fmt(histo.filter(h=>h.type==="commission"&&h.statut==="à_virer").reduce((a,h)=>a+h.montant,0))} color={C.orange}/>
+        <div style={{cursor:"pointer"}} onClick={()=>setOnglet("commissions")} title="Voir le détail par partenaire"><KPI label="Commissions partenaires à virer" val={fmt(histo.filter(h=>h.type==="commission"&&h.statut==="à_virer").reduce((a,h)=>a+h.montant,0))} color={C.orange}/></div>
         <KPI label="Remboursements" val={fmt(histo.filter(h=>h.type==="remboursement"&&h.statut==="à_virer").reduce((a,h)=>a+h.montant,0))} color={C.red}/>
         <KPI label="Fournisseurs" val={fmt(histo.filter(h=>h.type==="fournisseur"&&h.statut==="à_virer").reduce((a,h)=>a+h.montant,0))} color={C.purple}/>
       </div>
@@ -318,14 +319,14 @@ const PageWallet=({plan,showToast,profil,activeCompany,METHODES_PAY,Convertisseu
       {loadingWallet&&<div style={{fontSize:11,color:C.muted,marginBottom:8}}>Chargement...</div>}
       {!loadingWallet&&histo.length===0&&<div style={{fontSize:12,color:C.muted,textAlign:"center",padding:20}}>Aucune transaction pour le moment</div>}
       <table style={{width:"100%",borderCollapse:"collapse"}}>
-        <thead><tr><TH>Date</TH><TH>Libellé</TH><TH>Montant</TH><TH>Méthode</TH><TH>Statut</TH><TH>Commission 5%</TH><TH>Action</TH></tr></thead>
+        <thead><tr><TH>Date</TH><TH>Libellé</TH><TH>Montant</TH><TH>Méthode</TH><TH>Statut</TH><TH>Frais Xyra 5%</TH><TH>Action</TH></tr></thead>
         <tbody>{histo.map((h,i)=><tr key={i}>
           <Td style={{color:C.muted,fontSize:10}}>{h.date}</Td>
           <Td style={{fontWeight:600}}>{h.libelle}</Td>
           <Td style={{color:h.type==="entree"?C.green:C.red,fontWeight:700}}>{h.type==="entree"?"+":"-"}{fmt(h.montant,h.devise)}</Td>
           <Td><Pill color={C.blue}>{h.methode}</Pill></Td>
           <Td><St s={h.statut}/></Td>
-          <Td style={{color:C.gold}}>{h.com>0?`+${fmt(h.com,h.devise)}`:"—"}</Td>
+          <Td style={{color:C.gold}}>{h.com>0?`−${fmt(h.com,h.devise)}`:"—"}</Td>
           <Td>{h.statut==="à_virer"&&<Btn onClick={()=>marquerVire(h.id)} style={{padding:"3px 8px",fontSize:10}}>✅ Marquer viré</Btn>}</Td>
         </tr>)}</tbody>
       </table>
@@ -356,11 +357,12 @@ const PageWallet=({plan,showToast,profil,activeCompany,METHODES_PAY,Convertisseu
           <div><label style={{fontSize:11,color:C.muted,display:"block",marginBottom:4}}>Téléphone client</label><Inp value={payForm.tel||""} onChange={e=>setPayForm(f=>({...f,tel:e.target.value}))} placeholder="+33612345678"/></div>
         </div>
         <div style={{fontSize:10,color:C.muted}}>Renseignez email et/ou téléphone pour envoyer le lien de paiement automatiquement</div>
-        {payForm.montant&&<div style={{background:`${C.green}11`,border:`1px solid ${C.green}33`,borderRadius:8,padding:10,fontSize:11,color:C.green}}>Commission Xyra 5% : {fmt(Number(payForm.montant)*0.05,payForm.devise)}</div>}
+        {payForm.montant&&<div style={{background:`${C.green}11`,border:`1px solid ${C.green}33`,borderRadius:8,padding:10,fontSize:11,color:C.green}}>Frais Xyra 5% : {fmt(Number(payForm.montant)*0.05,payForm.devise)}</div>}
         <Btn onClick={()=>handleEncaisser(payForm)} style={{background:C.green,color:"#000",marginTop:4}}>💰 Encaisser</Btn>
       </div>
     </Card></div>}
-    {onglet==="commissions"&&<Card><STitle>👥 Commissions à virer</STitle>
+    {onglet==="commissions"&&<Card><STitle>👥 Commissions partenaires à virer</STitle>
+      {(()=>{const parP:Record<string,{nom:string;iban:string;total:number;nb:number}>={};histo.filter(h=>h.type==="commission"&&h.statut==="à_virer").forEach(h=>{const k=h.benef||h.libelle;if(!parP[k])parP[k]={nom:k,iban:h.iban,total:0,nb:0};parP[k].total+=h.montant;parP[k].nb++;if(!parP[k].iban&&h.iban)parP[k].iban=h.iban;});const l=Object.values(parP);return l.length>0&&<div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(220px,1fr))",gap:10,marginBottom:14}}>{l.map((p)=><div key={p.nom} style={{background:`${C.orange}11`,border:`1px solid ${C.orange}33`,borderRadius:8,padding:12}}><div style={{fontSize:10,color:C.muted}}>À virer à</div><div style={{fontSize:13,fontWeight:700}}>{p.nom}</div><div style={{fontSize:20,fontWeight:700,color:C.orange,fontFamily:"Georgia,serif",margin:"4px 0"}}>{fmt(p.total)}</div><div style={{fontSize:10,color:C.muted}}>{p.iban?`IBAN : ${p.iban}`:"IBAN non renseigné"}{p.nb>1?` · ${p.nb} commissions`:""}</div></div>)}</div>;})()}
       {histo.filter(h=>h.type==="commission"&&h.statut==="à_virer").length===0&&<div style={{fontSize:12,color:C.muted,textAlign:"center",padding:16}}>Aucune commission en attente.</div>}
       <table style={{width:"100%",borderCollapse:"collapse"}}>
         <thead><tr><TH>Date</TH><TH>Bénéficiaire</TH><TH>Montant</TH><TH>Méthode</TH><TH>Action</TH></tr></thead>
@@ -436,7 +438,7 @@ const PageWallet=({plan,showToast,profil,activeCompany,METHODES_PAY,Convertisseu
       <div style={{display:"grid",gridTemplateColumns:"repeat(2,1fr)",gap:10}}>
         <CT><div style={{fontSize:10,color:C.muted,marginBottom:4}}>Total encaissé</div><div style={{fontSize:18,fontWeight:700,color:C.green}}>{fmt(histo.filter(h=>h.type==="entree"&&h.statut==="confirmé").reduce((a,h)=>a+h.montant,0))}</div></CT>
         <CT><div style={{fontSize:10,color:C.muted,marginBottom:4}}>Total décaissé</div><div style={{fontSize:18,fontWeight:700,color:C.red}}>{fmt(histo.filter(h=>h.type!=="entree"&&h.statut==="viré").reduce((a,h)=>a+h.montant,0))}</div></CT>
-        <CT><div style={{fontSize:10,color:C.muted,marginBottom:4}}>Commission Xyra retenue (5%)</div><div style={{fontSize:18,fontWeight:700,color:C.gold}}>{fmt(histo.filter(h=>h.type==="entree"&&h.statut==="confirmé").reduce((a,h)=>a+h.com,0))}</div></CT>
+        <CT><div style={{fontSize:10,color:C.muted,marginBottom:4}}>Frais Xyra retenus (5%)</div><div style={{fontSize:18,fontWeight:700,color:C.gold}}>{fmt(histo.filter(h=>h.type==="entree"&&h.statut==="confirmé").reduce((a,h)=>a+h.com,0))}</div></CT>
         <CT><div style={{fontSize:10,color:C.muted,marginBottom:4}}>Transactions</div><div style={{fontSize:18,fontWeight:700,color:C.blue}}>{histo.length}</div></CT>
       </div>
     </Card>}

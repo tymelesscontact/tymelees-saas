@@ -102,7 +102,7 @@ const PageOverview=({plan, modulesActifs,profil,setPage,showToast,UpgradeWall,ac
         max_tokens:400,
         prompt:`Tu es l'assistant IA de Xyra. Génère un briefing matinal professionnel (4-5 phrases, français, ton coach business) basé sur ces données réelles :
 Score santé : ${data.scoreGlobal}/100 | CA ce mois : ${data.caMois}€ | Solde : ${data.solde}€
-Commissions dues : ${data.commissionsDues}€ | Factures en attente : ${data.montantEnAttente}€ (${data.facturesEnAttente?.length} factures)
+Commissions partenaires à virer : ${data.commissionsDues}€ | Factures en attente : ${data.montantEnAttente}€ (${data.facturesEnAttente?.length} factures)
 Devis en cours : ${data.devisEnCours?.length} | Pipeline deals : ${data.valeurPipeline}€
 Clients actifs : ${data.clients?.length}
 
@@ -157,7 +157,7 @@ Donne : 1 constat positif, 1 point de vigilance, et 3 priorités concrètes pour
           {l:"En attente",v:fmt(conv(data.montantEnAttente,"EUR",devise),devise),c:C.orange,sub:`${data.facturesEnAttente?.length||0} factures`},
           {l:"Pipeline deals",v:fmt(conv(data.valeurPipeline,"EUR",devise),devise),c:C.blue,sub:`${data.dealsActifs?.length||0} deals actifs`},
           {l:"CA cette semaine",v:fmt(conv(data.caSemaine,"EUR",devise),devise),c:C.purple,sub:"7 derniers jours"},
-          {l:"Commissions dues",v:fmt(conv(data.commissionsDues,"EUR",devise),devise),c:data.commissionsDues>0?C.red:C.green,sub:data.commissionsDues>0?"À virer":"Tout à jour"},
+          {l:"Commissions partenaires à virer",v:fmt(conv(data.commissionsDues,"EUR",devise),devise),c:data.commissionsDues>0?C.red:C.green,sub:data.commissionsDues>0?"À virer":"Tout à jour"},
           {l:"Devis en cours",v:data.devisEnCours?.length||0,c:C.blue,sub:"Envoyés"},
           {l:"Clients actifs",v:data.clients?.length||0,c:C.teal,sub:"Total CRM"},
         ].map((k,i)=><CT key={i}><div style={{fontSize:9,color:C.muted,marginBottom:3,letterSpacing:"0.08em"}}>{k.l}</div><div style={{fontSize:16,fontWeight:700,color:k.c}}>{k.v}</div><div style={{fontSize:9,color:C.muted,marginTop:2}}>{k.sub}</div></CT>)}

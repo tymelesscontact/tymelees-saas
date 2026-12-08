@@ -89,7 +89,7 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
       <h3>ACTIF</h3>
       <table><tr><td>Trésorerie</td><td style="text-align:right;">${soldeReel.toFixed(2)}€</td></tr><tr><td>Créances clients</td><td style="text-align:right;">${creancesClients.toFixed(2)}€</td></tr><tr><td><b>TOTAL ACTIF</b></td><td style="text-align:right;"><b>${(soldeReel+creancesClients).toFixed(2)}€</b></td></tr></table>
       <h3>PASSIF</h3>
-      <table><tr><td>Résultat net</td><td style="text-align:right;">${resultatNet.toFixed(2)}€</td></tr><tr><td>Dettes fournisseurs</td><td style="text-align:right;">${dettesFournisseurs.toFixed(2)}€</td></tr><tr><td>Commissions dues</td><td style="text-align:right;">${commissionsDues.toFixed(2)}€</td></tr><tr><td><b>TOTAL PASSIF</b></td><td style="text-align:right;"><b>${(resultatNet+dettesFournisseurs+commissionsDues).toFixed(2)}€</b></td></tr></table>
+      <table><tr><td>Résultat net</td><td style="text-align:right;">${resultatNet.toFixed(2)}€</td></tr><tr><td>Dettes fournisseurs</td><td style="text-align:right;">${dettesFournisseurs.toFixed(2)}€</td></tr><tr><td>Commissions partenaires à virer</td><td style="text-align:right;">${commissionsDues.toFixed(2)}€</td></tr><tr><td><b>TOTAL PASSIF</b></td><td style="text-align:right;"><b>${(resultatNet+dettesFournisseurs+commissionsDues).toFixed(2)}€</b></td></tr></table>
       <button class="btn" onclick="window.print()">🖨 Imprimer / Enregistrer en PDF</button>
     </body></html>`);
     win.document.close();
@@ -125,7 +125,7 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
         <div style={{marginTop:8,display:"flex",justifyContent:"space-between",fontWeight:700}}><span style={{color:C.gold}}>TOTAL ACTIF</span><span style={{color:C.gold}}>{fmt(soldeReel+creancesClients)}</span></div>
       </Card>
       <Card><STitle>📉 PASSIF</STitle>
-        {[["Résultat net",resultatNet,C.green],["Dettes fournisseurs",dettesFournisseurs,C.red],["Commissions dues",commissionsDues,C.orange]].map(([n,v,c],i)=><div key={i} style={{display:"flex",justifyContent:"space-between",padding:"7px 0",borderBottom:`1px solid ${C.border}22`,fontSize:12}}><span>{n}</span><span style={{color:c,fontWeight:700}}>{fmt(v)}</span></div>)}
+        {[["Résultat net",resultatNet,C.green],["Dettes fournisseurs",dettesFournisseurs,C.red],["Commissions partenaires à virer",commissionsDues,C.orange]].map(([n,v,c],i)=><div key={i} style={{display:"flex",justifyContent:"space-between",padding:"7px 0",borderBottom:`1px solid ${C.border}22`,fontSize:12}}><span>{n}</span><span style={{color:c,fontWeight:700}}>{fmt(v)}</span></div>)}
         <div style={{marginTop:8,display:"flex",justifyContent:"space-between",fontWeight:700}}><span style={{color:C.gold}}>TOTAL PASSIF</span><span style={{color:C.gold}}>{fmt(resultatNet+dettesFournisseurs+commissionsDues)}</span></div>
       </Card>
       <div style={{gridColumn:"span 2"}}><BtnGhost onClick={apercuBilanPDF}>👁 Aperçu / Imprimer le bilan</BtnGhost></div>

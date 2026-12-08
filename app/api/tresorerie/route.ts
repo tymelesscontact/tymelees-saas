@@ -318,7 +318,7 @@ Sois direct et précis.`;
       const prompt = `Génère une alerte trésorerie intelligente et contextuelle (2-3 phrases max, français) :
 Solde actuel : ${soldeActuel}€
 Première semaine critique : ${semainesEnDanger[0]?.debut} (solde prévu : ${semainesEnDanger[0]?.sol}€)
-Commissions dues : ${commissionsDues}€
+Commissions partenaires à virer : ${commissionsDues}€
 Clients en retard : ${(clientsEnRetard || []).map((c: any) => c.client + ' (' + c.montant + '€)').join(', ')}
 
 Explique POURQUOI le solde va baisser et donne 2 actions concrètes pour l'éviter. Sois précis et chiffré.`;
@@ -340,7 +340,7 @@ Explique POURQUOI le solde va baisser et donne 2 actions concrètes pour l'évit
     try {
       const prompt = `Génère un rapport trésorerie hebdomadaire WhatsApp (5-6 lignes max, français, emojis autorisés) :
 Solde : ${soldeActuel}€ | Score santé : ${scoreFinancier}/100 | Point mort semaine : ${pointMort}€
-Commissions dues : ${commissionsDues}€ | Clients en retard : ${(clientsEnRetard || []).length}
+Commissions partenaires à virer : ${commissionsDues}€ | Clients en retard : ${(clientsEnRetard || []).length}
 Inclus : 1 chiffre clé, 1 risque, 1 priorité cette semaine. Commence par "Bonjour${tenantRow?.prenom ? ' ' + tenantRow.prenom : ''}"`;
 
       const message = await askClaude(prompt, 300);
@@ -397,7 +397,7 @@ Inclus : 1 chiffre clé, 1 risque, 1 priorité cette semaine. Commence par "Bonj
       const prompt = `Génère un rapport trésorerie (8-10 lignes, français, sans emojis, ton professionnel, format prêt pour un email) :
 Solde actuel : ${soldeActuel}€ | Score santé : ${scoreFinancier}/100 | Solde projeté à 90 jours : ${soldeJ90}€
 Point mort hebdomadaire : ${pointMort}€ | BFR : ${bfr}€
-Commissions dues : ${commissionsDues}€ | Factures emises en attente : ${facturesEnAttente}€ | Devis signés non facturés : ${devisSignesNonFactures || 0}€
+Commissions partenaires à virer : ${commissionsDues}€ | Factures emises en attente : ${facturesEnAttente}€ | Devis signés non facturés : ${devisSignesNonFactures || 0}€
 Clients en retard : ${(clientsEnRetard || []).length}
 Structure : un résumé de la situation, le point le plus urgent, une recommandation.`;
       const contenu = await askClaude(prompt, 500);
