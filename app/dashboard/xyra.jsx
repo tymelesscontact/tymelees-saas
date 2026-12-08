@@ -258,7 +258,7 @@ export default function Xyra() {
     investissement:<PageInvestissementModule plan={plan} modulesActifs={modulesActifs} showToast={showToast} UpgradeWall={UpgradeWall} activeCompany={activeCompany}/>,
     compta:<PageComptaModule plan={plan} modulesActifs={modulesActifs} showToast={showToast} UpgradeWall={UpgradeWall} activeCompany={activeCompany}/>,
     notefrais:<PageNoteFraisModule plan={plan} modulesActifs={modulesActifs} showToast={showToast} activeCompany={activeCompany} UpgradeWall={UpgradeWall}/>,
-    tresorerie:<PageTresorerieModule plan={plan} modulesActifs={modulesActifs} showToast={showToast} UpgradeWall={UpgradeWall} activeCompany={activeCompany}/>,
+    tresorerie:<PageTresorerieModule plan={plan} modulesActifs={modulesActifs} showToast={showToast} UpgradeWall={UpgradeWall} activeCompany={activeCompany} setPage={setPage}/>,
     analytique:<PageAnalytiqueModule plan={plan} modulesActifs={modulesActifs} showToast={showToast} UpgradeWall={UpgradeWall} activeCompany={activeCompany}/>,
     clients:<PageClientsModule plan={plan} modulesActifs={modulesActifs} showToast={showToast} profil={profil} setPage={setPage} UpgradeWall={UpgradeWall} activeCompany={activeCompany}/>,
     fournisseurs:<PageFournisseursModule plan={plan} modulesActifs={modulesActifs} showToast={showToast} setPage={setPage} UpgradeWall={UpgradeWall} activeCompany={activeCompany}/>,
