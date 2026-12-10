@@ -17,6 +17,10 @@ const PageDeploiementTenant=({plan, modulesActifs,showToast,UpgradeWall})=>{
   const[analyseChurn,setAnalyseChurn]=useState("");
   const[iaLoading,setIaLoading]=useState(false);
   const[upsellEmail,setUpsellEmail]=useState("");
+  // Email affiche dans la fiche client : son sujet et le client a qui il est destine
+  const[emailSujet,setEmailSujet]=useState("");
+  const[emailPour,setEmailPour]=useState(null);
+  const[envoiEmailEnCours,setEnvoiEmailEnCours]=useState(false);
   const[showProvision,setShowProvision]=useState(false);
   const[provisionForm,setProvisionForm]=useState({societe:"",email:"",plan:"starter",pays:"France",metier:""});
   const[showRevendeurForm,setShowRevendeurForm]=useState(false);
@@ -43,7 +47,7 @@ const PageDeploiementTenant=({plan, modulesActifs,showToast,UpgradeWall})=>{
       const d=await res.json();
       if(d.success){showToast("✅ Demande envoyée ! WhatsApp + email reçus par l'équipe Xyra");setShowRevendeurForm(false);setRevendeurForm({nom:"",email:"",societe:"",tel:"",message:"",plan_revendeur:""});}
       else showToast("❌ Erreur");
-    }catch(e){showToast("❌ Erreur");}
+    }catch{showToast("❌ Erreur");}
     setRevendeurLoading(false);
   };
 
@@ -120,11 +124,56 @@ const PageDeploiementTenant=({plan, modulesActifs,showToast,UpgradeWall})=>{
   };
 
   const genererUpsell=async(t)=>{
+    setSelectedClient(t);
     try{
       const res=await fetch('/api/deploiement',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'generer_upsell',societe:t.societe,plan:t.plan,metier:t.metier,taille:t.taille})});
       const d=await res.json();
-      if(d.success){setUpsellEmail(d.email);showToast("✅ Email upsell généré");}
-    }catch(e){showToast("❌ Erreur");}
+      if(d.success){setUpsellEmail(d.email);setEmailSujet("Passez au niveau supérieur avec Xyra");setEmailPour(t);showToast("✅ Email upsell généré");}
+    }catch{showToast("❌ Erreur");}
+  };
+  // Relance : texte redige par l'IA (route owner /api/abonnes), relu puis envoye depuis notifications@xyraio.fr
+  const genererRelance=async(t)=>{
+    setSelectedClient(t);
+    try{
+      const inactif=t.last_login?Math.floor((new Date().getTime()-new Date(t.last_login).getTime())/86400000):null;
+      const res=await fetch('/api/abonnes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'relance_ia',abonne:{societe:t.societe,plan:t.plan,statut:t.statut,inactif_jours:inactif??"inconnu"}})});
+      const d=await res.json();
+      if(d.success){setUpsellEmail(d.message);setEmailSujet("Des nouvelles de Xyra");setEmailPour(t);showToast("✍️ Relance rédigée : relisez puis cliquez Envoyer");}
+      else showToast("❌ "+(d.error||"Erreur"));
+    }catch{showToast("❌ Erreur de connexion");}
+  };
+  const envoyerEmailClient=async()=>{
+    const t=emailPour;
+    if(envoiEmailEnCours||!t)return;
+    if(!t.email)return showToast("⚠️ Ce client n'a pas d'email");
+    if(!upsellEmail.trim()||!emailSujet.trim())return showToast("⚠️ Sujet et message requis");
+    if(!confirm(`Envoyer cet email à ${t.email} depuis notifications@xyraio.fr ?`))return;
+    setEnvoiEmailEnCours(true);
+    try{
+      const esc=(v)=>String(v).replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
+      const res=await fetch('/api/abonnes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'envoyer_email',email:t.email,sujet:emailSujet.trim(),corps:esc(upsellEmail)})});
+      const d=await res.json();
+      if(d.success){showToast(`✅ Email envoyé à ${t.email}`);setUpsellEmail("");setEmailPour(null);}
+      else showToast("❌ "+(d.error||"Erreur"));
+    }catch{showToast("❌ Erreur de connexion");}
+    setEnvoiEmailEnCours(false);
+  };
+  const ouvrirWhatsApp=(t)=>{
+    const num=String(t.telephone_contact||t.telephone_entreprise||t.whatsapp_numero||"").replace(/[^0-9]/g,"").replace(/^0(?=[1-9])/,"33");
+    if(!num)return showToast("⚠️ Aucun numéro de téléphone pour ce client");
+    window.open(`https://wa.me/${num}`,"_blank");
+  };
+  const changerStatutClient=async(t,suspendre)=>{
+    if(!confirm(suspendre?`Suspendre ${t.societe} ? Le client n'aura plus accès à Xyra.`:`Réactiver ${t.societe} ?`))return;
+    try{
+      const res=await fetch('/api/abonnes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:suspendre?'suspendre':'reactiver',id:t.id})});
+      const d=await res.json();
+      if(!res.ok||!d.success)return showToast("❌ "+(d.error||"Erreur"));
+      const statut=suspendre?"suspendu":"actif";
+      setTenants(ts=>ts.map(x=>x.id===t.id?{...x,statut}:x));
+      setSelectedClient(c=>c&&c.id===t.id?{...c,statut}:c);
+      showToast(suspendre?"🔒 Compte suspendu":"✅ Compte réactivé");
+    }catch{showToast("❌ Erreur de connexion");}
   };
 
   const alerterInactifs=async()=>{
@@ -132,7 +181,7 @@ const PageDeploiementTenant=({plan, modulesActifs,showToast,UpgradeWall})=>{
     try{
       await fetch('/api/deploiement',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'alerte_inactifs',inactifs})});
       showToast("✅ Alertes inactifs envoyées");
-    }catch(e){showToast("❌ Erreur");}
+    }catch{showToast("❌ Erreur");}
   };
 
   const envoyerRapport=async()=>{
@@ -140,7 +189,7 @@ const PageDeploiementTenant=({plan, modulesActifs,showToast,UpgradeWall})=>{
     try{
       await fetch('/api/deploiement',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'rapport_mensuel',mrr,actifs,essais:essai,churnes:churn,commissions:stats.commissions})});
       showToast("✅ Rapport mensuel envoyé");
-    }catch(e){showToast("❌ Erreur");}
+    }catch{showToast("❌ Erreur");}
   };
 
   const provisionner=async()=>{
@@ -150,7 +199,7 @@ const PageDeploiementTenant=({plan, modulesActifs,showToast,UpgradeWall})=>{
       const d=await res.json();
       if(d.success){showToast("✅ Client provisionné + notif WhatsApp");setShowProvision(false);setProvisionForm({societe:"",email:"",plan:"starter",pays:"France",metier:""});load();}
       else showToast("❌ "+d.error);
-    }catch(e){showToast("❌ Erreur");}
+    }catch{showToast("❌ Erreur");}
   };
 
   if(!hasAccess(plan,"deploiement",modulesActifs))return <div style={{padding:20}}><UpgradeWall page="deploiement" plan={plan}/></div>;
@@ -193,16 +242,20 @@ const PageDeploiementTenant=({plan, modulesActifs,showToast,UpgradeWall})=>{
           <STitle>⚡ Actions rapides</STitle>
           <div style={{display:"flex",flexDirection:"column",gap:8}}>
             <Btn onClick={()=>genererUpsell(t)} style={{fontSize:11}}>🤖 Générer email upsell IA</Btn>
-            <BtnGhost onClick={()=>showToast("📧 Email de relance envoyé")} style={{fontSize:11}}>📧 Email de relance</BtnGhost>
-            <BtnGhost onClick={()=>showToast("💬 WhatsApp ouvert")} style={{fontSize:11}}>💬 WhatsApp</BtnGhost>
-            <BtnGhost onClick={()=>showToast("🔒 Compte suspendu")} style={{fontSize:11,color:C.red,borderColor:`${C.red}44`}}>🔒 Suspendre</BtnGhost>
+            <BtnGhost onClick={()=>genererRelance(t)} style={{fontSize:11}}>📧 Email de relance</BtnGhost>
+            <BtnGhost onClick={()=>ouvrirWhatsApp(t)} style={{fontSize:11}}>💬 WhatsApp</BtnGhost>
+            {t.statut==="suspendu"
+              ?<BtnGhost onClick={()=>changerStatutClient(t,false)} style={{fontSize:11,color:C.green,borderColor:`${C.green}44`}}>🔓 Réactiver</BtnGhost>
+              :<BtnGhost onClick={()=>changerStatutClient(t,true)} style={{fontSize:11,color:C.red,borderColor:`${C.red}44`}}>🔒 Suspendre</BtnGhost>}
           </div>
         </Card>
-        {upsellEmail&&<Card style={{borderColor:`${C.purple}44`}}>
-          <div style={{fontSize:10,color:C.purple,fontWeight:600,marginBottom:6}}>🤖 EMAIL UPSELL IA GÉNÉRÉ</div>
-          <div style={{fontSize:11,color:C.text,lineHeight:1.7,whiteSpace:"pre-line"}}>{upsellEmail}</div>
+        {upsellEmail&&emailPour?.id===t.id&&<Card style={{borderColor:`${C.purple}44`}}>
+          <div style={{fontSize:10,color:C.purple,fontWeight:600,marginBottom:6}}>{"🤖 EMAIL RÉDIGÉ PAR L'IA — relisez avant d'envoyer"}</div>
+          <Inp value={emailSujet} onChange={e=>setEmailSujet(e.target.value)} placeholder="Sujet" style={{width:"100%",marginBottom:6}}/>
+          <textarea value={upsellEmail} onChange={e=>setUpsellEmail(e.target.value)} rows={8} style={{width:"100%",background:C.card2,color:C.text,border:`1px solid ${C.border}`,borderRadius:8,padding:8,fontSize:11,lineHeight:1.6,fontFamily:"inherit",resize:"vertical"}}/>
+          <div style={{fontSize:10,color:C.muted,marginTop:4}}>À : {t.email||"aucun email"} · depuis notifications@xyraio.fr</div>
           <div style={{display:"flex",gap:6,marginTop:10}}>
-            <Btn onClick={()=>showToast("📧 Email envoyé !")} style={{fontSize:10}}>📧 Envoyer</Btn>
+            <Btn onClick={envoyerEmailClient} style={{fontSize:10,opacity:envoiEmailEnCours?.5:1}}>{envoiEmailEnCours?"Envoi...":"📧 Envoyer"}</Btn>
             <BtnGhost onClick={()=>{navigator.clipboard?.writeText(upsellEmail);showToast("✅ Copié");}} style={{fontSize:10}}>📋 Copier</BtnGhost>
           </div>
         </Card>}
@@ -325,7 +378,7 @@ const PageDeploiementTenant=({plan, modulesActifs,showToast,UpgradeWall})=>{
                 <Td>
                   <div style={{display:"flex",gap:4}}>
                     <Btn onClick={()=>setSelectedClient(t)} style={{fontSize:9,padding:"3px 8px"}}>Voir</Btn>
-                    {score<50&&<BtnGhost onClick={()=>showToast("📧 Demande envoyée")} style={{fontSize:9,padding:"3px 6px",color:C.red,borderColor:`${C.red}44`}}>⚠</BtnGhost>}
+                    {score<50&&<BtnGhost onClick={()=>genererRelance(t)} style={{fontSize:9,padding:"3px 6px",color:C.red,borderColor:`${C.red}44`}}>⚠</BtnGhost>}
                   </div>
                 </Td>
               </tr>;
@@ -402,7 +455,7 @@ const PageDeploiementTenant=({plan, modulesActifs,showToast,UpgradeWall})=>{
               <Td><St s={t.statut}/></Td>
               <Td><div style={{display:"flex",gap:4}}>
                 <Btn onClick={()=>genererUpsell(t)} style={{fontSize:9,padding:"3px 8px"}}>🤖 Upsell IA</Btn>
-                <BtnGhost onClick={()=>showToast("📧 Relance envoyée")} style={{fontSize:9,color:C.orange}}>📧</BtnGhost>
+                <BtnGhost onClick={()=>genererRelance(t)} style={{fontSize:9,color:C.orange}}>📧</BtnGhost>
               </div></Td>
             </tr>;
           })}</tbody>

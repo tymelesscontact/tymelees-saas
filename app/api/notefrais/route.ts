@@ -134,6 +134,52 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ success: true });
   }
 
+  // Envoi des notes de frais d'un mois a l'expert-comptable : email depuis notifications@xyraio.fr + CSV joint
+  if (action === "envoyer_comptable") {
+    if (!tenantId) return NextResponse.json({ success: false, error: "non_autorise" }, { status: 401 })
+    if (!(await estAutoriseGererEquipe(req, tenantId))) {
+      return NextResponse.json({ success: false, error: "reserve_au_proprietaire_ou_admin" }, { status: 403 })
+    }
+    const mois = String(body.mois || "")
+    if (!/^\d{4}-\d{2}$/.test(mois)) return NextResponse.json({ success: false, error: "Mois invalide" }, { status: 400 })
+    const emailSaisi = typeof body.email_comptable === "string" ? body.email_comptable.trim() : ""
+    if (emailSaisi) {
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailSaisi)) return NextResponse.json({ success: false, error: "Email invalide" }, { status: 400 })
+      await sb.from("tenants").update({ email_comptable: emailSaisi }).eq("id", tenantId)
+    }
+    const { data: t } = await sb.from("tenants").select("email_comptable,societe").eq("id", tenantId).maybeSingle()
+    if (!t?.email_comptable) return NextResponse.json({ success: false, error: "email_comptable_manquant" }, { status: 400 })
+    const [an, m] = mois.split("-").map(Number)
+    const fin = new Date(Date.UTC(an, m, 1)).toISOString().slice(0, 10)
+    let qn = sb.from("notes_frais").select("date,employe,categorie,marchand,montant,tva,tva_deductible,statut,projet,compte_cpt").eq("tenant_id", tenantId).gte("date", `${mois}-01`).lt("date", fin).order("date")
+    const UUIDc = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+    if (body.company_id && UUIDc.test(body.company_id)) qn = qn.eq("company_id", body.company_id)
+    const { data: notesMois } = await qn
+    if (!notesMois?.length) return NextResponse.json({ success: false, error: "Aucune note de frais ce mois-ci" }, { status: 400 })
+    const cel = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`
+    const num = (v: unknown) => Number(v || 0).toFixed(2).replace(".", ",")
+    const csv = "\uFEFF" + [["Date", "Salarié", "Catégorie", "Marchand", "Montant TTC", "TVA", "Statut", "Projet", "Compte"].join(";"),
+      ...notesMois.map((n) => [cel(n.date), cel(n.employe), cel(n.categorie), cel(n.marchand), num(n.montant), num(n.tva_deductible ?? n.tva), cel(n.statut), cel(n.projet), cel(n.compte_cpt)].join(";"))].join("\r\n")
+    const total = notesMois.reduce((a: number, n) => a + Number(n.montant || 0), 0)
+    const ENTITES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }
+    const echap = (x: string) => x.replace(/[&<>"]/g, (c) => ENTITES[c])
+    const libelleMois = new Date(`${mois}-15`).toLocaleDateString("fr-FR", { month: "long", year: "numeric" })
+    try {
+      const { Resend } = await import("resend")
+      const resend = new Resend(process.env.RESEND_API_KEY)
+      const { error: errEnvoi } = await resend.emails.send({
+        from: "Xyra <notifications@xyraio.fr>", to: t.email_comptable,
+        subject: `Notes de frais — ${t.societe || "Xyra"} — ${libelleMois}`,
+        html: `<div style="font-family:sans-serif;max-width:640px"><p>Bonjour,</p><p>Veuillez trouver ci-joint les notes de frais de <strong>${echap(t.societe || "notre entreprise")}</strong> pour <strong>${libelleMois}</strong> : ${notesMois.length} note(s), ${total.toFixed(2).replace(".", ",")} € TTC.</p><p>Les justificatifs sont consultables dans Xyra.</p><p>Cordialement</p></div>`,
+        attachments: [{ filename: `notes-de-frais-${mois}.csv`, content: Buffer.from(csv, "utf-8").toString("base64") }],
+      })
+      if (errEnvoi) return NextResponse.json({ success: false, error: "Envoi refusé : " + errEnvoi.message }, { status: 502 })
+    } catch (e) {
+      return NextResponse.json({ success: false, error: "Envoi impossible : " + (e as Error).message }, { status: 502 })
+    }
+    return NextResponse.json({ success: true, envoye_a: t.email_comptable, nb: notesMois.length })
+  }
+
   if (action === "update") {
     const { id, statut } = body
     if (!id || !statut) {

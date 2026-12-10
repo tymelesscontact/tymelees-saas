@@ -472,7 +472,7 @@ const PageSettings=({plan,showToast,sirApiKey,setSirApiKey,profil,setProfil,PLAN
   const[theme,setTheme]=useState("dark");
   const[langue,setLangue]=useState("fr");
   const[deux_fa,setDeuxFa]=useState(true);
-  const[domaine,setDomaine]=useState({sous_domaine:"curtiss",domaine_custom:"",ssl:true,actif:false});
+  const[domaine,setDomaine]=useState({sous_domaine:"",domaine_custom:"",ssl:true,actif:false});
   const[utilisateurs,setUtilisateurs]=useState([]);
   const[inviteForm,setInviteForm]=useState({nom:"",prenom:"",email:"",role:"Collaborateur"});
   const[invitationEnCours,setInvitationEnCours]=useState(false);
@@ -1080,16 +1080,18 @@ const PageSettings=({plan,showToast,sirApiKey,setSirApiKey,profil,setProfil,PLAN
         <STitle>🌍 URL Xyra (sous-domaine)</STitle>
         <div style={{background:C.card2,borderRadius:10,padding:14,marginBottom:12,border:`1px solid ${C.border}`}}>
           <div style={{fontSize:9,color:C.muted,marginBottom:4}}>URL ACTUELLE</div>
-          <div style={{fontFamily:"monospace",fontSize:13,color:C.teal}}>{domaine.sous_domaine}.xyra.io</div>
+          {/* Les sous-domaines personnalises n'existent pas encore : on affiche la vraie adresse */}
+          <div style={{fontFamily:"monospace",fontSize:13,color:C.teal}}>xyraio.fr</div>
         </div>
         <div style={{marginBottom:12}}>
           <label style={{fontSize:11,color:C.muted,display:"block",marginBottom:4}}>Personnaliser le sous-domaine</label>
           <div style={{display:"flex",gap:8,alignItems:"center"}}>
             <Inp value={domaine.sous_domaine} onChange={e=>setDomaine(d=>({...d,sous_domaine:e.target.value}))} placeholder="votre-nom" style={{flex:1}}/>
-            <span style={{fontSize:11,color:C.muted,whiteSpace:"nowrap"}}>.xyra.io</span>
+            <span style={{fontSize:11,color:C.muted,whiteSpace:"nowrap"}}>.xyraio.fr</span>
           </div>
         </div>
-        <Btn onClick={()=>showToast(`✅ Sous-domaine "${domaine.sous_domaine}.xyra.io" activé !`)}>Appliquer</Btn>
+        <div style={{fontSize:10,color:C.muted,marginBottom:8}}>{"🕓 Bientôt disponible : votre adresse personnalisée n'est pas encore activable."}</div>
+        <Btn onClick={()=>showToast("🕓 Les sous-domaines personnalisés arrivent bientôt — rien n'a été modifié")}>Appliquer</Btn>
       </Card>
       <Card>
         <STitle>🏷 Domaine personnalisé (White-label)</STitle>

@@ -27,6 +27,19 @@ const PageNotifications=({notifs,setNotifs,showToast,activeCompany})=>{
       }
     }catch(e){console.log("Mode local notifications");}
   };
+  const[testEnCours,setTestEnCours]=useState(false);
+  const testerNotification=async(evt,message)=>{
+    if(testEnCours)return;
+    setTestEnCours(true);
+    try{
+      const res=await fetch('/api/notifications',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'tester',evt,message})});
+      const d=await res.json();
+      if(!res.ok||!d.success)showToast("❌ "+(d.error||"Erreur"));
+      else if(evt)showToast(`📱 Test "${evt}" envoyé (${d.canal==="whatsapp"?"WhatsApp":d.canal||"email"})`);
+      else{showToast(d.canal?`🔔 Notification test créée et envoyée (${d.canal==="whatsapp"?"WhatsApp":d.canal})`:"🔔 Notification test créée (aucun numéro ni email pour l'envoi)");_loadNotifs();}
+    }catch{showToast("❌ Erreur de connexion");}
+    setTestEnCours(false);
+  };
   const _marquerLu=async(id)=>{
     try{
       await fetch('/api/notifications',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'marquer_lu',id})});
@@ -46,7 +59,7 @@ const PageNotifications=({notifs,setNotifs,showToast,activeCompany})=>{
       await fetch('/api/notifications',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'traiter',id})});
       setNotifs(ns=>ns.filter(x=>x.id!==id));
       showToast("✅ Notification traitee");
-    }catch(e){showToast("❌ Erreur de connexion");}
+    }catch{showToast("❌ Erreur de connexion");}
   };
   const _digestQuotidien=async()=>{
     showToast("⏳ Envoi du digest WhatsApp...");
@@ -55,7 +68,7 @@ const PageNotifications=({notifs,setNotifs,showToast,activeCompany})=>{
       const data=await res.json();
       if(data.success)showToast(`✅ Digest envoyé — ${data.nb} priorité(s)`);
       else showToast("❌ "+(data.error||"Erreur"));
-    }catch(e){showToast("❌ Erreur");}
+    }catch{showToast("❌ Erreur");}
   };
   const _updatePref=async(type,fields)=>{
     try{
@@ -75,6 +88,12 @@ const PageNotifications=({notifs,setNotifs,showToast,activeCompany})=>{
   });
   // Les interrupteurs Push / WhatsApp / Email refletent les preferences enregistrees en base.
   const configAffichee=Object.fromEntries(Object.entries(config).map(([k,v])=>{const p=_prefs.find(x=>x.type===k);return [k,p?{...v,push:p.push_actif??v.push,whatsapp:p.whatsapp_actif??v.whatsapp,email:p.email_actif??v.email}:v];}));
+  const basculerPref=(k,prop)=>{
+    const v=configAffichee[k];if(!v)return;
+    const nv={...v,[prop]:!v[prop]};
+    setConfig(c=>({...c,[k]:nv}));
+    if(prop!=="actif"){const valeurs={push_actif:nv.push,whatsapp_actif:nv.whatsapp,email_actif:nv.email};setPrefs(ps=>ps.some(x=>x.type===k)?ps.map(x=>x.type===k?{...x,...valeurs}:x):[...ps,{type:k,...valeurs}]);_updatePref(k,valeurs);}
+  };
   const[filtreType,setFiltreType]=useState("tous");
   const[filtreStatut,setFiltreStatut]=useState("tous");
 
@@ -94,7 +113,7 @@ const PageNotifications=({notifs,setNotifs,showToast,activeCompany})=>{
         <div style={{fontSize:11,color:C.muted}}>Centre · Configuration · WhatsApp auto · Popup temps réel · {nonLus} non lues</div></div>
       <div style={{display:"flex",gap:8}}>
         {nonLus>0&&<BtnGhost onClick={marquerLus}>✓ Tout marquer lu</BtnGhost>}
-        <Btn onClick={()=>showToast("🔔 Notification test envoyée !")}>🔔 Tester</Btn>
+        <Btn onClick={()=>testerNotification(null,null)} style={{opacity:testEnCours?.5:1}}>🔔 Tester</Btn>
       </div>
     </div>
 
@@ -181,15 +200,15 @@ const PageNotifications=({notifs,setNotifs,showToast,activeCompany})=>{
         <div style={{fontSize:12,color:C.text,lineHeight:1.7}}>Le bot WhatsApp Xyra envoie automatiquement des notifications à vous et vos clients selon les événements configurés ci-dessous.</div>
       </div>
       <div style={{display:"flex",flexDirection:"column",gap:8}}>
-        {[{evt:"Paiement reçu",msg:"💰 Paiement de {montant} reçu de {client}. Votre wallet Xyra est crédité.",actif:true},{evt:"Devis signé",msg:"✅ {client} vient de signer le devis {id} pour {montant}. Félicitations !",actif:true},{evt:"Stock critique",msg:"⚠️ ALERTE STOCK : {article} est en dessous du seuil minimum ({qte} {u} restants). Commander chez {four}.",actif:true},{evt:"Nouveau lead",msg:"🎯 Nouveau lead soumis par {partenaire} : {entreprise}. Valeur estimée : {ca}€.",actif:true},{evt:"Rappel devis",msg:"📋 Rappel : le devis {id} pour {client} ({montant}) est en attente depuis {jours} jours.",actif:true},{evt:"Mission terminée",msg:"✅ Mission terminée : {service} chez {client}. L'équipe {equipe} a terminé à {heure}.",actif:false}].map((w,i)=><Card key={i} style={{borderColor:w.actif?`${C.green}33`:C.border}}>
+        {[{evt:"Paiement reçu",type:"paiement",msg:"💰 Paiement de {montant} reçu de {client}. Votre wallet Xyra est crédité.",actif:true},{evt:"Devis signé",type:"devis",msg:"✅ {client} vient de signer le devis {id} pour {montant}. Félicitations !",actif:true},{evt:"Stock critique",type:"stock",msg:"⚠️ ALERTE STOCK : {article} est en dessous du seuil minimum ({qte} {u} restants). Commander chez {four}.",actif:true},{evt:"Nouveau lead",type:"client",msg:"🎯 Nouveau lead soumis par {partenaire} : {entreprise}. Valeur estimée : {ca}€.",actif:true},{evt:"Rappel devis",type:"devis",msg:"📋 Rappel : le devis {id} pour {client} ({montant}) est en attente depuis {jours} jours.",actif:true},{evt:"Mission terminée",type:"client",msg:"✅ Mission terminée : {service} chez {client}. L'équipe {equipe} a terminé à {heure}.",actif:false}].map((w,i)=><Card key={i} style={{borderColor:w.actif?`${C.green}33`:C.border}}>
           <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:8}}>
             <div style={{fontSize:12,fontWeight:700}}>{w.evt}</div>
-            <div onClick={()=>showToast(w.actif?"🔕 Notification désactivée":"🔔 Notification activée")} style={{width:36,height:20,borderRadius:10,background:w.actif?C.green:C.border,cursor:"pointer",position:"relative",flexShrink:0}}>
-              <div style={{position:"absolute",top:2,left:w.actif?18:2,width:16,height:16,borderRadius:"50%",background:"#fff"}}/>
+            <div onClick={()=>basculerPref(w.type,"whatsapp")} title="Envoi WhatsApp pour cette catégorie (même réglage que l'onglet Configuration)" style={{width:36,height:20,borderRadius:10,background:configAffichee[w.type]?.whatsapp?C.green:C.border,cursor:"pointer",position:"relative",flexShrink:0}}>
+              <div style={{position:"absolute",top:2,left:configAffichee[w.type]?.whatsapp?18:2,width:16,height:16,borderRadius:"50%",background:"#fff"}}/>
             </div>
           </div>
           <div style={{background:C.dark,borderRadius:6,padding:8,fontSize:10,color:C.muted,fontFamily:"monospace",lineHeight:1.6}}>{w.msg}</div>
-          <button onClick={()=>showToast(`📱 Message test "${w.evt}" envoyé sur WhatsApp`)} style={{marginTop:8,background:"transparent",color:C.green,border:`1px solid ${C.green}33`,borderRadius:5,padding:"4px 10px",cursor:"pointer",fontSize:10,fontFamily:"inherit"}}>📱 Tester ce message</button>
+          <button onClick={()=>testerNotification(w.evt,w.msg)} style={{marginTop:8,background:"transparent",color:C.green,border:`1px solid ${C.green}33`,borderRadius:5,padding:"4px 10px",cursor:"pointer",fontSize:10,fontFamily:"inherit"}}>📱 Tester ce message</button>
         </Card>)}
       </div>
     </div>}

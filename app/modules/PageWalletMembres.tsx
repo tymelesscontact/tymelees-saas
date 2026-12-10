@@ -6,6 +6,25 @@ import { hasAccess } from "../lib/plans";
 const PageWalletMembres=({plan, modulesActifs,showToast,UpgradeWall})=>{
   const[membres,setMembres]=useState([]);
   const[data,setData]=useState(null);
+  // Relance : texte redige par l'IA, montre pour accord, puis envoye depuis notifications@xyraio.fr
+  const relancerMembre=async(m)=>{
+    if(!m?.email)return showToast("⚠️ Ce membre n'a pas d'email");
+    try{
+      const r1=await fetch('/api/abonnes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'relance_ia',abonne:{societe:m.societe||m.nom,plan:m.plan,statut:m.statut,inactif_jours:m.jours_restants!==null&&m.jours_restants!==undefined?`essai J-${m.jours_restants}`:"inconnu"}})});
+      const d1=await r1.json();
+      if(!d1.success)return showToast("❌ "+(d1.error||"Erreur"));
+      if(!confirm(`Envoyer cet email à ${m.email} depuis notifications@xyraio.fr ?\n\n${d1.message}`))return;
+      const esc=(v)=>String(v).replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
+      const r2=await fetch('/api/abonnes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'envoyer_email',email:m.email,sujet:"Des nouvelles de Xyra",corps:esc(d1.message)})});
+      const d2=await r2.json();
+      if(d2.success)showToast(`✅ Email envoyé à ${m.email}`);else showToast("❌ "+(d2.error||"Erreur"));
+    }catch{showToast("❌ Erreur de connexion");}
+  };
+  const appelerMembre=(m)=>{
+    const num=String(m?.telephone_contact||m?.telephone_entreprise||"").replace(/[^0-9+]/g,"");
+    if(!num)return showToast("⚠️ Aucun numéro de téléphone pour ce membre");
+    window.location.href=`tel:${num}`;
+  };
   const[loading,setLoading]=useState(true);
   const[onglet,setOnglet]=useState("membres");
   const[analyseChurn,setAnalyseChurn]=useState("");
@@ -33,14 +52,14 @@ const PageWalletMembres=({plan, modulesActifs,showToast,UpgradeWall})=>{
     try{
       await fetch('/api/wallet-membres',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:type,tenant_id,nouveau_plan})});
       showToast(`✅ Plan mis à jour : ${nouveau_plan}`);load();
-    }catch(e){showToast("❌ Erreur");}
+    }catch{showToast("❌ Erreur");}
   };
 
   const changerStatut=async(tenant_id,action)=>{
     try{
       await fetch('/api/wallet-membres',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,tenant_id})});
       showToast(`✅ Statut mis à jour`);load();
-    }catch(e){showToast("❌ Erreur");}
+    }catch{showToast("❌ Erreur");}
   };
 
   const lancerAnalyseChurn=async()=>{
@@ -59,7 +78,7 @@ const PageWalletMembres=({plan, modulesActifs,showToast,UpgradeWall})=>{
       const res=await fetch('/api/wallet-membres',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'rapport_mrr',mrr:data?.mrr||0,membres_actifs:membres.filter(m=>m.statut==="actif").length,essais:data?.essais||0,expirant:data?.expirant||0,taux_churn:data?.tauxChurn||0})});
       const d=await res.json();
       if(d.success)showToast("✅ Rapport MRR envoyé");
-    }catch(e){showToast("❌ Erreur");}
+    }catch{showToast("❌ Erreur");}
   };
 
   const envoyerAlertes=async()=>{
@@ -67,7 +86,7 @@ const PageWalletMembres=({plan, modulesActifs,showToast,UpgradeWall})=>{
       const res=await fetch('/api/wallet-membres',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'alertes_expiration',membres})});
       const d=await res.json();
       showToast(`✅ ${d.alertes_envoyees} alerte(s) envoyée(s)`);
-    }catch(e){showToast("❌ Erreur");}
+    }catch{showToast("❌ Erreur");}
   };
 
   const exportCSV=()=>{
@@ -175,7 +194,7 @@ const PageWalletMembres=({plan, modulesActifs,showToast,UpgradeWall})=>{
                 <div style={{display:"flex",gap:4,flexWrap:"wrap"}}>
                   <BtnGhost onClick={()=>upgradeDowngrade(m.id,"enterprise","upgrade")} style={{fontSize:9,padding:"3px 6px",color:C.purple}}>↑ Upgrade</BtnGhost>
                   <BtnGhost onClick={()=>changerStatut(m.id,m.statut==="actif"?"suspendre":"reactiver")} style={{fontSize:9,padding:"3px 6px",color:m.statut==="actif"?C.orange:C.green}}>{m.statut==="actif"?"Suspendre":"Réactiver"}</BtnGhost>
-                  <BtnGhost onClick={()=>showToast("💬 Email envoyé")} style={{fontSize:9,padding:"3px 6px"}}>✉</BtnGhost>
+                  <BtnGhost onClick={()=>relancerMembre(m)} style={{fontSize:9,padding:"3px 6px"}}>✉</BtnGhost>
                 </div>
               </Td>
             </tr>;
@@ -237,8 +256,8 @@ const PageWalletMembres=({plan, modulesActifs,showToast,UpgradeWall})=>{
             <Td><Pill color={C.gold}>{m.plan||"starter"}</Pill></Td>
             <Td><span style={{color:Number(m.jours_restants)<=3?C.red:C.orange,fontWeight:700}}>{Number(m.jours_restants)<=0?"Expiré":`J-${m.jours_restants}`}</span></Td>
             <Td><div style={{display:"flex",gap:6}}>
-              <Btn onClick={()=>showToast("✉ Email de relance envoyé")} style={{fontSize:10,padding:"4px 8px"}}>✉ Relancer</Btn>
-              <BtnGhost onClick={()=>showToast("📞 Appel planifié")} style={{fontSize:10}}>📞</BtnGhost>
+              <Btn onClick={()=>relancerMembre(m)} style={{fontSize:10,padding:"4px 8px"}}>✉ Relancer</Btn>
+              <BtnGhost onClick={()=>appelerMembre(m)} style={{fontSize:10}}>📞</BtnGhost>
             </div></Td>
           </tr>)}</tbody>
         </table>}

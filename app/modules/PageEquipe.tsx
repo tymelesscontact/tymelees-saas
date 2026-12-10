@@ -1601,6 +1601,9 @@ const PageEquipe=({plan, modulesActifs,showToast,UpgradeWall,activeCompany,setPa
           titre: `${al.nom} — ${al.detail}`,
           detail: al.detail,
           couleur: al.type==="contrat"?C.red:al.type==="acompte"?C.orange:C.blue,
+          // Le bouton ouvre l'onglet ou l'alerte se traite (avant : faux « action enregistree », jamais affiche)
+          action: al.type==="contrat"?"Voir les contrats":al.type==="conge"?"Traiter les congés":al.type==="acompte"?"Valider l'acompte":null,
+          cible: al.type==="contrat"?"contrats":al.type==="conge"?"conges":al.type==="acompte"?"dashboard":null,
         })).map((a,i)=><div key={i} style={{background:`${a.couleur}11`,border:`1px solid ${a.couleur}33`,borderRadius:10,padding:14}}>
           <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start"}}>
             <div style={{flex:1}}>
@@ -1610,7 +1613,7 @@ const PageEquipe=({plan, modulesActifs,showToast,UpgradeWall,activeCompany,setPa
               </div>
               <div style={{fontSize:11,color:"#EAE6DE",lineHeight:1.6,paddingLeft:24}}>{a.detail}</div>
             </div>
-            {a.action&&<button onClick={()=>showToast(`✅ Action "${a.action}" enregistrée !`)} style={{background:a.couleur,color:a.niveau==="good"?"#000":"#000",border:"none",borderRadius:6,padding:"6px 12px",cursor:"pointer",fontSize:11,fontFamily:"inherit",fontWeight:600,flexShrink:0,marginLeft:12}}>{a.action}</button>}
+            {a.action&&a.cible&&<button onClick={()=>setOnglet(a.cible)} style={{background:a.couleur,color:a.niveau==="good"?"#000":"#000",border:"none",borderRadius:6,padding:"6px 12px",cursor:"pointer",fontSize:11,fontFamily:"inherit",fontWeight:600,flexShrink:0,marginLeft:12}}>{a.action}</button>}
           </div>
         </div>)}
       </div>
