@@ -338,7 +338,7 @@ const PagePartenaires=({plan, modulesActifs,showToast,UpgradeWall,activeCompany,
           <thead><tr><TH>Prospect</TH><TH>Date</TH><TH>Statut</TH><TH>CA potentiel</TH><TH>Commission</TH></tr></thead>
           <tbody>{p.leads.map((l,j)=><tr key={l.id}>
             <Td style={{fontWeight:600}}>{l.nom}</Td>
-            <Td style={{color:C.muted,fontSize:10}}>{new Date(l.created_at).toLocaleDateString("fr")}</Td>
+            <Td style={{color:C.muted,fontSize:10}}>{l.created_at?new Date(l.created_at).toLocaleDateString("fr"):(l.date||"—")}</Td>
             <Td><Sel value={l.statut} onChange={e=>modifierLeadStatut(l,e.target.value)} style={{fontSize:10}}>
               <option value="en cours">En cours</option><option value="proposition">Proposition</option><option value="gagné">Gagné</option><option value="perdu">Perdu</option>
             </Sel></Td>

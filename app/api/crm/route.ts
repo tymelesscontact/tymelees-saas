@@ -40,6 +40,12 @@ export async function POST(req: NextRequest) {
   if (action === 'creer') {
     const { nom, contact, email, tel, metier, ca_potentiel, source, notes } = body;
     if (!nom) return NextResponse.json({ error: 'Nom requis' }, { status: 400 });
+    // Pas de doublon : meme email, ou meme nom quand il n'y a pas d'email
+    const emailNet = typeof email === 'string' ? email.trim() : '';
+    const { data: existant } = emailNet
+      ? await sb.from('crm_leads').select('id, nom').eq('tenant_id', tenantId).ilike('email', emailNet).limit(1).maybeSingle()
+      : await sb.from('crm_leads').select('id, nom').eq('tenant_id', tenantId).ilike('nom', String(nom).trim()).limit(1).maybeSingle();
+    if (existant) return NextResponse.json({ error: `Ce prospect existe déjà (${existant.nom})`, lead: existant }, { status: 409 });
     const { data, error } = await sb.from('crm_leads').insert({
       nom, contact, email, tel, metier, ca_potentiel: Number(ca_potentiel) || 0, source, notes,
       etape: 'Nouveau', score: 50, tenant_id: tenantId,

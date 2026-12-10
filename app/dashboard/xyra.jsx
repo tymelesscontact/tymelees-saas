@@ -43,7 +43,7 @@ import { MODULE_PRICES } from "../lib/plans";
 import { C, DEVISES, fmt, conv, inits, Card, CT, Btn, BtnGhost, Inp, Sel, TH, Td, STitle, KPI, Pill, Tabs, SM, St } from "../lib/ui";
 import { PLANS, PAGE_ACCESS, NAV, MAPPING_PLANS, normaliserPlan, PROFILS_SECTEURS, PROFIL_DEFAUT, MODULES_PAR_SECTEUR, getModulesBySecteur, hasAccess } from "../lib/dashboardConfig";
 import { PageBientot, SOON_MODULES, Chat, PayCard, Convertisseur } from "../modules/DashboardShared";
-import { METHODES_PAY, INIT_DEVIS, CRM_LEADS, CLIENTS, PARTENAIRES, ANNUAIRE, STOCK, PLANNING, CHARGES, TRESORERIE_90J, INIT_NOTIFS, CONTRATS, AVIS, FORMATION, EVENEMENTS, MSGS_EQUIPE, MSGS_PART, INIT_HISTO, INIT_COMM, INIT_REMB, INIT_FOUR, INIT_CARTES, MEMBRES_WALLET, METIERS } from "../lib/seedData";
+import { METHODES_PAY, CLIENTS, PARTENAIRES, ANNUAIRE, PLANNING, CHARGES, TRESORERIE_90J, INIT_NOTIFS, CONTRATS, AVIS, FORMATION, EVENEMENTS, MSGS_PART, INIT_HISTO, INIT_COMM, INIT_REMB, INIT_FOUR, INIT_CARTES, MEMBRES_WALLET, METIERS } from "../lib/seedData";
 // MODULE_PRICES importe depuis ../lib/plans (partage client/serveur).
 
 const IbanMondial=({showToast})=>{
@@ -244,7 +244,27 @@ export default function Xyra() {
     }).catch(()=>{});
   },[]);
 
-  const badges={notifs:notifs.filter(n=>!n.lu).length,devis:INIT_DEVIS.filter(d=>d.statut==="en_attente").length,crm:CRM_LEADS.filter(l=>l.etape==="Nouveau").length,comm:2,chat_eq:MSGS_EQUIPE.filter(m=>!m.lu).length,stock:STOCK.filter(s=>s.qte<s.min).length};
+  // Pastilles du menu : calculees sur les vraies donnees (avant : donnees d'exemple seedData + « 2 » en dur)
+  const[badgesReels,setBadgesReels]=useState({devis:0,crm:0,comm:0,chat_eq:0,stock:0});
+  useEffect(()=>{
+    let actif=true;
+    const j=(u)=>fetch(u).then(r=>r.ok?r.json():{}).catch(()=>({}));
+    const charger=async()=>{
+      const[dv,crm,st,ch,w]=await Promise.all([j('/api/devis?action=list'),j('/api/crm'),j('/api/stock'),j('/api/chat'),j('/api/wallet?action=list')]);
+      if(!actif)return;
+      setBadgesReels({
+        devis:(dv.devis||[]).filter(d=>["envoyé","vu","en_attente"].includes(d.statut)).length,
+        crm:(crm.leads||[]).filter(l=>l.etape==="Nouveau").length,
+        comm:(w.transactions||[]).filter(t=>t.type==="commission"&&t.statut==="à_virer").length,
+        chat_eq:(ch.conversations||[]).reduce((a,c)=>a+Number(c.nonLus||0),0),
+        stock:(st.articlesCritiques||[]).length,
+      });
+    };
+    charger();
+    const id=setInterval(charger,120000);
+    return()=>{actif=false;clearInterval(id);};
+  },[]);
+  const badges={notifs:notifs.filter(n=>!n.lu).length,...badgesReels};
 
   const pageMap={
     accueil:<PageAccueilModule notifs={notifs} setNotifs={setNotifs} profil={profil} setPage={setPage} activeCompany={activeCompany} vueGlobale={vueGlobale}/>,
@@ -354,9 +374,9 @@ export default function Xyra() {
         {/* User */}
         <a href="/admin" style={{display:"block",textDecoration:"none",padding:"10px 13px",borderTop:`1px solid ${C.border}`,cursor:"pointer"}}>
           <div style={{display:"flex",alignItems:"center",gap:8}}>
-            <div style={{width:30,height:30,borderRadius:"50%",background:`${C.gold}22`,border:`1px solid ${C.gold}55`,display:"flex",alignItems:"center",justifyContent:"center",fontSize:12,fontWeight:700,color:C.gold,flexShrink:0}}>C</div>
+            <div style={{width:30,height:30,borderRadius:"50%",background:`${C.gold}22`,border:`1px solid ${C.gold}55`,display:"flex",alignItems:"center",justifyContent:"center",fontSize:12,fontWeight:700,color:C.gold,flexShrink:0}}>{String(tenantInfo?.societe||tenantInfo?.email||"?").charAt(0).toUpperCase()}</div>
             <div style={{flex:1,minWidth:0}}>
-              <div style={{fontSize:11,fontWeight:600,color:C.text,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>Curtiss</div>
+              <div style={{fontSize:11,fontWeight:600,color:C.text,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{tenantInfo?.societe||tenantInfo?.email||"Mon compte"}</div>
               <div style={{fontSize:9,color:C.gold}}>★ Xyra Operating Center →</div>
             </div>
             {notifs.filter(n=>!n.lu).length>0&&<span style={{background:C.red,color:"#fff",borderRadius:20,padding:"0 5px",fontSize:9,fontWeight:700}}>{notifs.filter(n=>!n.lu).length}</span>}

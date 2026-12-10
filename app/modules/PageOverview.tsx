@@ -148,7 +148,7 @@ Donne : 1 constat positif, 1 point de vigilance, et 3 priorités concrètes pour
         {[
           {l:"CA ce mois",v:fmt(conv(data.caMois,"EUR",devise),devise),c:C.green,sub:"Réel confirmé"},
           {l:"Solde wallet",v:fmt(conv(data.solde,"EUR",devise),devise),c:data.solde>5000?C.teal:data.solde>2000?C.gold:C.red,sub:"Disponible"},
-          {l:"En attente",v:fmt(conv(data.montantEnAttente,"EUR",devise),devise),c:C.orange,sub:`${data.facturesEnAttente?.length||0} factures`},
+          {l:"En attente",v:fmt(conv(data.montantEnAttente,"EUR",devise),devise),c:C.orange,sub:`${data.facturesEnAttente?.length||0} factures · TTC`},
           {l:"Pipeline deals",v:fmt(conv(data.valeurPipeline,"EUR",devise),devise),c:C.blue,sub:`${data.dealsActifs?.length||0} deals actifs`},
           {l:"CA cette semaine",v:fmt(conv(data.caSemaine,"EUR",devise),devise),c:C.purple,sub:"7 derniers jours"},
           {l:"Commissions partenaires à virer",v:fmt(conv(data.commissionsDues,"EUR",devise),devise),c:data.commissionsDues>0?C.red:C.green,sub:data.commissionsDues>0?"À virer":"Tout à jour"},
@@ -163,7 +163,7 @@ Donne : 1 constat positif, 1 point de vigilance, et 3 priorités concrètes pour
       <STitle>🔮 Ce qui va arriver</STitle>
       <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
         <CT>
-          <div style={{fontSize:9,color:C.muted,marginBottom:4}}>FACTURES ÉMISES EN ATTENTE DE PAIEMENT</div>
+          <div style={{fontSize:9,color:C.muted,marginBottom:4}}>FACTURES ÉMISES EN ATTENTE DE PAIEMENT (TTC)</div>
           <div style={{fontSize:18,fontWeight:700,color:C.blue}}>{fmt(conv(data.montantEnAttente,"EUR",devise),devise)}</div>
           <div style={{fontSize:9,color:C.muted,marginTop:2}}>{data.facturesEnAttente?.length||0} facture(s)</div>
         </CT>

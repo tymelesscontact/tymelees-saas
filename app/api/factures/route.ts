@@ -152,6 +152,11 @@ export async function POST(req: NextRequest) {
       const { data: devisCheck } = await sb.from('devis').select('id').eq('id', devis_id).eq('tenant_id', tenantId).maybeSingle();
       devisIdValide = devisCheck?.id || null;
     }
+    // Un devis ne donne qu'une facture (double clic ou deuxieme conversion = doublon)
+    if (devisIdValide) {
+      const { data: dejaFacture } = await sb.from('factures').select('id, numero, statut').eq('tenant_id', tenantId).eq('devis_id', devisIdValide).eq('type_document', 'facture').neq('statut', 'annulée').limit(1).maybeSingle();
+      if (dejaFacture) return NextResponse.json({ error: `Ce devis a déjà été facturé (facture ${dejaFacture.numero})`, facture: dejaFacture }, { status: 409 });
+    }
 
     const ligneFacture: any = {
       numero,

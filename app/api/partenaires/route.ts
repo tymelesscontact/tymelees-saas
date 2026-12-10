@@ -120,6 +120,8 @@ export async function GET(req: NextRequest) {
     const leadsMapped = pLeads.map((l: any) => ({
       id: l.id, nom: l.nom, statut: l.statut, ca: Number(l.ca_estime || 0),
       date: l.created_at ? new Date(l.created_at).toLocaleDateString('fr') : '',
+      // L'ecran lit created_at (date du tableau, alerte « sans mise a jour depuis 7 jours ») : il manquait -> « Invalid Date »
+      created_at: l.created_at || null,
     }));
 
     const ca = leadsMapped.filter((l: any) => l.statut === 'gagné').reduce((a: number, l: any) => a + l.ca, 0);
