@@ -2,7 +2,7 @@
 import { useState, useEffect } from "react";
 import { C, fmt, Card, CT, BtnGhost, TH, Td, KPI, STitle, Pill, Tabs } from "../lib/ui";
 import { hasAccess } from "../lib/plans";
-import { facturesPayeesHorsWallet } from "../lib/chiffreAffaires";
+import { journalCompta, tvaCollecteeEncaissee, tvaDeductibleNotes, genererFEC } from "../lib/comptabilite";
 import { TabCharges, TabFournisseurs } from "./PageInvestissement";
 
 const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
@@ -10,7 +10,9 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
   const[wallet,setWallet]=useState([]);
   const[factures,setFactures]=useState([]);
   const[soldeReel,setSoldeReel]=useState(0);
-  const[tvaDeductible,setTvaDeductible]=useState(0);
+  const[notesFrais,setNotesFrais]=useState([]);
+  const[siren,setSiren]=useState("");
+  const[anneeFEC,setAnneeFEC]=useState(new Date().getFullYear());
   const[loadingCompta,setLoadingCompta]=useState(true);
 
   const loadCompta=async()=>{
@@ -23,13 +25,13 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
       if(wRes.transactions)setWallet(wRes.transactions);
       if(wRes.solde!=null)setSoldeReel(wRes.solde);
       if(fRes.factures)setFactures(fRes.factures);
+      fetch('/api/branding').then(r=>r.json()).then(d=>{if(d.branding?.siren)setSiren(d.branding.siren);}).catch(()=>{});
       try{
         // Passe par la route API (filtree par tenant cote serveur) au lieu
         // d'un acces Supabase direct depuis le navigateur.
         const nfUrl=activeCompany?.id?`/api/notefrais?company_id=${activeCompany.id}`:'/api/notefrais';
         const nfRes=await fetch(nfUrl).then(r=>r.json()).catch(()=>({}));
-        const validees=(nfRes.notes||[]).filter((n:any)=>n.statut==='validé');
-        setTvaDeductible(validees.reduce((a:number,n:any)=>a+Number(n.tva||0),0));
+        setNotesFrais(nfRes.notes||[]);
       }catch(e){/* module Notes de Frais optionnel */}
     }catch(e){console.error("Compta:",e);}
     setLoadingCompta(false);
@@ -39,11 +41,9 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
   const tabs=[{id:"journal",label:"📋 Journal"},{id:"bilan",label:"📊 Bilan"},{id:"tva",label:"💶 TVA"},{id:"charges",label:"💸 Charges"},{id:"fournisseurs",label:"🏭 Fournisseurs"},{id:"ia",label:"🤖 IA Fiscale"},{id:"export",label:"📤 Export"}];
   if(!hasAccess(plan,"compta",modulesActifs))return <div style={{padding:20}}><UpgradeWall page="compta" plan={plan}/></div>;
 
-  const journal=[
-    ...wallet.filter(w=>w.statut==="confirmé"||w.statut==="viré").map(w=>({date:w.created_at,libelle:w.libelle,montant:Number(w.montant),type:w.type==="entree"?"recette":"depense"})),
-    // Une facture payée par Stripe est déjà dans le Wallet : on ne la recompte pas (app/lib/chiffreAffaires.ts)
-    ...facturesPayeesHorsWallet(factures,wallet).map(f=>({date:f.date_emission,libelle:`Facture ${f.numero} — ${f.client_nom}`,montant:Number(f.montant_ttc),type:"recette"})),
-  ].sort((a,b)=>new Date(b.date)-new Date(a.date));
+  // Journal hors taxes, chaque mouvement une seule fois : factures payées (HT), encaissements sans
+  // facture, paiements sortants, commission Xyra, notes de frais validées (app/lib/comptabilite.ts)
+  const journal=journalCompta(wallet,factures,notesFrais);
 
   const recettes=journal.filter(j=>j.type==="recette").reduce((a,j)=>a+j.montant,0);
   const depenses=journal.filter(j=>j.type==="depense").reduce((a,j)=>a+j.montant,0);
@@ -54,25 +54,18 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
   const dettesFournisseurs=wallet.filter(w=>w.type==="fournisseur"&&w.statut==="à_virer").reduce((a,w)=>a+Number(w.montant),0);
   const commissionsDues=wallet.filter(w=>w.type==="commission"&&w.statut==="à_virer").reduce((a,w)=>a+Number(w.montant),0);
 
-  const tvaCollectee=factures.reduce((a,f)=>a+Number(f.montant_tva||0),0);
+  // TVA sur les encaissements (prestations de services) : factures payées seulement
+  const tvaCollectee=tvaCollecteeEncaissee(factures);
+  const tvaDeductible=tvaDeductibleNotes(notesFrais);
   const tvaAReverser=Math.max(0,tvaCollectee-tvaDeductible);
 
   const exportFEC=()=>{
-    const lignes=["JournalCode\tJournalLib\tEcritureNum\tEcritureDate\tCompteNum\tCompteLib\tCompAuxNum\tCompAuxLib\tPieceRef\tPieceDate\tEcritureLib\tDebit\tCredit\tEcritureLet\tDateLet\tValidDate\tMontantdevise\tIdevise"];
-    journal.forEach((j,i)=>{
-      const d=new Date(j.date);const dStr=isNaN(d)?"":`${d.getFullYear()}${String(d.getMonth()+1).padStart(2,"0")}${String(d.getDate()).padStart(2,"0")}`;
-      const num=String(i+1).padStart(5,"0");
-      if(j.type==="recette"){
-        lignes.push(`VT\tVentes\t${num}\t${dStr}\t512000\tBanque\t\t\tPC${num}\t${dStr}\t${j.libelle}\t${j.montant.toFixed(2)}\t0.00\t\t\t${dStr}\t\t`);
-        lignes.push(`VT\tVentes\t${num}\t${dStr}\t706000\tPrestations de services\t\t\tPC${num}\t${dStr}\t${j.libelle}\t0.00\t${j.montant.toFixed(2)}\t\t\t${dStr}\t\t`);
-      }else{
-        lignes.push(`AC\tAchats\t${num}\t${dStr}\t625100\tServices extérieurs\t\t\tPC${num}\t${dStr}\t${j.libelle}\t${j.montant.toFixed(2)}\t0.00\t\t\t${dStr}\t\t`);
-        lignes.push(`AC\tAchats\t${num}\t${dStr}\t512000\tBanque\t\t\tPC${num}\t${dStr}\t${j.libelle}\t0.00\t${j.montant.toFixed(2)}\t\t\t${dStr}\t\t`);
-      }
-    });
-    const blob=new Blob([lignes.join("\n")],{type:"text/plain;charset=utf-8"});
-    const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=`FEC_Xyra_${new Date().getFullYear()}.txt`;a.click();
-    showToast("✅ FEC téléchargé");
+    const fec=genererFEC(wallet,factures,notesFrais,Number(anneeFEC),siren);
+    if(fec.nbEcritures===0)return showToast(`⚠️ Aucune écriture en ${anneeFEC}`);
+    if(fec.desequilibres>0)return showToast(`❌ ${fec.desequilibres} écriture(s) déséquilibrée(s) : export bloqué, contactez le support`);
+    const blob=new Blob([fec.contenu],{type:"text/plain;charset=utf-8"});
+    const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=fec.nomFichier;a.click();
+    showToast(fec.sirenManquant?`✅ FEC ${anneeFEC} téléchargé — ajoutez votre SIREN dans Paramètres pour un nom de fichier conforme`:`✅ FEC ${anneeFEC} téléchargé (${fec.nbEcritures} écritures)`);
   };
 
   const exportCSV=()=>{
@@ -138,7 +131,7 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
         <KPI label="TVA déductible" val={fmt(tvaDeductible)} color={C.green}/>
         <KPI label="TVA à reverser" val={fmt(tvaAReverser)} color={C.orange}/>
       </div>
-      <div style={{marginTop:12,fontSize:11,color:C.muted}}>TVA collectée calculée depuis tes vraies factures. TVA déductible calculée depuis les Notes de Frais validées.</div>
+      <div style={{marginTop:12,fontSize:11,color:C.muted}}>TVA collectée sur tes factures payées (TVA sur les encaissements, règle des prestations de services ; avoirs déduits). TVA déductible : notes de frais validées.</div>
     </Card>}
     {onglet==="charges"&&<TabCharges showToast={showToast} activeCompany={activeCompany}/>}
     {onglet==="fournisseurs"&&<TabFournisseurs showToast={showToast} activeCompany={activeCompany}/>}
@@ -152,9 +145,14 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
     </Card>}
     {onglet==="export"&&<Card><STitle>📤 Exports comptables réels</STitle>
       <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:10}}>
-        <CT style={{cursor:"pointer"}} onClick={exportFEC}>
-          <div style={{fontSize:11,fontWeight:700,color:C.gold,marginBottom:2}}>FEC <Pill color={C.blue}>.txt</Pill></div>
-          <div style={{fontSize:10,color:C.muted}}>Fichier des Écritures Comptables — format légal</div>
+        <CT>
+          <div onClick={exportFEC} style={{cursor:"pointer"}}>
+            <div style={{fontSize:11,fontWeight:700,color:C.gold,marginBottom:2}}>FEC <Pill color={C.blue}>.txt</Pill></div>
+            <div style={{fontSize:10,color:C.muted}}>Fichier des Écritures Comptables — format légal</div>
+          </div>
+          <select value={anneeFEC} onChange={e=>setAnneeFEC(Number(e.target.value))} style={{marginTop:6,background:C.card2,color:C.text,border:`1px solid ${C.border}`,borderRadius:6,padding:"3px 6px",fontSize:10}}>
+            {[0,1,2].map(k=>new Date().getFullYear()-k).map(y=><option key={y} value={y}>Exercice {y}</option>)}
+          </select>
         </CT>
         <CT style={{cursor:"pointer"}} onClick={exportCSV}>
           <div style={{fontSize:11,fontWeight:700,color:C.gold,marginBottom:2}}>Journal <Pill color={C.blue}>.csv</Pill></div>
@@ -165,7 +163,7 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
           <div style={{fontSize:10,color:C.muted}}>Bilan comptable complet</div>
         </CT>
       </div>
-      <div style={{marginTop:12,fontSize:10,color:C.muted}}>Le FEC utilise une imputation comptable simplifiée (512000/706000/625100) — communique-le à ton expert-comptable pour vérification avant déclaration officielle.</div>
+      <div style={{marginTop:12,fontSize:10,color:C.muted}}>FEC par année civile : ventes (411/706/44571), encaissements (512, frais 6278), paiements (622/604/628), notes de frais (6xx/44566/421). Montants HT, TVA sur les encaissements. Communique-le à ton expert-comptable pour vérification avant déclaration officielle.</div>
     </Card>}
   </div>;
 };
