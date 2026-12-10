@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import { C, fmt, Card, CT, Btn, BtnGhost, TH, Td, STitle, Pill, Inp, Sel, SM, conv, DEVISES } from "../lib/ui";
 import { CLIENTS } from "../lib/seedData";
 import { hasAccess } from "../lib/plans";
+import { libelleScore } from "../lib/scoreSante";
 
 const PageTresorerie=({plan, modulesActifs,showToast,UpgradeWall,activeCompany,setPage})=>{
   const[devise,setDevise]=useState("EUR");
@@ -125,7 +126,7 @@ const PageTresorerie=({plan, modulesActifs,showToast,UpgradeWall,activeCompany,s
   const nbDevisSignesNonFactures=data?.nbDevisSignesNonFactures||0;
   const soldeSim=soldeActuel-simDepense;
   const scoreColor=scoreFinancier>=70?C.green:scoreFinancier>=40?C.gold:C.red;
-  const scoreLabel=scoreFinancier>=70?"🟢 Excellente":scoreFinancier>=40?"🟡 Correcte":"🔴 Risquée";
+  const scoreLabel=libelleScore(scoreFinancier);
 
   return <div style={{padding:20}}>
     {/* HEADER */}
@@ -286,7 +287,8 @@ const PageTresorerie=({plan, modulesActifs,showToast,UpgradeWall,activeCompany,s
           <Card>
             <STitle>📍 Point mort hebdomadaire</STitle>
             <div style={{fontSize:28,fontWeight:700,color:C.blue,marginBottom:4}}>{fmt(conv(pointMort,"EUR",devise),devise)}</div>
-            <div style={{fontSize:11,color:C.muted,lineHeight:1.6}}>C'est le minimum que tu dois encaisser cette semaine pour ne pas descendre sous ton seuil d'alerte de {fmt(seuils.seuil_alerte_bas)}.</div>
+            <div style={{fontSize:11,color:C.muted,lineHeight:1.6}}>C'est ce que tu dois encaisser chaque semaine pour couvrir tes charges fixes et le coût de ton équipe.</div>
+            {(data?.manqueSeuilBas||0)>0&&<div style={{fontSize:11,color:C.orange,lineHeight:1.6,marginTop:6}}>⚠️ Ton solde est sous ton seuil d'alerte de {fmt(seuils.seuil_alerte_bas)} : il manque {fmt(conv(data.manqueSeuilBas,"EUR",devise),devise)} pour le remonter.</div>}
           </Card>
           <Card>
             <STitle>🔄 BFR — Besoin en Fonds de Roulement</STitle>

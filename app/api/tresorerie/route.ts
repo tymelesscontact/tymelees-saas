@@ -193,8 +193,6 @@ export async function GET(req: NextRequest) {
   if (soldeActuel < param.seuil_alerte_critique) scoreBase -= 20;
   const scoreFinancier = Math.max(0, Math.min(100, scoreBase));
 
-  // ── POINT MORT HEBDOMADAIRE ───────────────────────────────
-  const pointMort = Math.max(0, Math.round(chargesHebdo + (soldeActuel < param.seuil_alerte_bas ? param.seuil_alerte_bas - soldeActuel : 0)));
 
   // ── BFR ──────────────────────────────────────────────────
   const facturesPayeesListe = facturesList.filter((f: any) => f.statut === 'payée' && f.date_emission && f.date_echeance);
@@ -215,6 +213,13 @@ export async function GET(req: NextRequest) {
     return { nom: e.nom, salaire, coutMensuel, coutHebdo: Math.round(coutMensuel / 4.33) };
   });
   const coutEquipeTotal = cashflowEquipe.reduce((a: number, e: any) => a + e.coutMensuel, 0);
+
+  // ── POINT MORT HEBDOMADAIRE ───────────────────────────────
+  // Ce qu'il faut encaisser chaque semaine pour couvrir les charges fixes et le cout de l'equipe.
+  // Avant : on y ajoutait tout l'ecart entre le solde et le seuil d'alerte bas, d'ou ~5 000 €/semaine
+  // affiches sur un compte vide. Cet ecart est maintenant renvoye a part (manqueSeuilBas).
+  const pointMort = Math.round((chargesMensuelles + coutEquipeTotal) / 4.33);
+  const manqueSeuilBas = soldeActuel < param.seuil_alerte_bas ? Math.round(param.seuil_alerte_bas - soldeActuel) : 0;
 
   // ── DÉCOMPOSITION PAR SOURCE ──────────────────────────────
   const sources: Record<string, number> = {};
@@ -253,6 +258,7 @@ export async function GET(req: NextRequest) {
     cashflowEquipe,
     coutEquipeTotal,
     caMensuelEstime,
+    manqueSeuilBas,
     sources,
     commissionsDues,
     facturesEnAttente: factures.filter((f: any) => f.statut !== 'payée' && f.statut !== 'annulée').reduce((a: number, f: any) => a + Number(f.montant_ttc || 0), 0),

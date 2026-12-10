@@ -3,6 +3,7 @@ import { useState, useEffect } from "react";
 import { C, fmt, Card, CT, BtnGhost, STitle, Pill, Sel, SM, conv, DEVISES } from "../lib/ui";
 import { hasAccess } from "../lib/plans";
 import { totalCA } from "../lib/chiffreAffaires";
+import { libelleScore } from "../lib/scoreSante";
 
 const PageOverview=({plan, modulesActifs,profil,setPage,showToast,UpgradeWall,activeCompany})=>{
   const[data,setData]=useState(null);
@@ -67,14 +68,8 @@ const PageOverview=({plan, modulesActifs,profil,setPage,showToast,UpgradeWall,ac
       const dealsActifs=deals.filter(d=>d.statut!=="perdu"&&d.statut!=="gagné");
       const valeurPipeline=dealsActifs.reduce((a,d)=>a+Number(d.valeur||d.montant||0),0);
 
-      // Score santé global
-      let score=50;
-      if(solde>10000)score+=15;else if(solde>2000)score+=5;else score-=15;
-      if(caMois>5000)score+=15;else if(caMois>1000)score+=5;else score-=5;
-      if(commissionsDues>solde*0.3)score-=10;
-      if(facturesEnAttente.length>5)score-=5;
-      if(clients.length>10)score+=10;else if(clients.length>3)score+=5;
-      const scoreGlobal=Math.max(0,Math.min(100,score));
+      // Score santé : le même partout, calculé par la Trésorerie (/api/tresorerie)
+      const scoreGlobal=Number(chargesRes.scoreFinancier||0);
 
       // Activité récente
       const activiteRecente=[
@@ -114,7 +109,7 @@ Donne : 1 constat positif, 1 point de vigilance, et 3 priorités concrètes pour
   if(loading)return <div style={{padding:20}}><div style={{fontSize:11,color:C.muted}}>⏳ Chargement de votre vue d'ensemble...</div></div>;
 
   const scoreColor=data.scoreGlobal>=70?C.green:data.scoreGlobal>=40?C.gold:C.red;
-  const scoreLabel=data.scoreGlobal>=70?"🟢 Excellente":data.scoreGlobal>=40?"🟡 Correcte":"🔴 À surveiller";
+  const scoreLabel=libelleScore(data.scoreGlobal);
 
   return <div style={{padding:20}}>
     {/* HEADER */}

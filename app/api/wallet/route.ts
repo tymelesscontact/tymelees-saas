@@ -56,9 +56,11 @@ export async function GET(req: NextRequest) {
 
   if (action === 'parametres') {
     const tenantId = await getTenantIdFromRequest(req);
-    if (!tenantId) return NextResponse.json({ seuil_alerte: 500 });
-    const { data } = await sb.from('wallet_parametres').select('seuil_alerte').eq('tenant_id', tenantId).maybeSingle();
-    return NextResponse.json({ seuil_alerte: data ? Number(data.seuil_alerte) : 500 });
+    // Seuil unique : le seuil critique de la Tresorerie (celui des alertes WhatsApp/email).
+    // Avant : le Wallet avait son propre seuil (500 €) et la Tresorerie les siens (2 000 / 5 000 €).
+    if (!tenantId) return NextResponse.json({ seuil_alerte: 2000 });
+    const { data } = await sb.from('tresorerie_parametres').select('seuil_alerte_critique').eq('tenant_id', tenantId).limit(1).maybeSingle();
+    return NextResponse.json({ seuil_alerte: data?.seuil_alerte_critique != null ? Number(data.seuil_alerte_critique) : 2000 });
   }
 
   return NextResponse.json({ error: 'Action inconnue' }, { status: 400 });
@@ -77,8 +79,11 @@ export async function POST(req: NextRequest) {
     }
     const seuil = montantValide(body.seuil);
     if (seuil === null) return NextResponse.json({ error: 'Seuil invalide' }, { status: 400 });
-    const { error } = await sb.from('wallet_parametres')
-      .upsert({ tenant_id: tenantIdPost, seuil_alerte: seuil, updated_at: new Date().toISOString() }, { onConflict: 'tenant_id' });
+    // Ecrit dans le seuil critique de la Tresorerie (un seul seuil d'alerte pour toute l'app)
+    const { data: existant } = await sb.from('tresorerie_parametres').select('id').eq('tenant_id', tenantIdPost).limit(1).maybeSingle();
+    const { error } = existant
+      ? await sb.from('tresorerie_parametres').update({ seuil_alerte_critique: seuil, updated_at: new Date().toISOString() }).eq('id', existant.id).eq('tenant_id', tenantIdPost)
+      : await sb.from('tresorerie_parametres').insert({ seuil_alerte_bas: Math.max(5000, seuil), seuil_alerte_critique: seuil, seuil_sortie_importante: 3000, placement_seuil: 20000, tenant_id: tenantIdPost });
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
     return NextResponse.json({ success: true, seuil_alerte: seuil });
   }
