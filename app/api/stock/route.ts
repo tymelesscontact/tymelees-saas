@@ -41,7 +41,8 @@ export async function GET(req: NextRequest) {
     
     // Valeur du stock
     const qte = a.qte || a.quantite || 0;
-    const valeur = qte * Number(a.prixU || a.prix_unitaire || 0);
+    // La colonne s'appelle prixu (minuscules) : prixU n'existe pas en base, la valeur restait a 0
+    const valeur = qte * Number(a.prixu || a.prixU || a.prix_unitaire || 0);
     
     // Statut
     const statut = qte <= 0 ? 'rupture' : qte <= (a.min || a.quantite_min || 5) ? 'critique' : qte >= (a.max || a.quantite_max || 50) ? 'surstock' : 'ok';
@@ -75,11 +76,13 @@ export async function POST(req: NextRequest) {
   const { action } = body;
 
   if (action === 'creer') {
-    const { art, cat, qte, min, max, prixU, four, localisation, note } = body;
+    const { art, cat, qte, min, max, prixU, four, localisation, note, u, company_id } = body;
     if (!art) return NextResponse.json({ error: 'Nom de l\'article requis' }, { status: 400 });
     const { data, error } = await sb.from('stock').insert({
       art, cat, qte: Number(qte) || 0, min: Number(min) || 5, max: Number(max) || 50,
-      prixU: Number(prixU) || 0, four, localisation: localisation || 'Entrepôt A', note,
+      // prixu en minuscules (nom reel de la colonne) : avec prixU l'ajout echouait
+      prixu: Number(prixU) || 0, unite: u || null, four, localisation: localisation || 'Entrepôt A', note,
+      company_id: company_id && UUID_RE.test(company_id) ? company_id : null,
       updated_at: new Date().toISOString(), tenant_id: tenantId,
     }).select().single();
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });

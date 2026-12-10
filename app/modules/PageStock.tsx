@@ -2,6 +2,7 @@
 import { useState, useEffect } from "react";
 import { C, fmt, Card, CT, Btn, BtnGhost, TH, Td, KPI, STitle, Pill, Inp, Sel, SM } from "../lib/ui";
 import { hasAccess } from "../lib/plans";
+import { QRCodeSVG } from "qrcode.react";
 
 const PageStock=({plan, modulesActifs,showToast,profil,UpgradeWall,activeCompany})=>{
   const[_stockReal,setStockReal]=useState([]);
@@ -23,23 +24,17 @@ const PageStock=({plan, modulesActifs,showToast,profil,UpgradeWall,activeCompany
         setFournisseursReal(data.fournisseurs||[]);
         setEmplacements(data.emplacements||[]);
         setStockKpis({valeurTotale:data.valeurTotale||0,articlesCritiques:data.articlesCritiques||[],scoreStock:data.scoreStock||100});
-        // Enrichir le stock existant avec les données réelles
-        setStock(prev=>{
-          const merged=data.articles.map((r)=>{
-            const existing=prev.find(p=>p.art===r.art||p.id===r.id);
-            const fusion=existing?{...existing,...r}:r;
-            return {...fusion,
-              art:fusion.art||r.article||'',
-              cat:fusion.cat||r.categorie||'',
-              u:fusion.u||r.unite||'',
-              four:fusion.four||r.fournisseur||'',
-              prixU:fusion.prixU||r.prixu||r.prix_unitaire||0,
-              min:fusion.min||r.seuil_min||0,
-              max:fusion.max||r.seuil_max||0,
-              historique:fusion.historique||[]};
-          });
-          return merged.length>0?merged:prev;
-        });
+        // Les vrais articles remplacent entierement l'exemple
+        setStock(data.articles.map((r)=>({...r,
+          art:r.art||r.article||'',
+          cat:r.cat||r.categorie||'',
+          u:r.unite||r.u||'',
+          four:r.four||r.fournisseur||'',
+          prixU:Number(r.prixu||r.prixU||r.prix_unitaire||0),
+          min:Number(r.min??r.seuil_min??0),
+          max:Number(r.max??r.seuil_max??0),
+          qte:Number(r.qte||0),
+          historique:[],demo:false})));
       }
     }catch(e){console.log("Mode local stock");}
   };
@@ -55,14 +50,15 @@ const PageStock=({plan, modulesActifs,showToast,profil,UpgradeWall,activeCompany
   };
   const _mouvement=async(articleId,type,quantite,note)=>{
     try{
-      const res=await fetch('/api/stock',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'mouvement',article_id:articleId,type,quantite,note,operateur:'Curtiss'})});
+      const res=await fetch('/api/stock',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'mouvement',article_id:articleId,type,quantite,note})});
       const data=await res.json();
       if(data.success){showToast(`✅ Mouvement enregistré — Stock : ${data.nouvelleQte}`);_loadStock();}
       else showToast("❌ "+(data.error||"Erreur"));
     }catch(e){showToast("❌ Erreur de connexion");}
   };
   useEffect(()=>{_loadStock();},[activeCompany?.id]);
-  const[stock,setStock]=useState([
+  const[stock,setStock]=useState(()=>[
+    // Exemple affiche tant que l'entreprise n'a aucun article : etiquete, hors chiffres, remplace par les vrais
     {id:"ART-001",art:"Produit vitres Pro",cat:"Nettoyage",qte:3,min:5,max:20,u:"L",four:"CleanPro",prixU:12.5,localisation:"Entrepôt A",historique:[{date:"10/04",type:"sortie",qte:2,note:"Mission Airbnb Montmartre"},{date:"01/04",type:"entrée",qte:10,note:"Commande CleanPro #247"}]},
     {id:"ART-002",art:"Microfibre premium",cat:"Nettoyage",qte:24,min:20,max:100,u:"pcs",four:"TextilePro",prixU:3.5,localisation:"Entrepôt A",historique:[{date:"12/04",type:"sortie",qte:6,note:"Mission bureaux La Défense"}]},
     {id:"ART-003",art:"Désinfectant surfaces",cat:"Nettoyage",qte:8,min:6,max:30,u:"L",four:"CleanPro",prixU:8.0,localisation:"Entrepôt A",historique:[]},
@@ -71,7 +67,7 @@ const PageStock=({plan, modulesActifs,showToast,profil,UpgradeWall,activeCompany
     {id:"ART-006",art:"Produit nacre bois",cat:"Yacht",qte:1,min:3,max:10,u:"L",four:"YachtCare",prixU:65.0,localisation:"Entrepôt C",historique:[]},
     {id:"ART-007",art:"Gants latex pro",cat:"Protection",qte:150,min:50,max:500,u:"pcs",four:"CleanPro",prixU:0.35,localisation:"Entrepôt A",historique:[]},
     {id:"ART-008",art:"Sacs poubelle XXL",cat:"Consommables",qte:80,min:40,max:200,u:"pcs",four:"CleanPro",prixU:0.8,localisation:"Entrepôt A",historique:[]},
-  ]);
+  ].map(a=>({...a,demo:true})));
   const[onglet,setOnglet]=useState("inventaire");
   const[sel,setSel]=useState(null);
   const[showAdd,setShowAdd]=useState(false);
@@ -83,8 +79,54 @@ const PageStock=({plan, modulesActifs,showToast,profil,UpgradeWall,activeCompany
 
   const tabs=[{id:"inventaire",label:"📦 Inventaire"},{id:"mouvements",label:"🔄 Mouvements"},{id:"commandes",label:"🛒 Commandes"},{id:"ia",label:"🤖 IA Prédictive"},{id:"valorisation",label:"💰 Valorisation"}];
 
-  const critiques=stock.filter(s=>s.qte<s.min);
-  const valeurTotale=stock.reduce((a,s)=>a+s.qte*s.prixU,0);
+  const estExemple=stock.length>0&&stock.every(s=>s.demo);
+  const reels=stock.filter(s=>!s.demo);
+  // Chiffres calcules sur les vrais articles seulement (l'exemple n'y entre jamais)
+  const critiques=reels.filter(s=>s.qte<s.min);
+  const valeurTotale=reels.reduce((a,s)=>a+s.qte*s.prixU,0);
+  const[ajoutEnCours,setAjoutEnCours]=useState(false);
+  const[qrOuvert,setQrOuvert]=useState(false);
+  const toastExemple=()=>showToast("ℹ️ Article d'exemple : ajoutez d'abord vos propres articles");
+  const ajouterArticle=async()=>{
+    if(ajoutEnCours)return;
+    if(!addForm.art.trim())return showToast("⚠️ Nom de l'article requis");
+    setAjoutEnCours(true);
+    try{
+      const res=await fetch('/api/stock',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'creer',
+        art:addForm.art.trim(),cat:addForm.cat,qte:Number(addForm.qte)||0,min:Number(addForm.min)||5,max:Number(addForm.max)||50,
+        u:addForm.u,four:addForm.four,prixU:Number(addForm.prixU)||0,localisation:addForm.localisation,company_id:activeCompany?.id||null})});
+      const data=await res.json();
+      if(!res.ok||!data.success){showToast("❌ "+(data.error||"Erreur"));setAjoutEnCours(false);return;}
+      showToast(`✅ ${addForm.art.trim()} ajouté au stock`);
+      setShowAdd(false);
+      setAddForm({art:"",cat:"Nettoyage",qte:"",min:"",max:"",u:"pcs",four:"",prixU:"",localisation:"Entrepôt A"});
+      await _loadStock();
+    }catch(e){showToast("❌ Erreur de connexion");}
+    setAjoutEnCours(false);
+  };
+  // Bon de commande imprimable (un bloc par fournisseur), avec lien email si le fournisseur en a un
+  const bonDeCommande=(articles)=>{
+    const liste=(articles||[]).filter(a=>!a.demo);
+    if(liste.length===0)return estExemple?toastExemple():showToast("✅ Rien à commander");
+    const esc=(v)=>String(v??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+    const parFour={};
+    liste.forEach(a=>{const f=a.four||"Fournisseur non renseigné";(parFour[f]=parFour[f]||[]).push(a);});
+    const blocs=Object.entries(parFour).map(([f,arts])=>{
+      const fiche=(_fournisseursReal||[]).find(x=>(x.nom||"").toLowerCase()===f.toLowerCase());
+      const lignes=arts.map(a=>{const q=Math.max(0,(a.max||0)-(a.qte||0))||Math.max(1,(a.min||0)-(a.qte||0));return {a,q};});
+      const total=lignes.reduce((t,l)=>t+l.q*(l.a.prixU||0),0);
+      const corpsMail=encodeURIComponent("Bonjour,\n\nMerci de nous livrer :\n"+lignes.map(l=>`- ${l.a.art} : ${l.q} ${l.a.u||""}`).join("\n")+"\n\nCordialement");
+      return `<h2>${esc(f)}</h2>${fiche?.email?`<p class="np"><a href="mailto:${esc(fiche.email)}?subject=${encodeURIComponent("Bon de commande")}&body=${corpsMail}">✉️ Envoyer par email à ${esc(fiche.email)}</a></p>`:""}
+        <table><tr><th>Article</th><th>Quantité</th><th>Prix unitaire</th><th>Total</th></tr>
+        ${lignes.map(l=>`<tr><td>${esc(l.a.art)}</td><td>${l.q} ${esc(l.a.u)}</td><td>${(l.a.prixU||0).toFixed(2)} €</td><td>${(l.q*(l.a.prixU||0)).toFixed(2)} €</td></tr>`).join("")}
+        <tr><td colspan="3"><b>Total estimé</b></td><td><b>${total.toFixed(2)} €</b></td></tr></table>`;
+    }).join("");
+    const w=window.open("","_blank");
+    if(!w)return showToast("⚠️ Autorisez les fenêtres pour ce site");
+    w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Bon de commande</title><style>body{font-family:sans-serif;padding:24px;color:#111}table{border-collapse:collapse;width:100%;margin-bottom:24px}td,th{border:1px solid #ccc;padding:6px 8px;text-align:left}@media print{.np{display:none}}</style></head><body><h1>Bon de commande — ${new Date().toLocaleDateString("fr-FR")}</h1>${blocs}<button class="np" onclick="window.print()">🖨 Imprimer / PDF</button></body></html>`);
+    w.document.close();
+    showToast("🧾 Bon de commande prêt");
+  };
 
   if(!hasAccess(plan,"stock",modulesActifs))return <div style={{padding:20}}><UpgradeWall page="stock" plan={plan}/></div>;
 
@@ -99,6 +141,7 @@ const PageStock=({plan, modulesActifs,showToast,profil,UpgradeWall,activeCompany
   ];
   const CAUSES=["Casse","Périmé","Vol","Retour fournisseur","Autre"];
   const ouvrirMvt=(article)=>{
+    if(article?.demo)return toastExemple();
     setMvt(article);
     setMvtForm({type:"",quantite:"",note:"",cause:"",emplacement_id:"",emplacement_destination_id:"",numero_lot:"",date_peremption:""});
   };
@@ -155,17 +198,21 @@ const PageStock=({plan, modulesActifs,showToast,profil,UpgradeWall,activeCompany
     {qrScan&&<div style={{background:`${C.blue}11`,border:`1px solid ${C.blue}33`,borderRadius:10,padding:14,marginBottom:12,textAlign:"center"}}>
       <div style={{fontSize:24,marginBottom:6}}>📱</div>
       <div style={{fontSize:12,fontWeight:700,marginBottom:4}}>QR Code Scan — Terrain</div>
-      <div style={{fontSize:11,color:C.muted,marginBottom:10}}>Utilisez l'app Xyra sur votre téléphone pour scanner les QR codes des articles en entrepôt. Les mouvements se synchronisent en temps réel.</div>
+      <div style={{fontSize:11,color:C.muted,marginBottom:10}}>Imprimez une étiquette QR par article et collez-la en entrepôt : en la scannant avec l'appareil photo du téléphone, on retrouve la référence et le nom de l'article.</div>
       <div style={{display:"flex",gap:8,justifyContent:"center"}}>
-        <Btn onClick={()=>{showToast("✅ QR Code généré — envoyez à votre équipe");setQrScan(false);}} style={{fontSize:11}}>Générer QR Codes</Btn>
+        <Btn onClick={()=>{if(reels.length===0)return estExemple?toastExemple():showToast("⚠️ Aucun article");setQrOuvert(true);setQrScan(false);}} style={{fontSize:11}}>Générer QR Codes</Btn>
         <BtnGhost onClick={()=>setQrScan(false)} style={{fontSize:11}}>Fermer</BtnGhost>
       </div>
+    </div>}
+
+    {estExemple&&<div style={{background:`${C.blue}11`,border:`1px solid ${C.blue}33`,borderRadius:10,padding:12,marginBottom:14,fontSize:11,color:C.text}}>
+      📋 <b>Exemple</b> : les articles ci-dessous sont fictifs, pour vous montrer l'écran. Ils ne comptent dans aucun chiffre et disparaissent dès votre premier article ajouté.
     </div>}
 
     {critiques.length>0&&<div style={{background:`${C.red}11`,border:`1px solid ${C.red}33`,borderRadius:10,padding:12,marginBottom:14}}>
       <div style={{fontSize:11,color:C.red,fontWeight:600,marginBottom:4}}>⚠️ {critiques.length} article(s) en stock critique — commande recommandée</div>
       <div style={{fontSize:11,color:C.text,marginBottom:8}}>{critiques.map(c=>c.art).join(" · ")}</div>
-      <Btn onClick={()=>showToast("🛒 Commandes automatiques envoyées aux fournisseurs !")} style={{fontSize:11,background:C.red}}>🛒 Commander automatiquement tout</Btn>
+      <Btn onClick={()=>bonDeCommande(critiques)} style={{fontSize:11,background:C.red}}>🛒 Commander automatiquement tout</Btn>
     </div>}
 
     {showAdd&&<Card style={{marginBottom:14,borderColor:`${C.gold}44`}}>
@@ -176,16 +223,16 @@ const PageStock=({plan, modulesActifs,showToast,profil,UpgradeWall,activeCompany
         <div><label style={{fontSize:11,color:C.muted,display:"block",marginBottom:4}}>Unité</label><Inp value={addForm.u} onChange={e=>setAddForm(f=>({...f,u:e.target.value}))} placeholder="pcs / L / kg..."/></div>
       </div>
       <div style={{display:"flex",gap:8}}>
-        <Btn onClick={()=>{const na={id:`ART-00${stock.length+1}`,art:addForm.art,cat:addForm.cat,qte:Number(addForm.qte)||0,min:Number(addForm.min)||5,max:Number(addForm.max)||50,u:addForm.u,four:addForm.four,prixU:Number(addForm.prixU)||0,localisation:addForm.localisation,historique:[{date:new Date().toLocaleDateString("fr"),type:"entrée",qte:Number(addForm.qte)||0,note:"Stock initial"}]};setStock(sk=>[...sk,na]);setShowAdd(false);setAddForm({art:"",cat:"Nettoyage",qte:"",min:"",max:"",u:"pcs",four:"",prixU:"",localisation:"Entrepôt A"});showToast(`✅ ${na.art} ajouté au stock !)`);}}>✅ Ajouter</Btn>
+        <Btn onClick={ajouterArticle} style={{opacity:ajoutEnCours?.5:1}}>{ajoutEnCours?"Enregistrement...":"✅ Ajouter"}</Btn>
         <BtnGhost onClick={()=>setShowAdd(false)}>Annuler</BtnGhost>
       </div>
     </Card>}
 
     <div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:10,marginBottom:14}}>
-      <KPI label="Articles en stock" val={stock.length} color={C.blue}/>
+      <KPI label="Articles en stock" val={reels.length} color={C.blue}/>
       <KPI label="Articles critiques" val={critiques.length} color={C.red}/>
       <KPI label="Valeur totale" val={fmt(valeurTotale)} color={C.gold}/>
-      <KPI label="Fournisseurs" val={[...new Set(stock.map(s=>s.four))].length} color={C.teal}/>
+      <KPI label="Fournisseurs" val={[...new Set(reels.map(s=>s.four).filter(Boolean))].length} color={C.teal}/>
     </div>
 
     <div style={{marginBottom:14,display:"flex",gap:4,background:C.card2,borderRadius:8,padding:4,flexWrap:"wrap"}}>
@@ -198,7 +245,7 @@ const PageStock=({plan, modulesActifs,showToast,profil,UpgradeWall,activeCompany
         <thead><tr><TH>Réf.</TH><TH>Article</TH><TH>Catégorie</TH><TH>Qté</TH><TH>Min / Max</TH><TH>Unité</TH><TH>Localisation</TH><TH>Fournisseur</TH><TH>Statut</TH><TH>Actions</TH></tr></thead>
         <tbody>{stock.map((s,i)=><tr key={i} style={{background:s.qte<s.min?`${C.red}08`:"transparent",cursor:"pointer"}} onClick={()=>setSel(sel?.id===s.id?null:s)}>
           <Td style={{color:C.muted,fontSize:9,fontFamily:"monospace"}}>{s.id}</Td>
-          <Td style={{fontWeight:700}}>{s.art}</Td>
+          <Td style={{fontWeight:700}}>{s.art}{s.demo&&<span style={{marginLeft:6,fontSize:9,color:C.blue,fontWeight:600}}>EXEMPLE</span>}</Td>
           <Td><Pill color={C.blue}>{s.cat}</Pill></Td>
           <Td style={{fontWeight:700,fontSize:16,color:s.qte<s.min?C.red:s.qte<=s.min*1.5?C.orange:C.green}}>{s.qte}</Td>
           <Td style={{color:C.muted,fontSize:10}}>{s.min} / {s.max}</Td>
@@ -209,7 +256,7 @@ const PageStock=({plan, modulesActifs,showToast,profil,UpgradeWall,activeCompany
           <Td onClick={e=>e.stopPropagation()}><div style={{display:"flex",gap:3}}>
             <Btn onClick={()=>ouvrirMvt(s)} style={{fontSize:10,padding:"4px 10px",background:C.gold,color:"#000"}}>⇄ Mouvement</Btn>
             
-            {s.qte<s.min&&<Btn onClick={()=>showToast(`🛒 Commande ${s.art} envoyée à ${s.four}`)} style={{fontSize:9,padding:"3px 6px",background:C.orange}}>Commander</Btn>}
+            {s.qte<s.min&&<Btn onClick={()=>s.demo?toastExemple():bonDeCommande([s])} style={{fontSize:9,padding:"3px 6px",background:C.orange}}>Commander</Btn>}
           </div></Td>
         </tr>)}
         </tbody>
@@ -256,9 +303,9 @@ const PageStock=({plan, modulesActifs,showToast,profil,UpgradeWall,activeCompany
     {onglet==="commandes"&&<div>
       <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:14}}>
         <STitle>🛒 Commandes fournisseurs</STitle>
-        <Btn onClick={()=>showToast("🛒 Toutes commandes critiques passées !")}>🛒 Commander tout le critique</Btn>
+        <Btn onClick={()=>bonDeCommande(critiques)}>🛒 Commander tout le critique</Btn>
       </div>
-      {stock.filter(s=>s.qte<s.min).map((s,i)=><Card key={i} style={{marginBottom:10,borderColor:`${C.red}33`}}>
+      {critiques.map((s,i)=><Card key={i} style={{marginBottom:10,borderColor:`${C.red}33`}}>
         <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:10}}>
           <div><div style={{fontSize:13,fontWeight:700}}>{s.art}</div><div style={{fontSize:10,color:C.muted}}>Fournisseur : {s.four} · Stock : {s.qte}/{s.min} {s.u}</div></div>
           <Pill color={C.red}>⚠ Critique</Pill>
@@ -268,7 +315,7 @@ const PageStock=({plan, modulesActifs,showToast,profil,UpgradeWall,activeCompany
           <CT style={{textAlign:"center"}}><div style={{fontSize:9,color:C.muted}}>Prix unitaire</div><div style={{fontSize:16,fontWeight:700,color:C.gold}}>{fmt(s.prixU)}</div></CT>
           <CT style={{textAlign:"center"}}><div style={{fontSize:9,color:C.muted}}>Coût total</div><div style={{fontSize:16,fontWeight:700,color:C.red}}>{fmt((s.max-s.qte)*s.prixU)}</div></CT>
         </div>
-        <Btn onClick={()=>{showToast(`✅ Commande ${s.art} envoyée à ${s.four} !`);}} style={{width:"100%",background:C.orange}}>🛒 Commander {s.max-s.qte} {s.u} chez {s.four}</Btn>
+        <Btn onClick={()=>bonDeCommande([s])} style={{width:"100%",background:C.orange}}>🛒 Commander {s.max-s.qte} {s.u} chez {s.four}</Btn>
       </Card>)}
       {critiques.length===0&&<div style={{textAlign:"center",padding:40,color:C.muted}}><div style={{fontSize:32,marginBottom:8}}>✅</div><div>Aucune commande urgente — stock en bonne santé</div></div>}
     </div>}
@@ -277,9 +324,11 @@ const PageStock=({plan, modulesActifs,showToast,profil,UpgradeWall,activeCompany
     {onglet==="ia"&&<div>
       <div style={{background:`${C.purple}11`,border:`1px solid ${C.purple}33`,borderRadius:12,padding:16,marginBottom:14}}>
         <div style={{fontSize:10,color:C.purple,fontWeight:600,marginBottom:8}}>🤖 IA Prédictive — Claude Sonnet</div>
-        <div style={{fontSize:12,color:C.text,lineHeight:1.8}}>Basé sur vos 30 derniers jours de mouvements, voici les prévisions de rupture de stock et les recommandations de commande.</div>
+        <div style={{fontSize:12,color:C.text,lineHeight:1.8}}>Basé sur vos 30 derniers jours de sorties de stock, voici les prévisions de rupture.</div>
+        {reels.length>0&&<div style={{marginTop:10}}><Btn onClick={_analyserStockIA} style={{fontSize:11,opacity:_stockIaLoading?.5:1}}>{_stockIaLoading?"⏳ Analyse en cours...":"🤖 Recommandations de l'IA"}</Btn></div>}
+        {_stockIa&&<div style={{marginTop:10,fontSize:12,color:C.text,lineHeight:1.7,whiteSpace:"pre-wrap"}}>{_stockIa}</div>}
       </div>
-      {stock.map((s,i)=>{const tendance=s.historique.filter(h=>h.type==="sortie").reduce((a,h)=>a+h.qte,0);const joursStock=tendance>0?Math.round(s.qte/(tendance/30)):999;return <Card key={i} style={{marginBottom:8,borderColor:joursStock<14?`${C.orange}33`:C.border}}>
+      {stock.map((s,i)=>{const tendance=s.demo?s.historique.filter(h=>h.type==="sortie").reduce((a,h)=>a+h.qte,0):Number(s.consommation30j||0);const joursStock=tendance>0?Math.round(s.qte/(tendance/30)):999;return <Card key={i} style={{marginBottom:8,borderColor:joursStock<14?`${C.orange}33`:C.border}}>
         <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
           <div><div style={{fontSize:12,fontWeight:700}}>{s.art}</div><div style={{fontSize:10,color:C.muted}}>Consommation : {tendance} {s.u}/mois · Stock : {s.qte} {s.u}</div></div>
           <div style={{textAlign:"right"}}>
@@ -294,14 +343,14 @@ const PageStock=({plan, modulesActifs,showToast,profil,UpgradeWall,activeCompany
     {onglet==="valorisation"&&<div>
       <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:10,marginBottom:14}}>
         <KPI label="Valeur stock total" val={fmt(valeurTotale)} color={C.gold}/>
-        <KPI label="Articles > 100€" val={stock.filter(s=>s.qte*s.prixU>100).length} color={C.blue}/>
+        <KPI label="Articles > 100€" val={reels.filter(s=>s.qte*s.prixU>100).length} color={C.blue}/>
         <KPI label="Coût commandes urgentes" val={fmt(critiques.reduce((a,s)=>a+(s.max-s.qte)*s.prixU,0))} color={C.red}/>
       </div>
       <Card>
         <STitle>💰 Valorisation par article</STitle>
         <table style={{width:"100%",borderCollapse:"collapse"}}>
           <thead><tr><TH>Article</TH><TH>Catégorie</TH><TH>Qté</TH><TH>PU</TH><TH>Valeur stock</TH><TH>% du total</TH></tr></thead>
-          <tbody>{[...stock].sort((a,b)=>b.qte*b.prixU-a.qte*a.prixU).map((s,i)=>{const val=s.qte*s.prixU;const pct=Math.round(val/valeurTotale*100);return <tr key={i}>
+          <tbody>{[...reels].sort((a,b)=>b.qte*b.prixU-a.qte*a.prixU).map((s,i)=>{const val=s.qte*s.prixU;const pct=valeurTotale>0?Math.round(val/valeurTotale*100):0;return <tr key={i}>
             <Td style={{fontWeight:700}}>{s.art}</Td>
             <Td><Pill color={C.blue}>{s.cat}</Pill></Td>
             <Td>{s.qte} {s.u}</Td>
@@ -312,6 +361,21 @@ const PageStock=({plan, modulesActifs,showToast,profil,UpgradeWall,activeCompany
           </tbody>
         </table>
       </Card>
+    </div>}
+    {qrOuvert&&<div onClick={()=>setQrOuvert(false)} style={{position:"fixed",inset:0,background:"rgba(6,4,12,.78)",zIndex:9999,display:"flex",alignItems:"center",justifyContent:"center",padding:20}}>
+      <div onClick={e=>e.stopPropagation()} style={{width:"100%",maxWidth:760,background:"#fff",color:"#111",borderRadius:16,padding:20,maxHeight:"90vh",overflowY:"auto"}}>
+        <div id="etiquettes-qr" style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(160px,1fr))",gap:12}}>
+          {reels.map(a=><div key={a.id} style={{border:"1px dashed #999",borderRadius:8,padding:10,textAlign:"center"}}>
+            <QRCodeSVG value={`XYRA-STOCK ${a.id} — ${a.art}`} size={120} level="M"/>
+            <div style={{fontSize:11,fontWeight:700,marginTop:6}}>{a.art}</div>
+            <div style={{fontSize:9,color:"#666"}}>{a.localisation||""}</div>
+          </div>)}
+        </div>
+        <div style={{marginTop:14,display:"flex",gap:8,justifyContent:"flex-end"}}>
+          <BtnGhost onClick={()=>setQrOuvert(false)} style={{fontSize:11}}>Fermer</BtnGhost>
+          <Btn onClick={()=>{const n=document.getElementById("etiquettes-qr");const w=window.open("","_blank");if(!w||!n)return showToast("⚠️ Autorisez les fenêtres pour ce site");w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Étiquettes QR</title></head><body style="font-family:sans-serif">${n.outerHTML}<script>window.onload=()=>window.print()<\/script></body></html>`);w.document.close();}} style={{fontSize:11}}>🖨 Imprimer</Btn>
+        </div>
+      </div>
     </div>}
     {mvt&&<div onClick={()=>!mvtEnCours&&setMvt(null)} style={{position:"fixed",inset:0,background:"rgba(6,4,12,.78)",backdropFilter:"blur(4px)",zIndex:9999,display:"flex",alignItems:"center",justifyContent:"center",padding:20,overflowY:"auto"}}>
       <div onClick={e=>e.stopPropagation()} style={{width:"100%",maxWidth:520,background:C.card,border:`1px solid ${C.border}`,borderRadius:16,padding:24,maxHeight:"90vh",overflowY:"auto"}}>
