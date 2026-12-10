@@ -73,7 +73,7 @@ export async function GET(req: NextRequest) {
     scoped(sb.from('factures').select('*')),
     scoped(sb.from('charges').select('*')),
     scoped(sb.from('tresorerie_parametres').select('*')).limit(1).maybeSingle(),
-    scoped(sb.from('stock').select('qte,prixU,prix_unitaire')),
+    scoped(sb.from('stock').select('qte,prixu,prix_unitaire')),
     scoped(sb.from('equipe').select('salaire,salaire_brut,nom')),
     scoped(sb.from('clients').select('id,nom')),
     scoped(sb.from('factures').select('client_nom,montant_ttc,statut,date_emission,date_echeance')),
@@ -205,7 +205,7 @@ export async function GET(req: NextRequest) {
         return a + (echeance.getTime() - emission.getTime()) / (1000 * 60 * 60 * 24);
       }, 0) / facturesPayeesListe.length)
     : 30;
-  const stockImmobilise = stock.reduce((a: number, s: any) => a + Number(s.qte || 0) * Number(s.prixU || s.prix_unitaire || 0), 0);
+  const stockImmobilise = stock.reduce((a: number, s: any) => a + Number(s.qte || 0) * Number(s.prixu || s.prix_unitaire || 0), 0);
   const bfr = Math.round((delaiClientMoyen / 30) * moyEntrees - (21 / 30) * moySorties + stockImmobilise);
 
   // ── CASHFLOW PAR COLLABORATEUR ────────────────────────────
