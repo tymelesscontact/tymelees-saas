@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminClient, getTenantIdFromRequest } from '../../lib/supabaseServer';
+import { coutEmployeurMembre } from '../../lib/coutEquipe';
 
 const sb = getAdminClient();
 
@@ -48,9 +49,6 @@ async function signalerPanneIA(tenantId: string, detail: string) {
   }
 }
 
-function calculerCoutTotal(salaireBrut: number) {
-  return salaireBrut + Math.round(salaireBrut * 0.42);
-}
 
 async function calculerEmployesEnMargeNegative(tenantId: string) {
   const moisCourant = new Date().toISOString().slice(0, 7);
@@ -70,7 +68,7 @@ async function calculerEmployesEnMargeNegative(tenantId: string) {
       const facturesLiees = (factures || []).filter((f: any) => f.devis_id === ms.devis_id && f.statut === 'payée');
       caEncaisse += facturesLiees.reduce((a: number, f: any) => a + Number(f.montant_ttc || 0), 0);
     }
-    const coutTotal = calculerCoutTotal(Number(m.salaire_brut || m.salaire || 0));
+    const coutTotal = coutEmployeurMembre(m);
     const marge = caEncaisse - coutTotal;
     if (marge < 0) enNegatif.push({ nom: `${m.prenom || ''} ${m.nom}`.trim(), marge: Math.round(marge) });
   }

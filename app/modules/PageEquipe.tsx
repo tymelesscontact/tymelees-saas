@@ -3,6 +3,7 @@ import { useState, useEffect, Fragment } from "react";
 import { C, fmt, Card, CT, Btn, BtnGhost, TH, Td, KPI } from "../lib/ui";
 import { PLANNING, CONTRATS } from "../lib/seedData";
 import { hasAccess } from "../lib/plans";
+import { coutEquipeMensuel, salaireBrutMembre } from "../lib/coutEquipe";
 
 const PageEquipe=({plan, modulesActifs,showToast,UpgradeWall,activeCompany,setPage})=>{
   const contacterMembreEquipe=async(m)=>{
@@ -449,7 +450,7 @@ const PageEquipe=({plan, modulesActifs,showToast,UpgradeWall,activeCompany,setPa
   const[promoSalaire,setPromoSalaire]=useState("");
   const[promoDate,setPromoDate]=useState("");
   const ouvrirAjoutPromotion=(e)=>{
-    setPromoPoste(e.role||"");setPromoSalaire(String(e.salaire||""));setPromoDate(new Date().toISOString().slice(0,10));
+    setPromoPoste(e.role||"");setPromoSalaire(String(salaireBrutMembre(e)||""));setPromoDate(new Date().toISOString().slice(0,10));
     setPromoFormId(promoFormId===e.id?null:e.id);
   };
   const ajouterPromotion=async(employeId)=>{
@@ -731,7 +732,7 @@ const PageEquipe=({plan, modulesActifs,showToast,UpgradeWall,activeCompany,setPa
       <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8,marginBottom:8}}>
         {[["Nom complet","nom"],["Poste / rôle","role"],["Email pro","email"],["Téléphone","tel"],["Adresse domicile","adresse"],["Zones (villes, separees par virgule)","zonesTexte"],["Competences (separees par virgule)","competencesTexte"]].map(([ph,k])=><input key={k} value={addForm[k]} onChange={e=>setAddForm(f=>({...f,[k]:e.target.value}))} placeholder={ph} style={{background:"#121222",border:"1px solid #1E1E36",borderRadius:7,padding:"8px 12px",color:"#EAE6DE",fontSize:13,fontFamily:"inherit",outline:"none"}}/>)}
         <input type="date" value={addForm.dateNaissance} onChange={e=>setAddForm(f=>({...f,dateNaissance:e.target.value}))} style={{background:"#121222",border:"1px solid #1E1E36",borderRadius:7,padding:"8px 12px",color:"#EAE6DE",fontSize:13,fontFamily:"inherit",outline:"none"}}/>
-        <input value={addForm.salaire} onChange={e=>setAddForm(f=>({...f,salaire:e.target.value}))} placeholder="Salaire net (€)" style={{background:"#121222",border:"1px solid #1E1E36",borderRadius:7,padding:"8px 12px",color:"#EAE6DE",fontSize:13,fontFamily:"inherit",outline:"none"}}/>
+        <input value={addForm.salaire} onChange={e=>setAddForm(f=>({...f,salaire:e.target.value}))} placeholder="Salaire brut mensuel (€)" style={{background:"#121222",border:"1px solid #1E1E36",borderRadius:7,padding:"8px 12px",color:"#EAE6DE",fontSize:13,fontFamily:"inherit",outline:"none"}}/>
         <select value={addForm.contrat} onChange={e=>setAddForm(f=>({...f,contrat:e.target.value}))} style={{background:"#121222",border:"1px solid #1E1E36",borderRadius:7,padding:"7px 12px",color:"#EAE6DE",fontSize:12,fontFamily:"inherit"}}><option>CDI</option><option>CDD</option><option>Auto-entrepreneur</option><option>Intérim</option><option>Stage</option></select>
       </div>
       <div style={{display:"flex",gap:8}}>
@@ -802,7 +803,7 @@ const PageEquipe=({plan, modulesActifs,showToast,UpgradeWall,activeCompany,setPa
           {estRH&&<div style={{background:"#0C0C1A",border:"1px solid #1E1E36",borderRadius:12,padding:16}}>
             <div style={{fontSize:9,color:"#5A5A7A",letterSpacing:"0.15em",textTransform:"uppercase",marginBottom:10,fontWeight:600}}>💸 Répartition masse salariale</div>
             {equipe.map((e,i)=><div key={i} style={{marginBottom:8}}><div style={{display:"flex",justifyContent:"space-between",fontSize:11,marginBottom:3}}><span>{e.prenom}</span><span style={{color:e.couleur,fontWeight:700}}>{e.salaire.toLocaleString("fr")}€</span></div><div style={{height:4,borderRadius:2,background:"#1E1E36"}}><div style={{height:"100%",width:(totalSalaire>0?e.salaire/totalSalaire*100:0)+"%",background:e.couleur,borderRadius:2}}/></div></div>)}
-            <div style={{marginTop:8,fontSize:11,color:"#C9A84C",fontWeight:700,textAlign:"right"}}>Total : {totalSalaire.toLocaleString("fr")} € net · {Math.round(totalSalaire*1.43).toLocaleString("fr")} € brut</div>
+            <div style={{marginTop:8,fontSize:11,color:"#C9A84C",fontWeight:700,textAlign:"right"}}>Total : {totalSalaire.toLocaleString("fr")} € net · {coutEquipeMensuel(equipe).toLocaleString("fr")} € coût employeur</div>
           </div>}
           {estRH&&(()=>{const aTraiter=equipe.flatMap(e=>(e.acomptes||[]).filter(a=>a.statut==="en_attente").map(a=>({...a,nom_employe:a.nom_employe||`${e.prenom||""} ${e.nom||""}`.trim()})));
             return aTraiter.length>0&&<div style={{background:"#FF8C3A11",border:"1px solid #FF8C3A44",borderRadius:10,padding:14}}>
@@ -1580,7 +1581,7 @@ const PageEquipe=({plan, modulesActifs,showToast,UpgradeWall,activeCompany,setPa
         </div>}
         {promoFormId===e.id?<div style={{marginTop:10,background:"#0A0A16",borderRadius:8,padding:12,display:"flex",gap:8,alignItems:"flex-end",flexWrap:"wrap"}}>
           <label style={{fontSize:10,color:"#5A5A7A"}}>Nouveau poste<br/><input type="text" value={promoPoste} onChange={ev=>setPromoPoste(ev.target.value)} style={{background:"#121222",border:"1px solid #1E1E36",borderRadius:5,padding:"5px 8px",color:"#EDEDF5",fontSize:11,fontFamily:"inherit"}}/></label>
-          <label style={{fontSize:10,color:"#5A5A7A"}}>Nouveau salaire<br/><input type="number" value={promoSalaire} onChange={ev=>setPromoSalaire(ev.target.value)} style={{width:100,background:"#121222",border:"1px solid #1E1E36",borderRadius:5,padding:"5px 8px",color:"#EDEDF5",fontSize:11,fontFamily:"inherit"}}/></label>
+          <label style={{fontSize:10,color:"#5A5A7A"}}>Nouveau salaire brut<br/><input type="number" value={promoSalaire} onChange={ev=>setPromoSalaire(ev.target.value)} style={{width:100,background:"#121222",border:"1px solid #1E1E36",borderRadius:5,padding:"5px 8px",color:"#EDEDF5",fontSize:11,fontFamily:"inherit"}}/></label>
           <label style={{fontSize:10,color:"#5A5A7A"}}>Date<br/><input type="date" value={promoDate} onChange={ev=>setPromoDate(ev.target.value)} style={{background:"#121222",border:"1px solid #1E1E36",borderRadius:5,padding:"5px 8px",color:"#EDEDF5",fontSize:11,fontFamily:"inherit"}}/></label>
           <button onClick={()=>ajouterPromotion(e.id)} style={{background:"#C9A84C",color:"#000",border:"none",borderRadius:6,padding:"7px 14px",cursor:"pointer",fontWeight:600,fontSize:11,fontFamily:"inherit"}}>Enregistrer</button>
           <button onClick={()=>setPromoFormId(null)} style={{background:"transparent",color:"#5A5A7A",border:"1px solid #1E1E36",borderRadius:6,padding:"7px 14px",cursor:"pointer",fontSize:11,fontFamily:"inherit"}}>Annuler</button>

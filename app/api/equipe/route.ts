@@ -7,6 +7,7 @@ import { getAnthropicKey } from '../../lib/anthropicKey';
 import { fuseauDuTenant } from '../../lib/fuseauHoraire';
 import { createClient } from '@supabase/supabase-js';
 import { alerterEntreprise } from '../../lib/rappels';
+import { calculerPaie, salaireBrutMembre, netDepuisBrut } from '../../lib/coutEquipe';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 const sb = createClient(
@@ -53,13 +54,6 @@ async function inviterCompte(email: string, origine?: string) {
 }
 
 // Calcul charges sociales simplifié (approximation France)
-function calculerPaie(salaireBrut: number) {
-  const chargesSalariales = Math.round(salaireBrut * 0.22);
-  const chargesPatronales = Math.round(salaireBrut * 0.42);
-  const salaireNet = salaireBrut - chargesSalariales;
-  const coutTotal = salaireBrut + chargesPatronales;
-  return { salaireBrut, chargesSalariales, chargesPatronales, salaireNet, coutTotal };
-}
 
 // Droits RH : version partagee (app/lib/permissions.ts), avec le repli tenants.user_id
 // pour les anciens proprietaires sans ligne "owner" dans tenant_membres.
@@ -157,7 +151,7 @@ export async function GET(req: NextRequest) {
       const joursAutres = absMois.filter((a: any) => !['arret_maladie', 'accident_travail', 'conge_paye'].includes(a.type)).reduce((s: number, a: any) => s + Number(a.jours || 0), 0);
       return [
         m.nom || '', m.prenom || '', m.nss || '', m.date_embauche || '', m.date_fin_contrat || '',
-        m.contrat || '', Number(m.salaire_brut || m.salaire || 0), m.heures_semaine || 35,
+        m.contrat || '', salaireBrutMembre(m), m.heures_semaine || 35,
         Math.round(heures * 10) / 10, joursMaladie, joursConges, joursAutres, m.rib || '',
       ];
     });
@@ -201,7 +195,7 @@ export async function GET(req: NextRequest) {
         if (facturesLiees.length > 0) { caEncaisse += facturesLiees.reduce((a: number, f: any) => a + Number(f.montant_ttc || 0), 0); missionsFacturees++; }
       }
 
-      const paie = calculerPaie(Number(m.salaire_brut || m.salaire || 0));
+      const paie = calculerPaie(salaireBrutMembre(m));
       const marge = caEncaisse - paie.coutTotal;
       return {
         employe_id: m.id, nom: `${m.prenom || ''} ${m.nom}`.trim(),
@@ -275,7 +269,7 @@ export async function GET(req: NextRequest) {
       .filter((p: any) => new Date(p.date).getMonth() === new Date().getMonth())
       .reduce((a: number, p: any) => a + Number(p.heures_travaillees || 0), 0);
 
-    const paie = calculerPaie(Number(m.salaire_brut || m.salaire || 0));
+    const paie = calculerPaie(salaireBrutMembre(m));
 
     return {
       ...m,
@@ -417,8 +411,8 @@ export async function POST(req: NextRequest) {
     const montant = Math.round(Number(String(body.montant ?? '').replace(',', '.')) * 100) / 100;
     if (!isFinite(montant) || montant <= 0) return NextResponse.json({ error: 'Montant invalide' }, { status: 400 });
     // Plafond : le net estime du mois si le salaire est connu (un acompte porte sur un travail deja fait)
-    const brut = Number(moi.salaire_brut || moi.salaire || 0);
-    const plafond = brut > 0 ? Math.floor(brut * 0.78) : 3000;
+    const brut = salaireBrutMembre(moi);
+    const plafond = brut > 0 ? netDepuisBrut(brut) : 3000;
     if (montant > plafond) return NextResponse.json({ error: `Montant trop élevé (maximum ${plafond} €)` }, { status: 400 });
     const { data: enCours } = await sb.from('acomptes').select('id').eq('tenant_id', tenantId).eq('employe_id', moi.id).eq('statut', 'en_attente').limit(1).maybeSingle();
     if (enCours) return NextResponse.json({ error: 'Une demande est déjà en attente' }, { status: 409 });
@@ -646,8 +640,9 @@ export async function POST(req: NextRequest) {
       tenant_id: tenantId, employe_id, poste, salaire: Number(salaire), date: date || new Date().toISOString().slice(0, 10),
     }).select().single();
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-    const majEquipe: any = { role: poste, salaire: Number(salaire) };
-    if (empCar.salaire_brut) majEquipe.salaire_brut = Number(salaire);
+    // Le nouveau salaire saisi est un BRUT mensuel : on met a jour le brut et le net qui en decoule
+    // (avant, le brut etait recopie tel quel dans la colonne du net).
+    const majEquipe: any = { role: poste, salaire_brut: Number(salaire), salaire: netDepuisBrut(Number(salaire)) };
     await sb.from('equipe').update(majEquipe).eq('id', employe_id).eq('tenant_id', tenantId);
     return NextResponse.json({ success: true, promotion: data });
   }
@@ -690,7 +685,7 @@ export async function POST(req: NextRequest) {
     const { data: m } = await sb.from('equipe').select('*').eq('id', id).eq('tenant_id', tenantId).maybeSingle();
     if (!m) return NextResponse.json({ error: 'Employé introuvable' }, { status: 404 });
     const { data: tenant } = await sb.from('tenants').select('societe,siret,adresse,ville,code_postal,forme_juridique,nom_contact').eq('id', tenantId).maybeSingle();
-    const salaireBrut = Number(m.salaire_brut || m.salaire || 0);
+    const salaireBrut = salaireBrutMembre(m);
     const dateEmbauche = m.date_embauche ? new Date(m.date_embauche).toLocaleDateString('fr-FR') : '—';
     const dateFin = m.date_fin_contrat ? new Date(m.date_fin_contrat).toLocaleDateString('fr-FR') : null;
 
@@ -764,7 +759,7 @@ Ne rédige que les clauses, sans en-tête ni signature.`;
     if (!tenantId) return NextResponse.json({ error: 'non_autorise' }, { status: 401 });
     const tenantIdCreation = tenantId;
     const { userId, inviteLink, erreurDiagnostic } = await inviterCompte(email, req.nextUrl.origin);
-    const salaireNet = Math.round(Number(salaire_brut || 0) * 0.78);
+    const salaireNet = netDepuisBrut(Number(salaire_brut || 0));
 
     const { data, error } = await sb.from('equipe').insert({
       nom, prenom, role, email, tel, adresse, date_naissance, nss, rib,
@@ -1074,7 +1069,7 @@ Rédige une analyse RH courte (4-5 phrases) avec une recommandation concrète su
     const { data: m } = await sb.from('equipe').select('*').eq('id', id).eq('tenant_id', tenantId).maybeSingle();
     if (!m) return NextResponse.json({ error: 'Employé introuvable' }, { status: 404 });
     if (!(await estAutoriseGererEquipe(req, tenantId))) return NextResponse.json({ error: 'reserve_au_proprietaire_ou_admin' }, { status: 403 });
-    const paie = calculerPaie(Number(m.salaire_brut || m.salaire || 0));
+    const paie = calculerPaie(salaireBrutMembre(m));
     const moisIso = new Date().toISOString().slice(0, 7);
     const mois = new Date().toLocaleDateString('fr', { month: 'long', year: 'numeric' });
     const { data: tenantPaie } = await sb.from('tenants').select('societe,nom_contact').eq('id', tenantId).maybeSingle();
