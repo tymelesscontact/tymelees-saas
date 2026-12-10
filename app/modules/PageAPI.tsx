@@ -297,7 +297,7 @@ const PageAPI=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
         <div style={{fontSize:28,marginBottom:8}}>{app.logo}</div>
         <div style={{fontSize:14,fontWeight:700,color:app.color,marginBottom:6}}>{app.nom}</div>
         <div style={{fontSize:11,color:C.muted,lineHeight:1.6,marginBottom:12}}>{app.desc}</div>
-        <Btn onClick={()=>showToast("🔗 Guide "+app.nom+" ouvert")} style={{width:"100%",fontSize:11,background:app.color+"22",color:app.color,border:"1px solid "+app.color+"44"}}>Connecter</Btn>
+        <Btn onClick={()=>{setOnglet("webhooks");showToast(`🔗 ${app.nom} : créez-y un « webhook entrant », puis collez son adresse ici dans un nouveau webhook`);}} style={{width:"100%",fontSize:11,background:app.color+"22",color:app.color,border:"1px solid "+app.color+"44"}}>Connecter</Btn>
       </Card>)}
     </div>}
 

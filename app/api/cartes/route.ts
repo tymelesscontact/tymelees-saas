@@ -82,7 +82,8 @@ export async function POST(req: NextRequest) {
       nom, limite: Number(limite), devise: devise || 'EUR', couleur: couleur || '#4B7BFF',
       type: type || 'standard', collaborateur, projet,
       ephemere: ephemere || false,
-      statut: ephemere ? 'éphémère' : 'active',
+      // La base n'accepte que active/bloquee/expiree/annulee : l'ephemere est porte par la colonne ephemere
+      statut: 'active',
       numero: `${prefix} •••• •••• ${suffix}`,
       tenant_id: tenantId,
     }).select().single();
@@ -130,7 +131,11 @@ export async function POST(req: NextRequest) {
     const { data, error } = await sb.from('cartes_transactions').insert({ carte_id, libelle, montant: Number(montant), sens: sens || 'debit', categorie: categorie || 'Autres', statut, tenant_id: tenantId }).select().single();
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
     if (statut === 'approuvé') {
-      await sb.from('cartes_virtuelles').update({ solde: Number(montant), updated_at: new Date().toISOString() }).eq('id', carte_id).eq('tenant_id', tenantId);
+      // solde = montant deja utilise sur la carte : on l'augmente (avant : il etait remplace par le montant)
+      const { data: carteSolde } = await sb.from('cartes_virtuelles').select('solde').eq('id', carte_id).eq('tenant_id', tenantId).maybeSingle();
+      const base = Number(carteSolde?.solde || 0);
+      const nouveauSolde = (sens || 'debit') === 'debit' ? base + Number(montant) : Math.max(0, base - Number(montant));
+      await sb.from('cartes_virtuelles').update({ solde: nouveauSolde, updated_at: new Date().toISOString() }).eq('id', carte_id).eq('tenant_id', tenantId);
     }
     if (approbation_requise) {
       await alerterEntreprise(tenantId, 'Approbation de dépense requise', `Xyra Approbation requise : ${libelle} - ${montant}EUR sur carte. Repondez OUI pour approuver.`);
@@ -141,11 +146,31 @@ export async function POST(req: NextRequest) {
   if (action === 'approuver_transaction') {
     if (!tenantId) return NextResponse.json({ error: 'non_autorise' }, { status: 401 });
     const { id } = body;
-    const { data: transaction } = await sb.from('cartes_transactions').select('id,carte_id,montant').eq('id', id).eq('tenant_id', tenantId).maybeSingle();
+    const { data: transaction } = await sb.from('cartes_transactions').select('id,carte_id,montant,sens,statut').eq('id', id).eq('tenant_id', tenantId).maybeSingle();
     if (!transaction) return NextResponse.json({ error: 'Transaction introuvable' }, { status: 404 });
-    await sb.from('cartes_transactions').update({ statut: 'approuvé', approuve_par: 'Owner', updated_at: new Date().toISOString() }).eq('id', id).eq('tenant_id', tenantId);
+    if (transaction.statut !== 'en_attente') return NextResponse.json({ error: 'Transaction deja traitee' }, { status: 400 });
+    // cartes_transactions n'a pas de colonne updated_at : avec elle la mise a jour echouait, la transaction
+    // restait en attente et chaque clic ajoutait encore le montant au solde de la carte.
+    const { error: errStatut } = await sb.from('cartes_transactions').update({ statut: 'approuvé', approuve_par: 'Owner' }).eq('id', id).eq('tenant_id', tenantId);
+    if (errStatut) return NextResponse.json({ error: errStatut.message }, { status: 500 });
     const { data: carte } = await sb.from('cartes_virtuelles').select('solde').eq('id', transaction.carte_id).eq('tenant_id', tenantId).maybeSingle();
-    if (carte) await sb.from('cartes_virtuelles').update({ solde: Number(carte.solde) + Number(transaction.montant) }).eq('id', transaction.carte_id).eq('tenant_id', tenantId);
+    if (carte) {
+      const base = Number(carte.solde || 0);
+      const nouveauSolde = (transaction.sens || 'debit') === 'debit' ? base + Number(transaction.montant) : Math.max(0, base - Number(transaction.montant));
+      await sb.from('cartes_virtuelles').update({ solde: nouveauSolde }).eq('id', transaction.carte_id).eq('tenant_id', tenantId);
+    }
+    return NextResponse.json({ success: true });
+  }
+
+  if (action === 'refuser_transaction') {
+    if (!tenantId) return NextResponse.json({ error: 'non_autorise' }, { status: 401 });
+    const { id } = body;
+    const { data: transaction } = await sb.from('cartes_transactions').select('id,statut').eq('id', id).eq('tenant_id', tenantId).maybeSingle();
+    if (!transaction) return NextResponse.json({ error: 'Transaction introuvable' }, { status: 404 });
+    if (transaction.statut !== 'en_attente') return NextResponse.json({ error: 'Transaction deja traitee' }, { status: 400 });
+    // Refusee : le solde de la carte ne bouge pas
+    const { error } = await sb.from('cartes_transactions').update({ statut: 'refusé', approuve_par: 'Owner' }).eq('id', id).eq('tenant_id', tenantId);
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
     return NextResponse.json({ success: true });
   }
 

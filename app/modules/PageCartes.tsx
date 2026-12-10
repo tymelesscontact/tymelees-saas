@@ -48,14 +48,14 @@ const PageCartes=({plan,modulesActifs,showToast,activeCompany,UpgradeWall})=>{
       const d=await res.json();
       if(d.success){showToast("💳 Carte créée !");setShowForm(false);setNewCarte({nom:"",limite:1000,devise:"EUR",couleur:C.blue,type:"standard",collaborateur:"",projet:"",ephemere:false});load();}
       else showToast("❌ "+d.error);
-    }catch(e){showToast("❌ Erreur");}
+    }catch{showToast("❌ Erreur");}
   };
 
   const toggleCarte=async(id,statut)=>{
     try{
       await fetch('/api/cartes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'toggle',id,statut_actuel:statut})});
       showToast("✅ Statut carte mis à jour");load();
-    }catch(e){showToast("❌ Erreur");}
+    }catch{showToast("❌ Erreur");}
   };
 
   const supprimerCarte=async(id)=>{
@@ -63,14 +63,25 @@ const PageCartes=({plan,modulesActifs,showToast,activeCompany,UpgradeWall})=>{
     try{
       await fetch('/api/cartes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'delete',id})});
       showToast("🗑 Carte supprimée");load();
-    }catch(e){showToast("❌ Erreur");}
+    }catch{showToast("❌ Erreur");}
   };
 
   const approuverTransaction=async(tx)=>{
     try{
-      await fetch('/api/cartes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'approuver_transaction',id:tx.id,carte_id:tx.carte_id,montant:tx.montant})});
+      const res=await fetch('/api/cartes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'approuver_transaction',id:tx.id})});
+      const d=await res.json();
+      if(!res.ok||!d.success)return showToast("❌ "+(d.error||"Erreur"));
       showToast("✅ Transaction approuvée");load();
-    }catch(e){showToast("❌ Erreur");}
+    }catch{showToast("❌ Erreur");}
+  };
+  const refuserTransaction=async(tx)=>{
+    if(!confirm(`Refuser la dépense « ${tx.libelle} » ?`))return;
+    try{
+      const res=await fetch('/api/cartes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'refuser_transaction',id:tx.id})});
+      const d=await res.json();
+      if(!res.ok||!d.success)return showToast("❌ "+(d.error||"Erreur"));
+      showToast("❌ Transaction refusée");load();
+    }catch{showToast("❌ Erreur");}
   };
 
   const analyserIA=async()=>{
@@ -88,7 +99,7 @@ const PageCartes=({plan,modulesActifs,showToast,activeCompany,UpgradeWall})=>{
     try{
       await fetch('/api/cartes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'create_budget',...newBudget})});
       showToast("✅ Budget créé");setShowBudgetForm(false);setNewBudget({projet:"",budget_total:""});load();
-    }catch(e){showToast("❌ Erreur");}
+    }catch{showToast("❌ Erreur");}
   };
 
   const tabs=[
@@ -185,7 +196,7 @@ const PageCartes=({plan,modulesActifs,showToast,activeCompany,UpgradeWall})=>{
         const barColor=pct>=80?C.red:pct>=60?C.orange:C.green;
         return <div key={c.id||i} style={{background:`linear-gradient(135deg,${c.couleur||C.blue}22,${C.card})`,border:`1px solid ${c.couleur||C.blue}44`,borderRadius:14,padding:20,position:"relative"}}>
           {c.statut==="bloquée"&&<div style={{position:"absolute",top:10,right:10}}><Pill color={C.red}>🔒 Bloquée</Pill></div>}
-          {c.statut==="éphémère"&&<div style={{position:"absolute",top:10,right:10}}><Pill color={C.orange}>⚡ Éphémère</Pill></div>}
+          {(c.ephemere||c.statut==="éphémère")&&c.statut!=="expirée"&&<div style={{position:"absolute",top:10,right:10}}><Pill color={C.orange}>⚡ Éphémère</Pill></div>}
           {c.statut==="expirée"&&<div style={{position:"absolute",top:10,right:10}}><Pill color={C.muted}>✕ Expirée</Pill></div>}
           <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:10}}>
             <div style={{fontSize:12,fontWeight:700,color:C.text}}>{c.nom}</div>
@@ -257,7 +268,7 @@ const PageCartes=({plan,modulesActifs,showToast,activeCompany,UpgradeWall})=>{
               <div style={{fontSize:20,fontWeight:700,color:C.orange,marginBottom:8}}>{fmt(Number(t.montant||0))}</div>
               <div style={{display:"flex",gap:6}}>
                 <Btn onClick={()=>approuverTransaction(t)} style={{fontSize:11,padding:"6px 12px",background:C.green}}>✅ Approuver</Btn>
-                <BtnGhost onClick={()=>showToast("❌ Transaction refusée")} style={{fontSize:11,color:C.red,borderColor:`${C.red}44`}}>✕ Refuser</BtnGhost>
+                <BtnGhost onClick={()=>refuserTransaction(t)} style={{fontSize:11,color:C.red,borderColor:`${C.red}44`}}>✕ Refuser</BtnGhost>
               </div>
             </div>
           </div>

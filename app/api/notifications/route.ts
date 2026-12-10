@@ -192,6 +192,17 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ success: true });
   }
 
+  // Test reel : une notification dans la cloche + envoi sur le canal de l'entreprise (WhatsApp sinon email)
+  if (action === 'tester') {
+    const evt = String(body.evt || '').slice(0, 80);
+    const msg = String(body.message || '').slice(0, 500);
+    const sujet = evt ? `Test — ${evt}` : 'Notification de test';
+    const texte = msg ? `Xyra (test) - ${msg}` : 'Xyra - Ceci est une notification de test : vos alertes fonctionnent.';
+    const canal = await alerterEntreprise(tenantId, sujet, texte, { cloche: !evt });
+    if (!canal) return NextResponse.json({ success: !evt, canal: null, error: evt ? 'Aucun numero ni email configure pour ce compte (Parametres)' : undefined }, { status: evt ? 400 : 200 });
+    return NextResponse.json({ success: true, canal });
+  }
+
   if (action === 'update_preference') {
     const { type, push_actif, whatsapp_actif, email_actif, urgence, canal, seuil_montant, seuil_jours } = body;
     await sb.from('notif_preferences').upsert({ tenant_id: tenantId, type, push_actif, whatsapp_actif, email_actif, urgence, canal, seuil_montant, seuil_jours }, { onConflict: 'tenant_id,type' });

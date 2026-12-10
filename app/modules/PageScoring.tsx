@@ -6,6 +6,16 @@ import { hasAccess } from "../lib/plans";
 const PageScoring=({plan, modulesActifs,showToast,profil,UpgradeWall,activeCompany})=>{
   const[data,setData]=useState(null);
   const[loading,setLoading]=useState(true);
+  // Lien d'avis Google de l'entreprise (avant : un faux lien Xyra ecrit en dur), garde sur cet appareil
+  const[lienAvis,setLienAvis]=useState(()=>{try{return typeof window!=="undefined"?localStorage.getItem("xyra_lien_avis_google")||"":"";}catch{return "";}});
+  const enregistrerLienAvis=(v)=>{setLienAvis(v);try{localStorage.setItem("xyra_lien_avis_google",v);}catch{}};
+  const partagerAvis=async(a)=>{
+    const texte=`⭐ ${a.note}/5 — « ${a.commentaire||""} » — ${a.client_nom||"Client"}`;
+    try{
+      if(navigator.share){await navigator.share({text:texte});return;}
+      await navigator.clipboard?.writeText(texte);showToast("📋 Avis copié, prêt à coller");
+    }catch{}
+  };
   const[onglet,setOnglet]=useState("dashboard");
   const[showAjoutAvis,setShowAjoutAvis]=useState(false);
   const[showNPS,setShowNPS]=useState(false);
@@ -37,7 +47,7 @@ const PageScoring=({plan, modulesActifs,showToast,profil,UpgradeWall,activeCompa
       const res=await fetch('/api/scoring',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'ajouter_avis',...avisForm})});
       const d=await res.json();
       if(d.success){showToast("✅ Avis ajouté"+(Number(avisForm.note)<=2?" · Alerte WhatsApp envoyée":""));setShowAjoutAvis(false);setAvisForm({client_nom:"",note:5,commentaire:"",service:"",source:"direct",google:false});load();}
-    }catch(e){showToast("❌ Erreur");}
+    }catch{showToast("❌ Erreur");}
   };
 
   const repondreIA=async(avis)=>{
@@ -54,7 +64,7 @@ const PageScoring=({plan, modulesActifs,showToast,profil,UpgradeWall,activeCompa
       await fetch('/api/scoring',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'ajouter_nps',...npsForm})});
       showToast("✅ NPS enregistré"+(Number(npsForm.score)>=9?" · Invitation Google envoyée":Number(npsForm.score)<=6?" · Alerte envoyée":""));
       setShowNPS(false);setNpsForm({client_nom:"",client_email:"",score:8,commentaire:""});load();
-    }catch(e){showToast("❌ Erreur");}
+    }catch{showToast("❌ Erreur");}
   };
 
   const ajouterCSAT=async()=>{
@@ -62,7 +72,7 @@ const PageScoring=({plan, modulesActifs,showToast,profil,UpgradeWall,activeCompa
     try{
       await fetch('/api/scoring',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'ajouter_csat',...csatForm})});
       showToast("✅ CSAT enregistré");setShowCSAT(false);setCsatForm({client_nom:"",service:"",score:4,commentaire:""});load();
-    }catch(e){showToast("❌ Erreur");}
+    }catch{showToast("❌ Erreur");}
   };
 
   const demanderAvisWhatsApp=async()=>{
@@ -70,7 +80,7 @@ const PageScoring=({plan, modulesActifs,showToast,profil,UpgradeWall,activeCompa
     try{
       await fetch('/api/scoring',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'demander_avis_whatsapp',...demandeForm})});
       showToast("✅ Demande d'avis WhatsApp envoyée");setDemandeForm({client_tel:"",client_nom:"",service:""});
-    }catch(e){showToast("❌ Erreur");}
+    }catch{showToast("❌ Erreur");}
   };
 
   const analyserConcurrence=async()=>{
@@ -88,7 +98,7 @@ const PageScoring=({plan, modulesActifs,showToast,profil,UpgradeWall,activeCompa
     try{
       await fetch('/api/scoring',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'rapport_reputation_whatsapp',...data})});
       showToast("✅ Rapport réputation envoyé");
-    }catch(e){showToast("❌ Erreur");}
+    }catch{showToast("❌ Erreur");}
   };
 
   if(!hasAccess(plan,"scoring",modulesActifs))return <div style={{padding:20}}><UpgradeWall page="scoring" plan={plan}/></div>;
@@ -276,8 +286,8 @@ const PageScoring=({plan, modulesActifs,showToast,profil,UpgradeWall,activeCompa
           </div>}
           <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>
             <Btn onClick={()=>repondreIA(a)} style={{fontSize:10,padding:"5px 10px"}}>🤖 Répondre (IA)</Btn>
-            <BtnGhost onClick={()=>showToast("📱 Partagé !")} style={{fontSize:10}}>📱 Partager</BtnGhost>
-            {a.google&&<BtnGhost onClick={()=>showToast("🔗 Lien Google copié")} style={{fontSize:10}}>🔗 Google</BtnGhost>}
+            <BtnGhost onClick={()=>partagerAvis(a)} style={{fontSize:10}}>📱 Partager</BtnGhost>
+            {a.google&&<BtnGhost onClick={()=>{if(!lienAvis)return showToast("⚠️ Renseignez d'abord votre lien d'avis Google (plus bas)");navigator.clipboard?.writeText(lienAvis);showToast("🔗 Lien Google copié");}} style={{fontSize:10}}>🔗 Google</BtnGhost>}
           </div>
         </Card>)}
       </div>
@@ -349,10 +359,11 @@ const PageScoring=({plan, modulesActifs,showToast,profil,UpgradeWall,activeCompa
       </Card>
       <Card>
         <STitle>🔗 Lien direct Google Reviews</STitle>
-        <div style={{background:C.card2,borderRadius:8,padding:12,fontSize:12,color:C.muted,marginBottom:10,fontFamily:"'Courier New',monospace"}}>https://g.page/r/xyra/review</div>
+        <div style={{fontSize:11,color:C.muted,marginBottom:6}}>{"Votre lien d'avis Google (fiche Google Business → « Demander des avis »)"}</div>
+        <input value={lienAvis} onChange={e=>enregistrerLienAvis(e.target.value)} placeholder="https://g.page/r/.../review" style={{width:"100%",background:C.card2,border:`1px solid ${C.border}`,borderRadius:8,padding:10,fontSize:12,color:C.text,marginBottom:10,fontFamily:"'Courier New',monospace"}}/>
         <div style={{display:"flex",gap:8}}>
-          <BtnGhost onClick={()=>{navigator.clipboard?.writeText("https://g.page/r/xyra/review");showToast("✅ Lien copié");}}>📋 Copier</BtnGhost>
-          <BtnGhost onClick={()=>showToast("📱 Lien envoyé sur WhatsApp")}>📱 Envoyer WhatsApp</BtnGhost>
+          <BtnGhost onClick={()=>{if(!lienAvis)return showToast("⚠️ Collez d'abord votre lien d'avis Google");navigator.clipboard?.writeText(lienAvis);showToast("✅ Lien copié");}}>📋 Copier</BtnGhost>
+          <BtnGhost onClick={()=>{if(!lienAvis)return showToast("⚠️ Collez d'abord votre lien d'avis Google");window.open(`https://wa.me/?text=${encodeURIComponent("Merci pour votre confiance ! Votre avis nous aide beaucoup : "+lienAvis)}`,"_blank");}}>📱 Envoyer WhatsApp</BtnGhost>
         </div>
       </Card>
     </div>}

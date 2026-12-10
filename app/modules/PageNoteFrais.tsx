@@ -34,7 +34,7 @@ const PageNoteFrais=({plan,modulesActifs,showToast,activeCompany,UpgradeWall})=>
       const d=await r.json();
       if(d.success)showToast("✅ Budgets enregistres");
       else showToast("❌ "+(d.error||"Erreur"));
-    }catch(e){showToast("❌ Erreur de connexion");}
+    }catch{showToast("❌ Erreur de connexion");}
   };
   const[showBudget,setShowBudget]=useState(false);
   const[filterStatut,setFilterStatut]=useState("tous");
@@ -102,7 +102,7 @@ const PageNoteFrais=({plan,modulesActifs,showToast,activeCompany,UpgradeWall})=>
       const d=await res.json();
       if(d.url)window.open(d.url,"_blank");
       else showToast("⚠️ "+(d.error||"Justificatif introuvable"));
-    }catch(e){showToast("❌ Erreur de connexion");}
+    }catch{showToast("❌ Erreur de connexion");}
   };
   const soumettre=async()=>{
     if(envoiEnCours)return;
@@ -157,7 +157,7 @@ const PageNoteFrais=({plan,modulesActifs,showToast,activeCompany,UpgradeWall})=>
       if(!res.ok||data.success===false){showToast("❌ "+(data.error==="reserve_au_proprietaire_ou_admin"?"Réservé au propriétaire ou à un Admin":(data.error||"Action refusée")));return;}
       setNotes(n=>n.map(x=>x.id===id?{...x,statut}:x));
       showToast(msg);
-    }catch(e){showToast("❌ Erreur");}
+    }catch{showToast("❌ Erreur");}
   };
   const valider=(id)=>updateStatut(id,"validé","✅ Note validée — écriture comptable créée !");
   const refuser=(id)=>updateStatut(id,"refusé","❌ Note refusée");
@@ -176,6 +176,51 @@ const PageNoteFrais=({plan,modulesActifs,showToast,activeCompany,UpgradeWall})=>
     showToast("📤 Export FEC téléchargé !");
   };
 
+  // Notes du mois en cours (exports Excel / PDF / envoi au comptable)
+  const moisCourant=new Date().toISOString().slice(0,7);
+  const notesDuMois=()=>notes.filter(n=>String(n.date||"").slice(0,7)===moisCourant);
+  const exportExcel=()=>{
+    const liste=notesDuMois();
+    if(liste.length===0)return showToast("ℹ️ Aucune note de frais ce mois-ci");
+    const cel=(v)=>`"${String(v??"").replace(/"/g,'""')}"`;
+    const num=(v)=>Number(v||0).toFixed(2).replace(".",",");
+    const csv="\uFEFF"+[["Date","Salarié","Catégorie","Marchand","Montant TTC","TVA","Statut","Projet","Compte"].join(";"),
+      ...liste.map(n=>[cel(n.date),cel(n.employe),cel(n.categorie),cel(n.marchand),num(n.montant),num(n.tva),cel(n.statut),cel(n.projet),cel(n.compteCpt||n.compte_cpt||n.compte)].join(";"))].join("\r\n");
+    const url=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"}));
+    const a=document.createElement("a");a.href=url;a.download=`notes-de-frais-${moisCourant}.csv`;a.click();URL.revokeObjectURL(url);
+    showToast("📋 Fichier Excel (CSV) téléchargé");
+  };
+  const[envoiComptableEnCours,setEnvoiComptableEnCours]=useState(false);
+  const envoyerComptable=async(emailSaisi)=>{
+    if(envoiComptableEnCours)return;
+    setEnvoiComptableEnCours(true);
+    try{
+      const res=await fetch('/api/notefrais',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'envoyer_comptable',mois:moisCourant,company_id:activeCompany?.id||null,email_comptable:emailSaisi||undefined})});
+      const d=await res.json();
+      setEnvoiComptableEnCours(false);
+      if(d.error==="email_comptable_manquant"){
+        const e=prompt("Email de votre expert-comptable ? (il sera enregistré pour les prochains envois)");
+        if(e&&e.trim())return envoyerComptable(e.trim());
+        return;
+      }
+      if(!res.ok||!d.success)return showToast("❌ "+(d.error||"Erreur"));
+      showToast(`📧 ${d.nb} note(s) envoyée(s) à ${d.envoye_a}`);
+    }catch{setEnvoiComptableEnCours(false);showToast("❌ Erreur de connexion");}
+  };
+  const rapportPDF=()=>{
+    const liste=notesDuMois();
+    if(liste.length===0)return showToast("ℹ️ Aucune note de frais ce mois-ci");
+    const esc=(v)=>String(v??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+    const eur=(v)=>Number(v||0).toFixed(2).replace(".",",")+" €";
+    const parCat={};liste.forEach(n=>{parCat[n.categorie||"Autre"]=(parCat[n.categorie||"Autre"]||0)+Number(n.montant||0);});
+    const total=liste.reduce((a,n)=>a+Number(n.montant||0),0);
+    const libMois=new Date(moisCourant+"-15").toLocaleDateString("fr-FR",{month:"long",year:"numeric"});
+    const barres=Object.entries(parCat).sort((a,b)=>b[1]-a[1]).map(([c,v])=>`<tr><td>${esc(c)}</td><td style="width:50%"><div style="background:#C9A84C;height:10px;width:${total>0?Math.round(v/total*100):0}%"></div></td><td>${eur(v)}</td></tr>`).join("");
+    const w=window.open("","_blank");
+    if(!w)return showToast("⚠️ Autorisez les fenêtres pour ce site");
+    w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Notes de frais ${esc(libMois)}</title><style>body{font-family:sans-serif;padding:28px;color:#111}table{border-collapse:collapse;width:100%;margin:10px 0 22px}td,th{border-bottom:1px solid #ddd;padding:6px;text-align:left;font-size:12px}@media print{button{display:none}}</style></head><body><h1>Notes de frais — ${esc(libMois)}</h1><p>${liste.length} note(s) · Total ${eur(total)} TTC</p><h3>Par catégorie</h3><table>${barres}</table><h3>Détail</h3><table><tr><th>Date</th><th>Salarié</th><th>Catégorie</th><th>Marchand</th><th>Montant</th><th>Statut</th></tr>${liste.map(n=>`<tr><td>${esc(n.date)}</td><td>${esc(n.employe)}</td><td>${esc(n.categorie)}</td><td>${esc(n.marchand)}</td><td>${eur(n.montant)}</td><td>${esc(n.statut)}</td></tr>`).join("")}</table><button onclick="window.print()">🖨 Imprimer / Enregistrer en PDF</button><script>window.onload=()=>window.print()<\/script></body></html>`);
+    w.document.close();
+  };
   const totalMois=notes.reduce((a,n)=>a+n.montant,0);
   const totalValidé=notes.filter(n=>n.statut==="validé").reduce((a,n)=>a+n.montant,0);
   const totalTVA=notes.filter(n=>n.statut==="validé").reduce((a,n)=>a+n.tva,0);
@@ -465,10 +510,10 @@ const PageNoteFrais=({plan,modulesActifs,showToast,activeCompany,UpgradeWall})=>
         <STitle>📤 Export comptable</STitle>
         <div style={{display:"flex",flexDirection:"column",gap:10}}>
           {[
-            {icon:"📊",titre:"Export FEC",desc:"Fichier des Écritures Comptables — norme DGFiP",action:exportFEC,color:C.blue},
-            {icon:"📋",titre:"Export Excel",desc:"Tableau complet de toutes les notes du mois",action:()=>showToast("📋 Export Excel généré !"),color:C.green},
-            {icon:"📧",titre:"Envoyer à l'expert-comptable",desc:"Email automatique avec pièces jointes",action:()=>showToast("📧 Envoi à l'expert-comptable en cours..."),color:C.teal},
-            {icon:"📄",titre:"Rapport PDF mensuel",desc:"Synthèse complète avec graphiques",action:()=>showToast("📄 Rapport PDF généré !"),color:C.gold},
+            {icon:"📊",titre:"Export FEC",desc:"Écritures des notes validées (CSV). Le FEC officiel complet se télécharge dans Comptabilité.",action:exportFEC,color:C.blue},
+            {icon:"📋",titre:"Export Excel",desc:"Tableau de toutes les notes du mois (s'ouvre dans Excel)",action:exportExcel,color:C.green},
+            {icon:"📧",titre:"Envoyer à l'expert-comptable",desc:"Email depuis Xyra avec le tableau du mois en pièce jointe",action:()=>envoyerComptable(),color:C.teal},
+            {icon:"📄",titre:"Rapport PDF mensuel",desc:"Synthèse du mois par catégorie, à imprimer ou enregistrer en PDF",action:rapportPDF,color:C.gold},
           ].map((item,i)=>(
             <div key={i} style={{background:C.card2,borderRadius:8,padding:12,border:`1px solid ${item.color}33`,cursor:"pointer",display:"flex",alignItems:"center",gap:12}} onClick={item.action}>
               <span style={{fontSize:24}}>{item.icon}</span>

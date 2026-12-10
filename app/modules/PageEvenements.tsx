@@ -184,7 +184,7 @@ const PageEvenements=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})
         <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>
           <Btn onClick={()=>{setSelectedEvt(e);setShowInscription(true);}} style={{flex:1,fontSize:11,background:e.statut==="complet"?C.border:C.green,color:e.statut==="complet"?C.muted:"#000"}} disabled={e.statut==="complet"}>🎟 S'inscrire</Btn>
           <BtnGhost onClick={()=>genererQR(e)} style={{fontSize:11}}>📲 QR</BtnGhost>
-          {(e.type==="visio"||e.type==="hybride")&&<BtnGhost onClick={()=>showToast("🎥 Visio Jitsi lancée !")} style={{fontSize:11}}>🎥 Visio</BtnGhost>}
+          {(e.type==="visio"||e.type==="hybride")&&<BtnGhost onClick={()=>window.open(`https://meet.jit.si/xyra-evt-${String(e.id).replace(/[^a-zA-Z0-9]/g,"")}`,"_blank")} style={{fontSize:11}}>🎥 Visio</BtnGhost>}
           <BtnGhost onClick={()=>inviterReseau(e)} style={{fontSize:11}}>📱 Inviter</BtnGhost>
           <BtnGhost onClick={()=>{setSelectedEvt(e);chargerInscrits(e.id);setOnglet("inscrits");}} style={{fontSize:11}}>👥</BtnGhost>
         </div>

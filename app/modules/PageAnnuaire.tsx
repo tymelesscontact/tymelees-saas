@@ -83,6 +83,16 @@ const PageAnnuaire=({plan, modulesActifs,showToast,UpgradeWall,activeCompany,set
   const[filtreType,setFiltreType]=useState("Tous");
   const[filtreSect,setFiltreSect]=useState("Tous");
   const[sel,setSel]=useState(null);
+  // Fiche imprimable : la fenetre d'impression du navigateur permet « Enregistrer en PDF »
+  const exporterFichePDF=(f)=>{
+    if(!f)return;
+    const esc=(v)=>String(v??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+    const lignes=[["Type",f.type],["Localisation",[f.pays,f.ville].filter(Boolean).join(" ")],["Continent",f.continent],["Secteur",f.secteur],["Email",f.email],["Téléphone",f.tel]].filter(([,v])=>v);
+    const w=window.open("","_blank");
+    if(!w)return showToast("⚠️ Autorisez les fenêtres pour ce site");
+    w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Fiche ${esc(f.nom)}</title><style>body{font-family:sans-serif;padding:32px;color:#111;max-width:700px}h1{margin:0 0 4px}table{border-collapse:collapse;width:100%;margin-top:16px}td{border-bottom:1px solid #ddd;padding:8px 4px}td:first-child{color:#666;width:35%}.bio{font-style:italic;margin-top:12px;color:#333}.pied{margin-top:28px;font-size:11px;color:#888}@media print{button{display:none}}</style></head><body><h1>${esc(f.nom)}</h1>${f.bio?`<div class="bio">« ${esc(f.bio)} »</div>`:""}<table>${lignes.map(([k,v])=>`<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join("")}</table><div class="pied">Fiche annuaire Xyra — ${new Date().toLocaleDateString("fr-FR")}</div><button onclick="window.print()">🖨 Imprimer / Enregistrer en PDF</button><script>window.onload=()=>window.print()<\/script></body></html>`);
+    w.document.close();
+  };
   const tabs=[
     {id:"annuaire",label:"🌍 Annuaire mondial"},
     {id:"deals",label:"🤝 Deals réseau"},
@@ -145,7 +155,7 @@ const PageAnnuaire=({plan, modulesActifs,showToast,UpgradeWall,activeCompany,set
                 <div style={{display:"flex",flexDirection:"column",gap:8}}>
                   <Btn onClick={()=>demanderMiseEnRelation(sel)} style={{width:"100%"}}>🤝 Demander une mise en relation</Btn>
                   <Btn onClick={()=>contacterDirectement(sel)} style={{width:"100%",background:C.green}}>💬 Contacter directement</Btn>
-                  <BtnGhost onClick={()=>showToast("📄 Fiche PDF exportée")} style={{width:"100%"}}>📄 Exporter fiche PDF</BtnGhost>
+                  <BtnGhost onClick={()=>exporterFichePDF(sel)} style={{width:"100%"}}>📄 Exporter fiche PDF</BtnGhost>
                 </div>
               </Card>
               <Card style={{background:`${C.purple}11`,borderColor:`${C.purple}33`}}>
