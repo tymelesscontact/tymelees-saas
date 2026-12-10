@@ -1,0 +1,66 @@
+// Chiffre d'affaires : UNE seule regle pour toutes les pages (Accueil, Vue d'ensemble, Compta,
+// Analytique, Multi-societes, Investissement, Tresorerie).
+//
+//   CA = entrees d'argent confirmees du Wallet
+//      + factures payees dont l'encaissement n'est pas deja dans le Wallet.
+//
+// Quand une facture est payee par Stripe, le webhook cree une entree Wallet "Facture ..." dont
+// la reference (ref) est le numero de la facture : cette facture ne doit pas etre comptee une
+// seconde fois. Une facture passee "payee" a la main (virement recu hors Xyra) compte, elle.
+// Montants bruts (TTC, avant commission Xyra) : c'est du chiffre d'affaires, pas un solde.
+// Fichier sans dependance : utilisable cote navigateur et cote serveur.
+
+export type TxCA = {
+  type?: string | null;
+  statut?: string | null;
+  montant?: number | string | null;
+  methode?: string | null;
+  libelle?: string | null;
+  ref?: string | null;
+  created_at?: string | null;
+};
+
+export type FactureCA = {
+  numero?: string | null;
+  statut?: string | null;
+  montant_ttc?: number | string | null;
+  date_emission?: string | null;
+  created_at?: string | null;
+};
+
+/** Numeros des factures dont le paiement Stripe est deja une entree du Wallet. */
+export function refsFacturesDansWallet(wallet: TxCA[]): Set<string> {
+  return new Set(wallet
+    .filter(t => t.type === 'entree' && t.methode === 'stripe' && String(t.libelle || '').startsWith('Facture') && t.ref)
+    .map(t => String(t.ref)));
+}
+
+/** Entrees du Wallet qui comptent dans le CA. */
+export function entreesWalletCA<T extends TxCA>(wallet: T[]): T[] {
+  return wallet.filter(t => t.type === 'entree' && t.statut === 'confirmé');
+}
+
+/** Factures payees qui comptent dans le CA (celles deja encaissees via le Wallet sont exclues). */
+export function facturesPayeesHorsWallet<F extends FactureCA>(factures: F[], wallet: TxCA[]): F[] {
+  const refs = refsFacturesDansWallet(wallet);
+  return factures.filter(f => f.statut === 'payée' && !(f.numero && refs.has(String(f.numero))));
+}
+
+export type EncaissementCA<T, F> =
+  | { source: 'wallet'; date: Date; montant: number; tx: T }
+  | { source: 'facture'; date: Date; montant: number; facture: F };
+
+/** Tous les encaissements qui forment le CA, chacun compte une seule fois. */
+export function encaissementsCA<T extends TxCA, F extends FactureCA>(wallet: T[], factures: F[]): EncaissementCA<T, F>[] {
+  return [
+    ...entreesWalletCA(wallet).map(tx => ({ source: 'wallet' as const, date: new Date(tx.created_at || 0), montant: Number(tx.montant || 0), tx })),
+    ...facturesPayeesHorsWallet(factures, wallet).map(facture => ({ source: 'facture' as const, date: new Date(facture.date_emission || facture.created_at || 0), montant: Number(facture.montant_ttc || 0), facture })),
+  ];
+}
+
+/** CA total, ou sur une periode [debut, fin[ si elle est donnee. */
+export function totalCA(wallet: TxCA[], factures: FactureCA[], debut?: Date, fin?: Date): number {
+  return encaissementsCA(wallet, factures)
+    .filter(e => (!debut || e.date >= debut) && (!fin || e.date < fin))
+    .reduce((a, e) => a + e.montant, 0);
+}

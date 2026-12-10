@@ -2,6 +2,7 @@
 import { useState, useEffect } from "react";
 import { C, fmt, Card, CT, BtnGhost, STitle, Pill, Sel, SM, conv, DEVISES } from "../lib/ui";
 import { hasAccess } from "../lib/plans";
+import { totalCA } from "../lib/chiffreAffaires";
 
 const PageOverview=({plan, modulesActifs,profil,setPage,showToast,UpgradeWall,activeCompany})=>{
   const[data,setData]=useState(null);
@@ -36,12 +37,10 @@ const PageOverview=({plan, modulesActifs,profil,setPage,showToast,UpgradeWall,ac
       const debutMois=new Date(now.getFullYear(),now.getMonth(),1);
       const debutSemaine=new Date(now.getTime()-now.getDay()*86400000);
 
-      // CA réel
-      const caMois=factures.filter(f=>f.statut==="payée"&&new Date(f.date_emission||f.created_at)>=debutMois).reduce((a,f)=>a+Number(f.montant_ttc||0),0)+
-        wallet.filter(t=>t.type==="entree"&&t.statut==="confirmé"&&new Date(t.created_at)>=debutMois).reduce((a,t)=>a+Number(t.montant||0),0);
-      const caSemaine=factures.filter(f=>f.statut==="payée"&&new Date(f.date_emission||f.created_at)>=debutSemaine).reduce((a,f)=>a+Number(f.montant_ttc||0),0);
-      const caTotal=factures.filter(f=>f.statut==="payée").reduce((a,f)=>a+Number(f.montant_ttc||0),0)+
-        wallet.filter(t=>t.type==="entree"&&t.statut==="confirmé").reduce((a,t)=>a+Number(t.montant||0),0);
+      // CA réel : règle commune (app/lib/chiffreAffaires.ts), chaque encaissement compte une seule fois
+      const caMois=totalCA(wallet,factures,debutMois);
+      const caSemaine=totalCA(wallet,factures,debutSemaine);
+      const caTotal=totalCA(wallet,factures);
 
       // Solde wallet
       const solde=(walletRes.solde||walletRes.balance)||

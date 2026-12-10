@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { refsFacturesDansWallet } from '../../lib/chiffreAffaires';
 import { createClient } from '@supabase/supabase-js';
 import { getTenantIdFromRequest, verifierAccesModule } from '../../lib/supabaseServer';
 import { alerterEntreprise } from '../../lib/rappels';
@@ -32,11 +33,6 @@ function startOfWeek(d: Date) {
 const STATUTS_SOLDE = ['confirmé', 'viré', 'à_virer'];
 type TxSolde = { type: string; montant: number | string; commission?: number | string | null; statut?: string; methode?: string | null; libelle?: string | null; ref?: string | null };
 type FactureSolde = { numero?: string | null; statut?: string; montant_ttc?: number | string | null };
-function refsFacturesDansWallet(wallet: TxSolde[]): Set<string> {
-  return new Set(wallet
-    .filter(t => t.type === 'entree' && t.methode === 'stripe' && String(t.libelle || '').startsWith('Facture') && t.ref)
-    .map(t => String(t.ref)));
-}
 function calculerSoldesTresorerie(wallet: TxSolde[], factures: FactureSolde[]) {
   const soldeWallet = sommeSolde(wallet.filter(t => STATUTS_SOLDE.includes(String(t.statut))));
   const engage = wallet.filter(t => t.type !== 'entree' && t.statut === 'à_virer').reduce((a, t) => a + Number(t.montant || 0), 0);

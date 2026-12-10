@@ -1,5 +1,6 @@
 "use client";
 import { ouvrirWalletOnglet } from "../lib/ouvrirWallet";
+import { encaissementsCA } from "../lib/chiffreAffaires";
 import { useState, useEffect } from "react";
 import { C, fmt, Card, CT, STitle } from "../lib/ui";
 
@@ -48,15 +49,10 @@ const PageAccueil=({notifs,setNotifs,profil,setPage,activeCompany,vueGlobale})=>
         const anneePrecedente=moisActuel===0?anneeActuelle-1:anneeActuelle;
         const txs=wRes.transactions||[];
         let caM=0,caMp=0;
-        txs.forEach(t=>{
-          if(t.type!=="entree"||t.statut!=="confirmé")return;
-          const d=new Date(t.created_at),m=Number(t.montant||0);
-          if(d.getMonth()===moisActuel&&d.getFullYear()===anneeActuelle)caM+=m;
-          if(d.getMonth()===moisPrecedent&&d.getFullYear()===anneePrecedente)caMp+=m;
-        });
-        (fRes.factures||[]).forEach(f=>{
-          if(f.statut!=="payée")return;
-          const d=new Date(f.date_emission||f.created_at),m=Number(f.montant_ttc||0);
+        // CA : regle commune (app/lib/chiffreAffaires.ts), chaque encaissement compte une seule fois
+        const encaissements=encaissementsCA(txs,fRes.factures||[]);
+        encaissements.forEach(e=>{
+          const d=e.date,m=e.montant;
           if(d.getMonth()===moisActuel&&d.getFullYear()===anneeActuelle)caM+=m;
           if(d.getMonth()===moisPrecedent&&d.getFullYear()===anneePrecedente)caMp+=m;
         });
@@ -89,7 +85,7 @@ const PageAccueil=({notifs,setNotifs,profil,setPage,activeCompany,vueGlobale})=>
         for(let i=6;i>=0;i--){
           const d=new Date();d.setDate(d.getDate()-i);
           const label=d.toLocaleDateString("fr",{weekday:"short"});
-          const ca=txs.filter(t=>{const td=new Date(t.created_at);return t.type==="entree"&&t.statut==="confirmé"&&td.toDateString()===d.toDateString();}).reduce((a,t)=>a+Number(t.montant||0),0);
+          const ca=encaissements.filter(e=>e.date.toDateString()===d.toDateString()).reduce((a,e)=>a+e.montant,0);
           derniers7j.push({label,ca});
         }
         setCa7j(derniers7j);

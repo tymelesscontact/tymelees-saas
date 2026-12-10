@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { totalCA } from '../../lib/chiffreAffaires';
 import { getAdminClient, getTenantIdFromRequest, verifierAccesModule } from '../../lib/supabaseServer';
 
 const sb = getAdminClient();
@@ -14,16 +15,17 @@ async function askClaude(prompt: string, maxTokens = 900) {
 }
 
 async function calculerFinancesReelles(tenantId: string) {
-  const [facturesRes, chargesRes] = await Promise.all([
-    sb.from('factures').select('montant_ttc, statut').eq('tenant_id', tenantId),
+  const [facturesRes, chargesRes, walletRes] = await Promise.all([
+    sb.from('factures').select('montant_ttc, statut, numero, date_emission, created_at').eq('tenant_id', tenantId),
     sb.from('charges').select('montant, frequence').eq('tenant_id', tenantId),
+    sb.from('wallet_transactions').select('montant, type, statut, methode, libelle, ref, created_at').eq('tenant_id', tenantId),
   ]);
   const factures = facturesRes.data || [];
   const charges = chargesRes.data || [];
 
-  const caTotal = factures
-    .filter((f) => f.statut === 'payée')
-    .reduce((a, f) => a + Number(f.montant_ttc || 0), 0);
+  // CA : règle commune (app/lib/chiffreAffaires.ts) — factures payées + argent encaissé
+  // dans le Wallet sans facture, chaque encaissement compté une seule fois.
+  const caTotal = totalCA(walletRes.data || [], factures);
 
   const chargesMensuelles = charges.reduce((a, c) => {
     const m = Number(c.montant || 0);
