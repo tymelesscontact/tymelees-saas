@@ -76,7 +76,11 @@ export async function envoyerRelancesEssai(sb: SupabaseClient): Promise<{ envoye
     .not('trial_ends_at', 'is', null);
   if (error) return { envoyes: 0, details: [], erreur: 'relances non envoyees : ' + error.message };
 
-  const editeur = process.env.OWNER_EMAIL || null;
+  let editeur = process.env.OWNER_EMAIL || null;
+  if (!editeur) {
+    const { data: compteEditeur } = await sb.from('tenants').select('email').eq('plan', 'owner').limit(1).maybeSingle();
+    editeur = compteEditeur?.email || null;
+  }
   const baseTest = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').includes(PROJET_TEST);
   const site = process.env.NEXT_PUBLIC_SITE_URL || 'https://xyraio.fr';
   const lien = `${site}/login`;
