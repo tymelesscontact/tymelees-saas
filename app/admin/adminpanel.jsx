@@ -9789,6 +9789,7 @@ const PageDeploiement=({plan,showToast})=>{
   const[provisionForm,setProvisionForm]=useState({societe:"",email:"",plan:"starter",pays:"France",metier:""});
   const[paiementsHisto,setPaiementsHisto]=useState([]);
   const[loadingPaiements,setLoadingPaiements]=useState(true);
+  const[abonnesSansCompte,setAbonnesSansCompte]=useState([]);
   const[showRevendeurForm,setShowRevendeurForm]=useState(false);
   const[revendeurForm,setRevendeurForm]=useState({nom:"",email:"",societe:"",tel:"",message:"",plan_revendeur:""});
   const[revendeurLoading,setRevendeurLoading]=useState(false);
@@ -9830,6 +9831,7 @@ const PageDeploiement=({plan,showToast})=>{
         setTenants(d.tenants);
         setMrr(d.mrr||0);
         setStats({actifs:d.actifs||0,essais:d.essais||0,churnes:d.churnes||0,inactifs:d.inactifs||0,commissions:d.commissions||0,arr:d.arr||0});
+        setAbonnesSansCompte(Array.isArray(d.abonnesSansCompte)?d.abonnesSansCompte:[]);
       }
     }catch(e){
       // Fallback Supabase direct
@@ -9849,7 +9851,7 @@ const PageDeploiement=({plan,showToast})=>{
   };
   const loadPaiements=async()=>{
     try{
-      const resP=await fetch("/api/paiements-historique");
+      const resP=await fetch("/api/paiements-historique?tous=1");
       const dataP=await resP.json();
       if(dataP.paiements)setPaiementsHisto(dataP.paiements);
     }catch(e){console.error("Paiements:",e);}
@@ -10034,6 +10036,15 @@ const PageDeploiement=({plan,showToast})=>{
       <CT style={{borderColor:`${C.gold}33`}}><div style={{fontSize:9,color:C.muted,marginBottom:3}}>COMMISSIONS 5%</div><div style={{fontSize:16,fontWeight:700,color:C.gold}}>{fmt(stats.commissions)}</div></CT>
     </div>
 
+    {/* ABONNES STRIPE SANS COMPTE XYRA */}
+    {abonnesSansCompte.length>0&&<Card style={{marginBottom:14,borderColor:`${C.orange}66`}}>
+      <div style={{fontSize:12,fontWeight:700,color:C.orange,marginBottom:4}}>⚠️ {abonnesSansCompte.length} abonné{abonnesSansCompte.length>1?"s":""} paie{abonnesSansCompte.length>1?"nt":""} Xyra dans Stripe sans compte Xyra rattaché</div>
+      <div style={{fontSize:11,color:C.muted,marginBottom:8}}>Ils ne sont ni dans la liste des clients ni dans le MRR. Créez ou rattachez leur compte (même email que dans Stripe).</div>
+      {abonnesSansCompte.map((a,i)=><div key={a.abonnement||i} style={{display:"flex",justifyContent:"space-between",gap:8,padding:"6px 0",borderTop:i?`1px solid ${C.border}22`:"none",fontSize:12}}>
+        <span style={{color:C.text}}>{a.client||"—"} <span style={{color:C.muted}}>· {a.email||"sans email"} · {a.produit}</span></span>
+        <span style={{color:C.green,fontWeight:700,whiteSpace:"nowrap"}}>{fmt(a.montant)}/mois{a.statut!=="active"?<span style={{color:C.red,fontWeight:400}}> · {a.statut}</span>:null}</span>
+      </div>)}
+    </Card>}
     {/* TABS */}
     <div style={{marginBottom:14,display:"flex",gap:4,background:C.card2,borderRadius:8,padding:4,flexWrap:"wrap"}}>
       {tabs.map(t=><button key={t.id} onClick={()=>setOnglet(t.id)} style={{background:onglet===t.id?C.card:"transparent",color:onglet===t.id?C.gold:C.muted,border:onglet===t.id?`1px solid ${C.border}`:"1px solid transparent",borderRadius:6,padding:"5px 10px",cursor:"pointer",fontSize:11,fontFamily:"inherit",fontWeight:onglet===t.id?600:400,whiteSpace:"nowrap"}}>{t.label}</button>)}

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { PLAN_PRIX, PLAN_LABELS, MODULE_PRICES } from '../../lib/plans';
 import { allouerObjectifs } from '../../lib/walletObjectifs';
 import { finaliserAdhesionClub } from '../../lib/clubAdhesion';
+import { enregistrerPaiementAbonnement, type FactureStripe } from '../../lib/abonnementsStripe';
 
 export const dynamic = 'force-dynamic';
 
@@ -267,7 +268,13 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ received: true });
       }
 
-      const { email, societe, plan } = session.metadata || {};
+      // Le compte Stripe est partage avec d'autres applications (ex. app.tymeless.fr) : un paiement
+      // qui n'est ni un abonnement ni marque Xyra ne doit jamais etre pris pour un abonnement Xyra.
+      if (session.mode !== 'subscription') {
+        return NextResponse.json({ received: true, ignore: 'paiement hors Xyra' });
+      }
+      const email = session.metadata?.email || session.customer_details?.email || null;
+      const { societe, plan } = session.metadata || {};
 
       const planNorm = plan === 'multi_pro' ? 'multi_societes_pro' : (plan || 'starter');
       await sb.from('tenants').update({
@@ -289,11 +296,14 @@ export async function POST(req: NextRequest) {
           });
         } catch (e) { console.error('Notification revendeur:', e); }
       }
-      const montantNum = PLAN_PRIX[planNorm] ?? 0;
-      await sb.from('abonnements_paiements').insert({
-        tenant_email: email, societe, plan, montant: montantNum, devise: 'EUR',
-        provider: 'stripe', reference: session.id,
-      });
+      // Premier paiement : enregistre via la facture Stripe (meme chemin que les renouvellements,
+      // donc jamais en double si invoice.paid arrive aussi).
+      if (session.invoice) {
+        try {
+          const facture = await stripe.invoices.retrieve(session.invoice as string);
+          await enregistrerPaiementAbonnement(sb, facture as unknown as FactureStripe);
+        } catch (e) { console.error('Abonnement (premier paiement):', e); }
+      }
 
       const { Resend } = await import('resend');
       const resend = new Resend(process.env.RESEND_API_KEY);
@@ -347,6 +357,18 @@ export async function POST(req: NextRequest) {
           </div>
         `
       });
+    }
+
+    // ── Paiement d'un abonnement (premier mois ET chaque renouvellement mensuel) ──
+    // Note : l'evenement invoice.paid doit etre coche sur l'endpoint dans le tableau de bord Stripe.
+    if (event.type === 'invoice.paid') {
+      const { createClient } = await import('@supabase/supabase-js');
+      const sb = createClient(
+        process.env.NEXT_PUBLIC_SUPABASE_URL!,
+        process.env.SUPABASE_SERVICE_ROLE_KEY!
+      );
+      const resultat = await enregistrerPaiementAbonnement(sb, event.data.object as unknown as FactureStripe);
+      return NextResponse.json({ received: true, abonnement: resultat });
     }
 
     // ── Abonnement annule : reverrouille le module a la carte correspondant ──
