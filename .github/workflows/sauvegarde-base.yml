@@ -1,0 +1,104 @@
+name: Sauvegarde de la base et du code
+
+# Chaque nuit, copie complète de la base Supabase de production (« tymelesscontact's Project » (Xyra production))
+# et du code de l'app (toutes les branches) vers un seau Cloudflare R2 dédié (UE), hors de Supabase et de GitHub.
+# Garde 14 copies quotidiennes et 8 copies hebdomadaires (celle du dimanche).
+# Restauration : docs/sauvegarde-et-restauration.md
+#
+# Secrets GitHub nécessaires (Settings → Secrets and variables → Actions) :
+#   SAUVEGARDE_DB_URL        chaîne de connexion « Session pooler » de Supabase (avec le mot de passe)
+#   R2_ACCOUNT_ID            identifiant du compte Cloudflare
+#   R2_ACCESS_KEY_ID         clé R2 limitée au seau de sauvegarde
+#   R2_SECRET_ACCESS_KEY     secret de cette clé
+# Variable optionnelle : R2_BUCKET_SAUVEGARDE (par défaut xyra-sauvegardes)
+on:
+  schedule:
+    - cron: "15 2 * * *" # 03 h 15 heure de Paris (hiver), 04 h 15 (été)
+  workflow_dispatch:
+
+concurrency:
+  group: sauvegarde-base
+  cancel-in-progress: false
+
+jobs:
+  sauvegarde:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      BUCKET: ${{ vars.R2_BUCKET_SAUVEGARDE || 'xyra-sauvegardes' }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: auto
+      R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.eu.r2.cloudflarestorage.com
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Vérifier les secrets
+        env:
+          DB: ${{ secrets.SAUVEGARDE_DB_URL }}
+        run: |
+          for v in DB AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
+            if [ -z "${!v}" ]; then echo "::error::Secret manquant ($v). Voir l'en-tête du workflow."; exit 1; fi
+          done
+
+      - name: Installer pg_dump 17
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client-17
+          /usr/lib/postgresql/17/bin/pg_dump --version
+
+      - name: Copier la base
+        env:
+          DB: ${{ secrets.SAUVEGARDE_DB_URL }}
+        run: |
+          set -euo pipefail
+          JOUR=$(date -u +%Y-%m-%d)
+          FICHIER="xyra-${JOUR}.dump"
+          /usr/lib/postgresql/17/bin/pg_dump "$DB" --format=custom --compress=9 --no-owner --no-privileges \
+            --schema=public --schema=auth --schema=storage \
+            --file="$FICHIER"
+          # Contrôle : le fichier doit être lisible
+          /usr/lib/postgresql/17/bin/pg_restore --list "$FICHIER" > /dev/null
+          ls -lh "$FICHIER"
+          echo "FICHIER=$FICHIER" >> "$GITHUB_ENV"
+          echo "JOUR=$JOUR" >> "$GITHUB_ENV"
+
+      - name: Copier le code
+        run: |
+          set -euo pipefail
+          git fetch --all --tags --quiet
+          for b in $(git branch -r | grep -v HEAD | sed 's#origin/##'); do git branch -f "$b" "origin/$b" >/dev/null 2>&1 || true; done
+          git bundle create "code-${JOUR}.bundle" --all
+          git bundle verify "code-${JOUR}.bundle" > /dev/null
+          ls -lh "code-${JOUR}.bundle"
+
+      - name: Envoyer vers R2
+        run: |
+          set -euo pipefail
+          aws s3 cp "code-${JOUR}.bundle" "s3://$BUCKET/code/code-${JOUR}.bundle" --endpoint-url "$R2_ENDPOINT" --only-show-errors
+          aws s3 cp "$FICHIER" "s3://$BUCKET/quotidien/$FICHIER" --endpoint-url "$R2_ENDPOINT" --only-show-errors
+          if [ "$(date -u +%u)" = "7" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            aws s3 cp "$FICHIER" "s3://$BUCKET/hebdomadaire/$FICHIER" --endpoint-url "$R2_ENDPOINT" --only-show-errors
+          fi
+          echo "Copie envoyée : $BUCKET/quotidien/$FICHIER"
+
+      - name: Supprimer les anciennes copies
+        run: |
+          set -euo pipefail
+          nettoyer () { # $1 = dossier, $2 = nombre de jours à garder
+            LIMITE=$(date -u -d "-$2 days" +%Y-%m-%d)
+            aws s3 ls "s3://$BUCKET/$1/" --endpoint-url "$R2_ENDPOINT" | awk '{print $4}' | while read -r f; do
+              d=$(echo "$f" | grep -oE '[0-9]{4}-[0-9]{2}-[0-9]{2}' || true)
+              if [ -n "$d" ] && [[ "$d" < "$LIMITE" ]]; then
+                aws s3 rm "s3://$BUCKET/$1/$f" --endpoint-url "$R2_ENDPOINT" --only-show-errors && echo "Supprimé : $1/$f"
+              fi
+            done
+          }
+          nettoyer quotidien 14
+          nettoyer hebdomadaire 56
+          nettoyer code 14
