@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { totalCA } from '../../lib/chiffreAffaires';
 import { createClient } from '@supabase/supabase-js';
 import { getTenantIdFromRequest, verifierAccesModule } from '../../lib/supabaseServer';
 
@@ -52,15 +53,14 @@ export async function GET(req: NextRequest) {
 
     const consolidee = await Promise.all(companies.map(async (c) => {
       const [walletRes, facturesRes, chargesRes] = await Promise.all([
-        sb.from('wallet_transactions').select('montant,type,statut').eq('company_id', c.id).eq('tenant_id', tenantId),
-        sb.from('factures').select('montant_ttc,statut').eq('company_id', c.id).eq('tenant_id', tenantId),
+        sb.from('wallet_transactions').select('montant,type,statut,methode,libelle,ref,created_at').eq('company_id', c.id).eq('tenant_id', tenantId),
+        sb.from('factures').select('montant_ttc,statut,numero,date_emission,created_at').eq('company_id', c.id).eq('tenant_id', tenantId),
         sb.from('charges').select('montant').eq('company_id', c.id).eq('tenant_id', tenantId),
       ]);
 
-      const entrees = (walletRes.data || []).filter((t: any) => t.type === 'entree' && t.statut === 'confirmé').reduce((a: number, t: any) => a + Number(t.montant || 0), 0);
-      const factures = (facturesRes.data || []).filter((f: any) => f.statut === 'payée').reduce((a: number, f: any) => a + Number(f.montant_ttc || 0), 0);
       const charges = (chargesRes.data || []).reduce((a: number, ch: any) => a + Number(ch.montant || 0), 0);
-      const ca = entrees + factures;
+      // CA : règle commune (app/lib/chiffreAffaires.ts), sans double comptage facture + Wallet
+      const ca = totalCA(walletRes.data || [], facturesRes.data || []);
       const solde = ca - charges;
 
       return {

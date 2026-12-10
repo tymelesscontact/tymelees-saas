@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { encaissementsCA } from '../../lib/chiffreAffaires';
 import { createClient } from '@supabase/supabase-js';
 import { getTenantIdFromRequest, verifierAccesModule } from '../../lib/supabaseServer';
 import { alerterEntreprise } from '../../lib/rappels';
@@ -74,23 +75,21 @@ export async function GET(req: NextRequest) {
   const debutNMoins1 = new Date(now.getFullYear() - 1, now.getMonth(), 1);
   const finNMoins1 = new Date(now.getFullYear() - 1, now.getMonth() + 1, 0);
 
-  // Toutes les entrées réelles
-  const entrees = [
-    ...factures.filter((f: any) => f.statut === 'payée').map((f: any) => ({
-      date: new Date(f.date_emission || f.created_at),
-      montant: Number(f.montant_ttc || 0),
-      client: f.client_nom || 'Inconnu',
-      source: getSourceFromLibelle(f.objet || f.description || ''),
+  // Toutes les entrées réelles : règle commune du CA (app/lib/chiffreAffaires.ts),
+  // une facture payée par Stripe n'est comptée qu'une fois (via son entrée Wallet).
+  const entrees = encaissementsCA(wallet, factures).map((e: any) => e.source === 'facture' ? {
+      date: e.date,
+      montant: e.montant,
+      client: e.facture.client_nom || 'Inconnu',
+      source: getSourceFromLibelle(e.facture.objet || e.facture.description || ''),
       devise: 'EUR',
-    })),
-    ...wallet.filter((t: any) => t.type === 'entree' && t.statut === 'confirmé').map((t: any) => ({
-      date: new Date(t.created_at),
-      montant: Number(t.montant || 0),
-      client: t.client_nom || t.libelle || 'Inconnu',
-      source: getSourceFromLibelle(t.libelle || ''),
+    } : {
+      date: e.date,
+      montant: e.montant,
+      client: e.tx.client_nom || e.tx.libelle || 'Inconnu',
+      source: getSourceFromLibelle(e.tx.libelle || ''),
       devise: 'EUR',
-    })),
-  ];
+    });
 
   // CA par période (12 derniers mois)
   const caParMois: Record<string, number> = {};

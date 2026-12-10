@@ -2,6 +2,7 @@
 import { useState, useEffect } from "react";
 import { C, fmt, Card, CT, BtnGhost, TH, Td, KPI, STitle, Pill, Tabs } from "../lib/ui";
 import { hasAccess } from "../lib/plans";
+import { facturesPayeesHorsWallet } from "../lib/chiffreAffaires";
 import { TabCharges, TabFournisseurs } from "./PageInvestissement";
 
 const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
@@ -40,7 +41,8 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
 
   const journal=[
     ...wallet.filter(w=>w.statut==="confirmé"||w.statut==="viré").map(w=>({date:w.created_at,libelle:w.libelle,montant:Number(w.montant),type:w.type==="entree"?"recette":"depense"})),
-    ...factures.filter(f=>f.statut==="payée").map(f=>({date:f.date_emission,libelle:`Facture ${f.numero} — ${f.client_nom}`,montant:Number(f.montant_ttc),type:"recette"})),
+    // Une facture payée par Stripe est déjà dans le Wallet : on ne la recompte pas (app/lib/chiffreAffaires.ts)
+    ...facturesPayeesHorsWallet(factures,wallet).map(f=>({date:f.date_emission,libelle:`Facture ${f.numero} — ${f.client_nom}`,montant:Number(f.montant_ttc),type:"recette"})),
   ].sort((a,b)=>new Date(b.date)-new Date(a.date));
 
   const recettes=journal.filter(j=>j.type==="recette").reduce((a,j)=>a+j.montant,0);
