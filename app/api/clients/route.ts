@@ -5,6 +5,7 @@ import { createClient } from '@supabase/supabase-js';
 import { envoyerWhatsApp } from '../../lib/whatsapp';
 import { echapHtml } from '../../lib/walletValidation';
 import { urlRetourInvitation } from '../../lib/invitation';
+import { coutEmployeurMembre } from '../../lib/coutEquipe';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 const sb = createClient(
@@ -12,9 +13,6 @@ const sb = createClient(
   process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
 );
 
-function coutTotalEmploye(salaireBrut: number) {
-  return salaireBrut + Math.round(salaireBrut * 0.42);
-}
 
 export async function GET(req: NextRequest) {
   const acces = await verifierAccesModule(req, "clients");
@@ -45,7 +43,7 @@ export async function GET(req: NextRequest) {
       nbMissionsParEmploye[m.employe_id] = (nbMissionsParEmploye[m.employe_id] || 0) + 1;
     }
     const coutParEmploye: Record<string, number> = {};
-    for (const e of equipeR || []) coutParEmploye[e.id] = coutTotalEmploye(Number(e.salaire_brut || e.salaire || 0));
+    for (const e of equipeR || []) coutParEmploye[e.id] = coutEmployeurMembre(e);
 
     const lignes = (clientsR || []).map((c: any) => {
       const facturesClient = (facturesR || []).filter((f: any) => ((c.email && f.client_email === c.email) || f.client_nom === c.nom) && String(f.date_emission || f.created_at || '').slice(0, 7) === moisR);

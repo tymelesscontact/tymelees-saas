@@ -121,7 +121,7 @@ const PageAnalytique=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})
       <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
         <Card>
           <STitle>💰 Résultat financier</STitle>
-          {[["CA total",data?.caTotal||0,C.green],["Charges fixes",data?.chargesTotales||0,C.red],["Coût équipe",data?.coutEquipe||0,C.orange],["Marge nette",data?.margeNette||0,data?.margeNette>=0?C.teal:C.red]].map(([l,v,c],i)=><div key={i} style={{display:"flex",justifyContent:"space-between",padding:"7px 0",borderBottom:`1px solid ${C.border}22`,fontSize:12}}>
+          {[["CA mensuel moyen",data?.caMensuelMarge||0,C.green],["Charges fixes / mois",data?.chargesTotales||0,C.red],["Coût équipe / mois",data?.coutEquipe||0,C.orange],["Marge nette / mois",data?.margeNette||0,data?.margeNette>=0?C.teal:C.red]].map(([l,v,c],i)=><div key={i} style={{display:"flex",justifyContent:"space-between",padding:"7px 0",borderBottom:`1px solid ${C.border}22`,fontSize:12}}>
             <span style={{color:C.muted}}>{l}</span>
             <span style={{color:c,fontWeight:700}}>{fmt(Number(v))}</span>
           </div>)}
@@ -209,7 +209,7 @@ const PageAnalytique=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})
       <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12,marginBottom:12}}>
         <Card>
           <STitle>💰 Compte de résultat simplifié</STitle>
-          {[["Chiffre d'affaires",data?.caTotal||0,C.green,false],["Charges fixes",-(data?.chargesTotales||0),C.red,false],["Coût équipe (charges incluses)",-(data?.coutEquipe||0),C.orange,false],["Marge nette",data?.margeNette||0,(data?.margeNette||0)>=0?C.teal:C.red,true]].map(([l,v,c,bold],i)=><div key={i} style={{display:"flex",justifyContent:"space-between",padding:"8px 0",borderBottom:`1px solid ${C.border}22`,fontSize:12,fontWeight:bold?"700":"400"}}>
+          {[["CA mensuel moyen (3 derniers mois)",data?.caMensuelMarge||0,C.green,false],["Charges fixes / mois",-(data?.chargesTotales||0),C.red,false],["Coût équipe / mois (charges incluses)",-(data?.coutEquipe||0),C.orange,false],["Marge nette",data?.margeNette||0,(data?.margeNette||0)>=0?C.teal:C.red,true]].map(([l,v,c,bold],i)=><div key={i} style={{display:"flex",justifyContent:"space-between",padding:"8px 0",borderBottom:`1px solid ${C.border}22`,fontSize:12,fontWeight:bold?"700":"400"}}>
             <span style={{color:bold?C.text:C.muted}}>{l}</span>
             <span style={{color:c}}>{Number(v)>=0?"+":""}{fmt(Math.abs(Number(v)))}</span>
           </div>)}
@@ -223,8 +223,8 @@ const PageAnalytique=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})
           <STitle>📊 Analyse de rentabilité</STitle>
           <div style={{display:"flex",flexDirection:"column",gap:12}}>
             {[{label:"Taux de marge",val:(data?.tauxMarge||0)+"%",ok:(data?.tauxMarge||0)>=20,msg:(data?.tauxMarge||0)>=20?"✅ Excellente marge":(data?.tauxMarge||0)>=10?"⚠️ Marge correcte":"❌ Marge insuffisante"},
-              {label:"Part équipe / CA",val:data?.caTotal>0?Math.round((data?.coutEquipe||0)/data.caTotal*100)+"%":"—",ok:data?.caTotal>0&&(data?.coutEquipe||0)/data.caTotal<0.4,msg:data?.caTotal>0&&(data?.coutEquipe||0)/data.caTotal<0.4?"✅ Équipe rentable":"⚠️ Coût équipe élevé"},
-              {label:"Part charges / CA",val:data?.caTotal>0?Math.round((data?.chargesTotales||0)/data.caTotal*100)+"%":"—",ok:data?.caTotal>0&&(data?.chargesTotales||0)/data.caTotal<0.3,msg:data?.caTotal>0&&(data?.chargesTotales||0)/data.caTotal<0.3?"✅ Charges maîtrisées":"⚠️ Charges à optimiser"},
+              {label:"Part équipe / CA",val:data?.caMensuelMarge>0?Math.round((data?.coutEquipe||0)/data.caMensuelMarge*100)+"%":"—",ok:data?.caMensuelMarge>0&&(data?.coutEquipe||0)/data.caMensuelMarge<0.4,msg:data?.caMensuelMarge>0&&(data?.coutEquipe||0)/data.caMensuelMarge<0.4?"✅ Équipe rentable":"⚠️ Coût équipe élevé"},
+              {label:"Part charges / CA",val:data?.caMensuelMarge>0?Math.round((data?.chargesTotales||0)/data.caMensuelMarge*100)+"%":"—",ok:data?.caMensuelMarge>0&&(data?.chargesTotales||0)/data.caMensuelMarge<0.3,msg:data?.caMensuelMarge>0&&(data?.chargesTotales||0)/data.caMensuelMarge<0.3?"✅ Charges maîtrisées":"⚠️ Charges à optimiser"},
             ].map((item,i)=><div key={i} style={{background:item.ok?`${C.green}08`:`${C.orange}08`,border:`1px solid ${item.ok?C.green:C.orange}22`,borderRadius:8,padding:10}}>
               <div style={{display:"flex",justifyContent:"space-between",fontSize:11,marginBottom:4}}><span style={{color:C.muted}}>{item.label}</span><span style={{fontWeight:700,color:item.ok?C.green:C.orange}}>{item.val}</span></div>
               <div style={{fontSize:11,color:item.ok?C.green:C.orange}}>{item.msg}</div>

@@ -321,7 +321,7 @@ const PageTresorerie=({plan, modulesActifs,showToast,UpgradeWall,activeCompany,s
     {/* ── CASHFLOW ÉQUIPE ── */}
     {onglet==="equipe"&&<div>
       <div style={{background:`${C.blue}11`,border:`1px solid ${C.blue}33`,borderRadius:10,padding:12,marginBottom:14,fontSize:11,color:C.text}}>
-        💡 Coût réel = salaire net × 1.43 (charges patronales). Comparer le coût mensuel au CA généré par chaque collaborateur pour mesurer la rentabilité réelle.
+        💡 Coût réel = salaire brut + charges patronales (42 %). Comparer le coût mensuel au CA généré par chaque collaborateur pour mesurer la rentabilité réelle.
       </div>
       <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(220px,1fr))",gap:10,marginBottom:12}}>
         {cashflowEquipe.map((e,i)=>{
@@ -340,8 +340,8 @@ const PageTresorerie=({plan, modulesActifs,showToast,UpgradeWall,activeCompany,s
         <STitle>💸 Coût total équipe vs CA</STitle>
         <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:10}}>
           <CT style={{textAlign:"center"}}><div style={{fontSize:9,color:C.muted}}>Coût mensuel total</div><div style={{fontSize:18,fontWeight:700,color:C.red}}>{fmt(conv(data?.coutEquipeTotal||0,"EUR",devise),devise)}</div></CT>
-          <CT style={{textAlign:"center"}}><div style={{fontSize:9,color:C.muted}}>% du CA mensuel</div><div style={{fontSize:18,fontWeight:700,color:C.orange}}>{soldeActuel>0?Math.round((data?.coutEquipeTotal||0)/soldeActuel*100):0}%</div></CT>
-          <CT style={{textAlign:"center"}}><div style={{fontSize:9,color:C.muted}}>Marge après équipe</div><div style={{fontSize:18,fontWeight:700,color:C.green}}>{fmt(conv(soldeActuel-(data?.coutEquipeTotal||0),"EUR",devise),devise)}</div></CT>
+          <CT style={{textAlign:"center"}}><div style={{fontSize:9,color:C.muted}}>% du CA mensuel</div><div style={{fontSize:18,fontWeight:700,color:C.orange}}>{(data?.caMensuelEstime||0)>0?Math.round((data?.coutEquipeTotal||0)/data.caMensuelEstime*100)+"%":"—"}</div></CT>
+          <CT style={{textAlign:"center"}}><div style={{fontSize:9,color:C.muted}}>Marge après équipe</div><div style={{fontSize:18,fontWeight:700,color:C.green}}>{fmt(conv((data?.caMensuelEstime||0)-(data?.coutEquipeTotal||0),"EUR",devise),devise)}</div></CT>
         </div>
       </Card>
     </div>}

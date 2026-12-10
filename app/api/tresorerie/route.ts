@@ -4,6 +4,7 @@ import { createClient } from '@supabase/supabase-js';
 import { getTenantIdFromRequest, verifierAccesModule } from '../../lib/supabaseServer';
 import { alerterEntreprise } from '../../lib/rappels';
 import { sommeSolde } from '../../lib/walletValidation';
+import { coutEmployeurMembre, chargesFixesMensuelles } from '../../lib/coutEquipe';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 // Service role : le tenant_id est deja verifie et impose dans chaque requete
@@ -73,7 +74,7 @@ export async function GET(req: NextRequest) {
     scoped(sb.from('charges').select('*')),
     scoped(sb.from('tresorerie_parametres').select('*')).limit(1).maybeSingle(),
     scoped(sb.from('stock').select('qte,prixU,prix_unitaire')),
-    scoped(sb.from('equipe').select('salaire,nom')),
+    scoped(sb.from('equipe').select('salaire,salaire_brut,nom')),
     scoped(sb.from('clients').select('id,nom')),
     scoped(sb.from('factures').select('client_nom,montant_ttc,statut,date_emission,date_echeance')),
     scoped(sb.from('devis').select('id,montant,statut')),
@@ -128,7 +129,10 @@ export async function GET(req: NextRequest) {
   const dernieres4 = semaines.slice(-4);
   const moyEntrees = dernieres4.reduce((a, s) => a + s.entrees, 0) / Math.max(1, dernieres4.length);
   const moySorties = dernieres4.reduce((a, s) => a + s.sorties, 0) / Math.max(1, dernieres4.length);
-  const chargesMensuelles = charges.reduce((a: number, c: any) => a + Number(c.montant || 0), 0);
+  // Charges annuelles ramenees au mois (/12), ponctuelles exclues (avant : toutes comptees en entier chaque mois)
+  const chargesMensuelles = chargesFixesMensuelles(charges);
+  // CA mensuel estime a partir des 4 dernieres semaines (sert a comparer au cout mensuel de l'equipe)
+  const caMensuelEstime = Math.round(moyEntrees * 52 / 12);
   const chargesHebdo = chargesMensuelles / 4.33;
 
   // Détection saisonnalité simple (mois actuel vs même mois année précédente)
@@ -207,7 +211,7 @@ export async function GET(req: NextRequest) {
   // ── CASHFLOW PAR COLLABORATEUR ────────────────────────────
   const cashflowEquipe = equipe.map((e: any) => {
     const salaire = Number(e.salaire || 0);
-    const coutMensuel = Math.round(salaire * 1.43);
+    const coutMensuel = coutEmployeurMembre(e);
     return { nom: e.nom, salaire, coutMensuel, coutHebdo: Math.round(coutMensuel / 4.33) };
   });
   const coutEquipeTotal = cashflowEquipe.reduce((a: number, e: any) => a + e.coutMensuel, 0);
@@ -248,6 +252,7 @@ export async function GET(req: NextRequest) {
     couvertureEnSemaines,
     cashflowEquipe,
     coutEquipeTotal,
+    caMensuelEstime,
     sources,
     commissionsDues,
     facturesEnAttente: factures.filter((f: any) => f.statut !== 'payée' && f.statut !== 'annulée').reduce((a: number, f: any) => a + Number(f.montant_ttc || 0), 0),

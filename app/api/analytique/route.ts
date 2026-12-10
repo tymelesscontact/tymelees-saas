@@ -3,6 +3,7 @@ import { encaissementsCA } from '../../lib/chiffreAffaires';
 import { createClient } from '@supabase/supabase-js';
 import { getTenantIdFromRequest, verifierAccesModule } from '../../lib/supabaseServer';
 import { alerterEntreprise } from '../../lib/rappels';
+import { coutEquipeMensuel, chargesFixesMensuelles } from '../../lib/coutEquipe';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 const sb = createClient(
@@ -60,7 +61,7 @@ export async function GET(req: NextRequest) {
     scoped(sb.from('factures').select('*')),
     scoped(sb.from('wallet_transactions').select('*')),
     scoped(sb.from('charges').select('*')),
-    scoped(sb.from('equipe').select('nom,salaire')),
+    scoped(sb.from('equipe').select('nom,salaire,salaire_brut')),
   ]);
 
   const factures = facturesRes.data || [];
@@ -131,10 +132,16 @@ export async function GET(req: NextRequest) {
   const alerteDependance = topClients.filter(c => c.pct >= 30);
 
   // Charges totales
-  const chargesTotales = charges.reduce((a: number, c: any) => a + Number(c.montant || 0), 0);
-  const coutEquipe = equipe.reduce((a: number, e: any) => a + Number(e.salaire || 0) * 1.43, 0);
-  const margeNette = caTotal - chargesTotales - coutEquipe;
-  const tauxMarge = caTotal > 0 ? Math.round(margeNette / caTotal * 100) : 0;
+  // Marge sur UN mois : CA mensuel moyen (3 derniers mois complets, sinon le mois en cours)
+  // face aux charges fixes du mois et au cout employeur mensuel de l'equipe.
+  // Avant : le CA de toute l'historique etait compare a un seul mois de couts.
+  const chargesTotales = Math.round(chargesFixesMensuelles(charges));
+  const coutEquipe = coutEquipeMensuel(equipe);
+  const moisComplets = Object.values(caParMois).slice(-4, -1);
+  const caMoyen3Mois = moisComplets.reduce((a, v) => a + v, 0) / Math.max(1, moisComplets.length);
+  const caMensuelMarge = Math.round(caMoyen3Mois > 0 ? caMoyen3Mois : caMoisActuel);
+  const margeNette = caMensuelMarge - chargesTotales - coutEquipe;
+  const tauxMarge = caMensuelMarge > 0 ? Math.round(margeNette / caMensuelMarge * 100) : 0;
 
   // Prévision CA 90j (3 scénarios depuis tendance 3 derniers mois)
   const derniers3Mois = Object.values(caParMois).slice(-3);
@@ -150,7 +157,7 @@ export async function GET(req: NextRequest) {
     evolutionMois, evolutionNMoins1,
     caParMois, caParSource,
     topClients, alerteDependance,
-    chargesTotales, coutEquipe, margeNette, tauxMarge,
+    chargesTotales, coutEquipe, margeNette, tauxMarge, caMensuelMarge,
     prevision, devise,
     nbTransactions: entrees.length,
   });
