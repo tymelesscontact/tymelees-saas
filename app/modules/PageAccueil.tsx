@@ -3,6 +3,7 @@ import { ouvrirWalletOnglet } from "../lib/ouvrirWallet";
 import { encaissementsCA } from "../lib/chiffreAffaires";
 import { useState, useEffect } from "react";
 import { C, fmt, Card, CT, STitle } from "../lib/ui";
+import { chargesFixesMensuelles } from "../lib/coutEquipe";
 
 const PageAccueil=({notifs,setNotifs,profil,setPage,activeCompany,vueGlobale})=>{
   const nonLus=notifs.filter(n=>!n.lu).length;
@@ -38,10 +39,11 @@ const PageAccueil=({notifs,setNotifs,profil,setPage,activeCompany,vueGlobale})=>
         const cid=(!vueGlobale&&activeCompany?.id)?`&company_id=${activeCompany.id}`:"";
         // Le CA du mois et du mois dernier doit couvrir toutes les transactions de la periode (pas seulement les 100 dernieres).
         const dm=new Date();const depuis=new Date(dm.getFullYear(),dm.getMonth()-1,1).toISOString().slice(0,10);
-        const[wRes,fRes,chRes]=await Promise.all([
+        const[wRes,fRes,chRes,trRes]=await Promise.all([
           fetch(`/api/wallet?action=list&depuis=${depuis}${cid}`).then(r=>r.json()).catch(()=>({})),
           fetch(`/api/factures?action=list${cid}`).then(r=>r.json()).catch(()=>({})),
           fetch(`/api/charges${cid?"?"+cid.slice(1):""}`).then(r=>r.json()).catch(()=>({})),
+          fetch(`/api/tresorerie${cid?"?"+cid.slice(1):""}`).then(r=>r.json()).catch(()=>({})),
         ]);
         const now=new Date();
         const moisActuel=now.getMonth(),anneeActuelle=now.getFullYear();
@@ -59,7 +61,7 @@ const PageAccueil=({notifs,setNotifs,profil,setPage,activeCompany,vueGlobale})=>
         setCaReel(caM);setCaMoisDernier(caMp);
         setTendance(caM>caMp?"hausse":caM<caMp?"baisse":"stable");
         const charges=(chRes.charges||[]);
-        const totalCh=charges.reduce((a,c)=>a+Number(c.montant||0),0);
+        const totalCh=Math.round(chargesFixesMensuelles(charges));
         setTotalCharges(totalCh);
         const marge=caM>0?Math.round(((caM-totalCh)/caM)*100):0;
         setMargeNette(Math.max(0,Math.min(100,marge)));
@@ -89,12 +91,8 @@ const PageAccueil=({notifs,setNotifs,profil,setPage,activeCompany,vueGlobale})=>
           derniers7j.push({label,ca});
         }
         setCa7j(derniers7j);
-        let score=50;
-        if(caM>10000)score+=15;else if(caM>5000)score+=8;
-        if(marge>50)score+=10;else if(marge>30)score+=5;
-        if(comm===0)score+=10;
-        if(caM>=caMp)score+=10;
-        setScoreBusiness(Math.min(100,score));
+        // Score santé : le même partout, calculé par la Trésorerie
+        setScoreBusiness(Number(trRes.scoreFinancier||0));
       }catch(e){console.error("Accueil:",e);}
       setLoading(false);
     };
@@ -157,7 +155,7 @@ const PageAccueil=({notifs,setNotifs,profil,setPage,activeCompany,vueGlobale})=>
         </div>}
       </div>
       <div style={{display:"flex",gap:20,flexWrap:"wrap"}}>
-        <div style={{borderLeft:`2px solid ${C.gold}`,paddingLeft:12}}><div style={{fontSize:9,color:C.muted}}>Score business</div><div style={{fontSize:16,fontWeight:700,color:C.gold}}>{loading?"—":scoreBusiness+"/100"}</div></div>
+        <div style={{borderLeft:`2px solid ${C.gold}`,paddingLeft:12}}><div style={{fontSize:9,color:C.muted}}>Score santé</div><div style={{fontSize:16,fontWeight:700,color:C.gold}}>{loading?"—":scoreBusiness+"/100"}</div></div>
         <div style={{borderLeft:`2px solid ${C.green}`,paddingLeft:12}}><div style={{fontSize:9,color:C.muted}}>CA ce mois</div><div style={{fontSize:16,fontWeight:700,color:C.green}}>{loading?"—":fmt(caReel)}</div></div>
         <div style={{borderLeft:`2px solid ${C.teal}`,paddingLeft:12}}><div style={{fontSize:9,color:C.muted}}>Marge nette</div><div style={{fontSize:16,fontWeight:700,color:C.teal}}>{loading?"—":margeNette+"%"}</div></div>
         <div style={{borderLeft:`2px solid ${C.orange}`,paddingLeft:12}}><div style={{fontSize:9,color:C.muted}}>Messages</div><div style={{fontSize:16,fontWeight:700,color:C.orange}}>{nonLus} non lus</div></div>

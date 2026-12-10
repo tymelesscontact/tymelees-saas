@@ -1,6 +1,7 @@
 "use client";
 import { useState, useEffect } from "react";
 import { C, fmt, Card, CT, Btn, BtnGhost, TH, Td, KPI, STitle, Pill, Inp, Sel, SM, Tabs, St, conv, DEVISES } from "../lib/ui";
+import { libelleScore, niveauScore } from "../lib/scoreSante";
 
 const PageWallet=({plan,showToast,profil,activeCompany,METHODES_PAY,Convertisseur,IbanMondial})=>{
   // Ouverture directe sur un onglet demandé depuis un autre module (ex. clic sur « À virer » dans Partenaires).
@@ -93,7 +94,14 @@ const PageWallet=({plan,showToast,profil,activeCompany,METHODES_PAY,Convertisseu
       }else{showToast("❌ "+(data.error||"Erreur"));}
     }catch(e){showToast("❌ Erreur de connexion");}
   };
-  const[alerteSeuil,setAlerteSeuil]=useState(500);
+  const[alerteSeuil,setAlerteSeuil]=useState(2000);
+  // Score de sante : le meme que Tresorerie / Accueil / Vue d'ensemble (calcule par /api/tresorerie)
+  const[sante,setSante]=useState(null);
+  useEffect(()=>{
+    if(onglet!=="sante")return;
+    const cp=activeCompany?.id?`?company_id=${activeCompany.id}`:"";
+    fetch('/api/tresorerie'+cp).then(r=>r.json()).then(d=>setSante(d&&typeof d.scoreFinancier==="number"?d:{erreur:true})).catch(()=>setSante({erreur:true}));
+  },[onglet,activeCompany?.id]);
   const[seuilEnregistre,setSeuilEnregistre]=useState(true);
   const[enregistrementSeuilEnCours,setEnregistrementSeuilEnCours]=useState(false);
   const enregistrerSeuil=async()=>{
@@ -423,12 +431,17 @@ const PageWallet=({plan,showToast,profil,activeCompany,METHODES_PAY,Convertisseu
       {walletProjet.length===0&&<div style={{fontSize:12,color:C.muted,textAlign:"center",padding:"24px 0"}}>Aucun objectif pour l'instant.</div>}
     </Card>}
     {onglet==="sante"&&<Card><STitle>❤ Score Santé Financière</STitle>
-      {/* Les scores 76 / 85 / 72 / 68 etaient ecrits en dur, sans aucun calcul : ils sont retires tant qu'aucune formule reelle n'existe. */}
-      <div style={{textAlign:"center",padding:"30px 0"}}><div style={{fontSize:14,color:C.muted}}>Le score de santé financière n'est pas encore disponible.</div></div>
+      {!sante?<div style={{textAlign:"center",padding:"30px 0",color:C.muted,fontSize:12}}>⏳ Calcul en cours...</div>
+      :sante.erreur?<div style={{textAlign:"center",padding:"30px 0",color:C.muted,fontSize:12}}>Score indisponible pour le moment.</div>
+      :(()=>{const sc=sante.scoreFinancier;const col=niveauScore(sc)==="bon"?C.green:niveauScore(sc)==="moyen"?C.gold:C.red;return <div style={{textAlign:"center",padding:"20px 0"}}>
+        <div style={{fontSize:56,fontWeight:700,color:col,fontFamily:"Georgia,serif",lineHeight:1}}>{sc}<span style={{fontSize:16,color:C.muted}}>/100</span></div>
+        <div style={{fontSize:12,color:col,marginTop:6}}>{libelleScore(sc)}</div>
+        <div style={{fontSize:11,color:C.muted,marginTop:12,lineHeight:1.6}}>Couverture : {sante.couvertureEnSemaines} semaine(s) de sorties · Point mort : {fmt(sante.pointMort||0)}/semaine<br/>Même score que la Trésorerie, l'Accueil et la Vue d'ensemble (solde, sorties, tendance des 4 dernières semaines, commissions dues).</div>
+      </div>;})()}
     </Card>}
     {onglet==="alertes"&&<Card><STitle>🔔 Configuration Alertes</STitle>
       <div style={{display:"flex",alignItems:"center",gap:12,padding:"12px 0",borderBottom:`1px solid ${C.border}`}}>
-        <div style={{flex:1}}><div style={{fontSize:12,fontWeight:600}}>Seuil d'alerte solde bas</div><div style={{fontSize:10,color:C.muted}}>Affiche un avertissement dans l'onglet Solde quand le solde passe sous le seuil. Aucune notification n'est envoyée : l'alerte n'est visible que sur cette page.</div></div>
+        <div style={{flex:1}}><div style={{fontSize:12,fontWeight:600}}>Seuil d'alerte solde bas</div><div style={{fontSize:10,color:C.muted}}>Affiche un avertissement dans l'onglet Solde quand le solde passe sous le seuil. C'est le même seuil que l'alerte critique de la Trésorerie : le modifier ici le modifie aussi là-bas.</div></div>
         <Inp value={alerteSeuil} onChange={e=>{setAlerteSeuil(Number(e.target.value));setSeuilEnregistre(false);}} style={{width:120}}/>
         <Btn onClick={enregistrerSeuil} disabled={enregistrementSeuilEnCours||seuilEnregistre} style={{fontSize:11,padding:"6px 12px"}}>{enregistrementSeuilEnCours?"Enregistrement...":seuilEnregistre?"✅ Enregistré":"💾 Enregistrer"}</Btn>
       </div>
