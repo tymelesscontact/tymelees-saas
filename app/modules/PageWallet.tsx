@@ -311,7 +311,7 @@ const PageWallet=({plan,showToast,profil,activeCompany,METHODES_PAY,Convertisseu
       </div>
       {(pipeline.montantFactures>0||pipeline.montantDevis>0)&&<div style={{background:`${C.gold}0D`,border:`1px solid ${C.gold}33`,borderRadius:10,padding:14,marginBottom:16,fontSize:11,color:C.text}}>
         <div style={{fontWeight:700,color:C.gold,marginBottom:4}}>🔮 Ce n'est pas encore dans ce solde, mais ça arrive</div>
-        {pipeline.montantFactures>0&&<div>{fmt(pipeline.montantFactures)} de factures emises en attente de paiement ({pipeline.nbFactures})</div>}
+        {pipeline.montantFactures>0&&<div>{fmt(pipeline.montantFactures)} TTC de factures émises en attente de paiement ({pipeline.nbFactures})</div>}
         {pipeline.montantDevis>0&&<div>{fmt(pipeline.montantDevis)} de devis signes pas encore factures ({pipeline.nbDevis})</div>}
       </div>}
       <div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:10,marginBottom:16}}>

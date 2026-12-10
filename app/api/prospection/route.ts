@@ -124,6 +124,8 @@ INTROUVABLE`
       const sb = getAdminClient()
       const { data: signal } = await sb.from('signaux_prospection').select('*').eq('id', params.signal_id).eq('tenant_id', tenantId).maybeSingle()
       if (!signal) return NextResponse.json({ error: 'Signal introuvable' }, { status: 404 })
+      const { data: dejaLead } = await sb.from('crm_leads').select('id').eq('tenant_id', tenantId).ilike('nom', String(signal.nom_entreprise || '').trim()).limit(1).maybeSingle()
+      if (dejaLead) return NextResponse.json({ error: 'Cette entreprise est déjà dans le CRM' }, { status: 409 })
       const { error } = await sb.from('crm_leads').insert({
         nom: signal.nom_entreprise, contact: signal.dirigeant || '', source: 'Signal quotidien Xyra',
         notes: signal.raison, etape: 'Nouveau', score: 60, tenant_id: tenantId,

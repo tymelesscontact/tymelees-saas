@@ -84,12 +84,25 @@ const PageEquipe=({plan, modulesActifs,showToast,UpgradeWall,activeCompany,setPa
     }catch(e){showToast("❌ Erreur de connexion");}
   };
   const[equipe,setEquipe]=useState([]);
+  // Missions du jour (Planning) : l'heure de la 1re mission sert d'heure d'arrivee prevue pour compter les retards
+  const[missionsDuJour,setMissionsDuJour]=useState([]);
+  useEffect(()=>{
+    if(onglet!=="pointage")return;
+    const auj=new Date().toISOString().slice(0,10);
+    fetch(`/api/planning-missions?date_debut=${auj}&date_fin=${auj}`).then(r=>r.ok?r.json():{}).then(d=>setMissionsDuJour((d.missions||[]).filter(m=>m.date_mission===auj&&!["annule","annulee","refusee"].includes(m.statut)))).catch(()=>{});
+  },[onglet]);
 
   const[assignerPourId,setAssignerPourId]=useState(null);
   const[choixCatalogueId,setChoixCatalogueId]=useState("");
   const majFormationEquipe=async(f,nouveauStatut)=>{
     try{
-      const score=nouveauStatut==="complété"?Math.floor(80+Math.random()*20):null;
+      // Note saisie par le RH (avant : tiree au hasard entre 80 et 100)
+      let score=null;
+      if(nouveauStatut==="complété"){
+        const saisie=prompt("Note obtenue sur 100 (laisser vide s'il n'y en a pas) :","");
+        if(saisie===null)return;
+        if(saisie.trim()!==""){const n=Number(saisie.replace(",","."));if(!Number.isFinite(n)||n<0||n>100){showToast("⚠️ Note entre 0 et 100");return;}score=Math.round(n);}
+      }
       const res=await fetch('/api/equipe',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'maj_formation',id:f.id,statut:nouveauStatut,score})});
       const data=await res.json();
       if(!res.ok||data.error){showToast(`❌ ${data.error||"Erreur"}`);return;}
@@ -1138,10 +1151,13 @@ const PageEquipe=({plan, modulesActifs,showToast,UpgradeWall,activeCompany,setPa
       const presents=equipe.filter(e=>!!pointageDuJour(e)).length;
       const absents=equipe.filter(absentAujourdhui).length;
       const heuresTotales=equipe.reduce((a,e)=>a+Number(pointageDuJour(e)?.heures_travaillees||0),0);
+      const enMinutes=(h)=>{const m=String(h||"").match(/^(\d{1,2}):(\d{2})/);return m?Number(m[1])*60+Number(m[2]):null;};
+      const heurePrevue=(e)=>{const hs=missionsDuJour.filter(m=>(m.missions_collaborateurs||[]).some(c=>c.collaborateur_id===e.id)).map(m=>enMinutes(m.heure)).filter(v=>v!==null);return hs.length?Math.min(...hs):null;};
+      const retards=equipe.filter(e=>{const p=pointageDuJour(e);const prevue=heurePrevue(e);const arrivee=enMinutes(p?.heure_arrivee);return prevue!==null&&arrivee!==null&&arrivee>prevue+5;}).length;
       return <div style={{background:"#0C0C1A",border:"1px solid #1E1E36",borderRadius:12,padding:18}}>
       <div style={{fontSize:10,color:"#5A5A7A",marginBottom:10}}>Chaque collaborateur pointe lui-même depuis son espace — le RH peut consulter sa position et corriger un pointage en cas d'oubli.</div>
       <div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:10,marginBottom:14}}>
-        {[["Ont pointé aujourd'hui",presents,"#2EC9B0"],["Heures totales (jour)",heuresTotales.toFixed(1)+"h","#4B7BFF"],["Retards","—","#C9A84C"],["Absents aujourd'hui",absents,"#FF5252"]].map(([l,v,c],i)=><div key={i} style={{background:"#121222",borderRadius:8,padding:12,textAlign:"center"}}><div style={{fontSize:9,color:"#5A5A7A",marginBottom:4}}>{l}</div><div style={{fontSize:18,fontWeight:700,color:c}}>{v}</div></div>)}
+        {[["Ont pointé aujourd'hui",presents,"#2EC9B0"],["Heures totales (jour)",heuresTotales.toFixed(1)+"h","#4B7BFF"],["Retards (vs 1re mission)",retards,"#C9A84C"],["Absents aujourd'hui",absents,"#FF5252"]].map(([l,v,c],i)=><div key={i} style={{background:"#121222",borderRadius:8,padding:12,textAlign:"center"}}><div style={{fontSize:9,color:"#5A5A7A",marginBottom:4}}>{l}</div><div style={{fontSize:18,fontWeight:700,color:c}}>{v}</div></div>)}
       </div>
       {loadingEquipe?<div style={{fontSize:12,color:"#5A5A7A"}}>Chargement...</div>:equipe.length===0?<div style={{fontSize:12,color:"#5A5A7A"}}>Aucun employé enregistré.</div>:
       <table style={{width:"100%",borderCollapse:"collapse"}}>
