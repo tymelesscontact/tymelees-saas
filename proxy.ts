@@ -28,6 +28,8 @@ const API_OUVERTES = [
   '/api/webhook',
   '/api/email-entrant',
   '/api/sms-entrant',
+  // API publique : authentifiee par cle API (Bearer), verifiee dans la route elle-meme
+  '/api/v1',
 ]
 
 export async function proxy(req: NextRequest) {

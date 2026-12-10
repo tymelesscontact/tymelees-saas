@@ -80,7 +80,7 @@ export default function EspacePartenaire() {
       setLeads(ls => [data, ...ls]);
       setShowLeadForm(false);
       setLeadForm({ nom: "", contact: "", email: "", tel: "", ca_estime: "", notes: "" });
-      showToast("✅ Lead soumis ! Curtiss va le traiter rapidement.");
+      showToast("✅ Lead soumis ! Il va être traité rapidement.");
     }
   };
 
