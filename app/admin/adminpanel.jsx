@@ -9790,6 +9790,7 @@ const PageDeploiement=({plan,showToast})=>{
   const[paiementsHisto,setPaiementsHisto]=useState([]);
   const[loadingPaiements,setLoadingPaiements]=useState(true);
   const[abonnesSansCompte,setAbonnesSansCompte]=useState([]);
+  const[inscritsSansEntreprise,setInscritsSansEntreprise]=useState([]);
   const[showRevendeurForm,setShowRevendeurForm]=useState(false);
   const[revendeurForm,setRevendeurForm]=useState({nom:"",email:"",societe:"",tel:"",message:"",plan_revendeur:""});
   const[revendeurLoading,setRevendeurLoading]=useState(false);
@@ -9832,6 +9833,7 @@ const PageDeploiement=({plan,showToast})=>{
         setMrr(d.mrr||0);
         setStats({actifs:d.actifs||0,essais:d.essais||0,churnes:d.churnes||0,inactifs:d.inactifs||0,commissions:d.commissions||0,arr:d.arr||0});
         setAbonnesSansCompte(Array.isArray(d.abonnesSansCompte)?d.abonnesSansCompte:[]);
+        setInscritsSansEntreprise(Array.isArray(d.inscritsSansEntreprise)?d.inscritsSansEntreprise:[]);
       }
     }catch(e){
       // Fallback Supabase direct
@@ -9865,7 +9867,8 @@ const PageDeploiement=({plan,showToast})=>{
     const q=searchQ.toLowerCase();
     const matchQ=!q||t.societe?.toLowerCase().includes(q)||t.email?.toLowerCase().includes(q)||t.pays?.toLowerCase().includes(q);
     const matchPlan=filterPlan==="tous"||t.plan===filterPlan;
-    const matchStatut=filterStatut==="tous"||t.statut===filterStatut;
+    const essaiFini=t.statut==="essai"&&t.trial_ends_at&&new Date(t.trial_ends_at)<new Date();
+    const matchStatut=filterStatut==="tous"||(filterStatut==="expiré"?essaiFini:filterStatut==="essai"?(t.statut==="essai"&&!essaiFini):t.statut===filterStatut);
     return matchQ&&matchPlan&&matchStatut;
   });
 
@@ -10045,6 +10048,15 @@ const PageDeploiement=({plan,showToast})=>{
         <span style={{color:C.green,fontWeight:700,whiteSpace:"nowrap"}}>{fmt(a.montant)}/mois{a.statut!=="active"?<span style={{color:C.red,fontWeight:400}}> · {a.statut}</span>:null}</span>
       </div>)}
     </Card>}
+    {/* INSCRITS SANS ENTREPRISE */}
+    {inscritsSansEntreprise.length>0&&<Card style={{marginBottom:14,borderColor:`${C.blue}66`}}>
+      <div style={{fontSize:12,fontWeight:700,color:C.blue,marginBottom:4}}>👤 {inscritsSansEntreprise.length} inscrit{inscritsSansEntreprise.length>1?"s":""} sans entreprise créée</div>
+      <div style={{fontSize:11,color:C.muted,marginBottom:8}}>Ils ont un compte de connexion mais leur inscription n’a pas été terminée : ils n’apparaissent pas dans la liste des clients.</div>
+      {inscritsSansEntreprise.map((u,i)=><div key={u.email} style={{display:"flex",justifyContent:"space-between",gap:8,padding:"6px 0",borderTop:i?`1px solid ${C.border}22`:"none",fontSize:12}}>
+        <span style={{color:C.text}}>{u.email}</span>
+        <span style={{color:C.muted,whiteSpace:"nowrap"}}>inscrit le {new Date(u.inscrit).toLocaleDateString("fr")} · {u.derniere_connexion?"vu le "+new Date(u.derniere_connexion).toLocaleDateString("fr"):"jamais connecté"}</span>
+      </div>)}
+    </Card>}
     {/* TABS */}
     <div style={{marginBottom:14,display:"flex",gap:4,background:C.card2,borderRadius:8,padding:4,flexWrap:"wrap"}}>
       {tabs.map(t=><button key={t.id} onClick={()=>setOnglet(t.id)} style={{background:onglet===t.id?C.card:"transparent",color:onglet===t.id?C.gold:C.muted,border:onglet===t.id?`1px solid ${C.border}`:"1px solid transparent",borderRadius:6,padding:"5px 10px",cursor:"pointer",fontSize:11,fontFamily:"inherit",fontWeight:onglet===t.id?600:400,whiteSpace:"nowrap"}}>{t.label}</button>)}
@@ -10100,7 +10112,7 @@ const PageDeploiement=({plan,showToast})=>{
                     <span style={{fontSize:10,color:scoreCouleur(score),fontWeight:700}}>{score}</span>
                   </div>
                 </Td>
-                <Td><St s={t.statut}/></Td>
+                <Td>{t.statut==="essai"&&t.trial_ends_at?(new Date(t.trial_ends_at)<new Date()?<Pill color={C.red}>Essai terminé · n’a pas payé</Pill>:<Pill color={C.orange}>Essai · {Math.max(1,Math.ceil((new Date(t.trial_ends_at)-new Date())/86400000))} j restants</Pill>):t.statut==="actif"&&t.plan!=="owner"?<Pill color={C.green}>Abonné · {fmt(t.plan_price||0)}/mois</Pill>:<St s={t.statut}/>}</Td>
                 <Td style={{fontSize:11,color:C.muted}}>{t.pays||"—"}</Td>
                 <Td style={{fontSize:10,color:C.muted}}>{t.created_at?new Date(t.created_at).toLocaleDateString("fr"):"—"}</Td>
                 <Td>

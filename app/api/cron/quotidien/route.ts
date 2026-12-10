@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { envoyerPartout } from '../../../lib/rappels';
 import { envoyerRappelMission } from '../../../lib/rappels';
+import { envoyerRelancesEssai } from '../../../lib/relancesEssai';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -89,23 +90,13 @@ export async function GET(req: NextRequest) {
     resultats.listeAttente = { error: e.message };
   }
 
-  // 4 - Essais expires jamais convertis : suppression pour liberer l'email, seconde chance possible
+  // 4 - Essais gratuits : les comptes ne sont plus jamais supprimes (le client garde son compte et
+  // ses donnees, l'ecran "Activer mon abonnement" s'affiche a la fin de l'essai). Relances par email :
+  // 2 jours avant la fin, 3 jours apres, 14 jours apres (une seule fois chacune, copie a l'editeur).
   try {
-    const { data: essaisExpires } = await sb.from('tenants')
-      .select('id').eq('statut', 'essai').lt('trial_ends_at', new Date().toISOString());
-
-    let essaisSupprimes = 0;
-    for (const t of (essaisExpires || [])) {
-      const { count } = await sb.from('clients').select('id', { count: 'exact', head: true }).eq('tenant_id', t.id);
-      if (!count || count === 0) {
-        await sb.from('tenant_membres').delete().eq('tenant_id', t.id);
-        await sb.from('tenants').delete().eq('id', t.id);
-        essaisSupprimes++;
-      }
-    }
-    resultats.essaisNettoyes = { supprimes: essaisSupprimes };
+    resultats.relancesEssai = await envoyerRelancesEssai(sb);
   } catch (e: any) {
-    resultats.essaisNettoyes = { error: e.message };
+    resultats.relancesEssai = { error: e.message };
   }
 
   // 5 - Abonnements Flutterwave (paiement unique, jamais reconduit automatiquement) :

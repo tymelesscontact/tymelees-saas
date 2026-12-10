@@ -50,6 +50,32 @@ async function estOwner(req: NextRequest): Promise<boolean> {
 type TenantResume = { stripe_subscription_id?: string | null; stripe_customer_id?: string | null; email?: string | null };
 type AbonneSansCompte = { abonnement: string; client: string; email: string; produit: string; montant: number; statut: string; depuis: string };
 
+// Personnes qui ont un compte de connexion mais aucune entreprise (inscription jamais terminee,
+// ou entreprise supprimee) : sans cette liste, elles sont invisibles dans l'espace owner.
+type InscritSansEntreprise = { email: string; inscrit: string; derniere_connexion: string | null };
+async function inscritsSansEntrepriseListe(tenants: TenantResume[]): Promise<InscritSansEntreprise[]> {
+  try {
+    const { data: membres } = await sb.from('tenant_membres').select('user_id');
+    const avecEntreprise = new Set<string>((membres || []).map((m: { user_id: string }) => m.user_id));
+    const emailsTenants = new Set(tenants.map(t => (t.email || '').toLowerCase()).filter(Boolean));
+    const resultat: InscritSansEntreprise[] = [];
+    for (let page = 1; page <= 10; page++) {
+      const { data, error } = await sb.auth.admin.listUsers({ page, perPage: 200 });
+      if (error || !data?.users?.length) break;
+      for (const u of data.users) {
+        const email = (u.email || '').toLowerCase();
+        if (!email || avecEntreprise.has(u.id) || emailsTenants.has(email)) continue;
+        resultat.push({ email, inscrit: u.created_at, derniere_connexion: u.last_sign_in_at || null });
+      }
+      if (data.users.length < 200) break;
+    }
+    return resultat.sort((a, b) => b.inscrit.localeCompare(a.inscrit));
+  } catch (e) {
+    console.error('Inscrits sans entreprise:', e);
+    return [];
+  }
+}
+
 async function abonnesStripeSansCompte(tenants: TenantResume[]): Promise<AbonneSansCompte[]> {
   try {
     if (!process.env.STRIPE_SECRET_KEY) return [];
@@ -108,7 +134,9 @@ export async function GET(req: NextRequest) {
   if (action === 'dashboard') {
     const { data: tenants } = await sb.from('tenants').select('*').order('created_at', { ascending: false });
     const t = tenants || [];
-    const mrr = t.reduce((a, x: any) => a + Number(x.plan_price || 0), 0);
+    // MRR : seulement les clients qui paient (actifs), jamais les essais ni le compte editeur.
+    const mrr = t.filter((x: { statut?: string; plan?: string }) => x.statut === 'actif' && x.plan !== 'owner')
+      .reduce((a, x: any) => a + Number(x.plan_price || 0), 0);
     const actifs = t.filter((x: any) => x.statut === 'actif').length;
     const essais = t.filter((x: any) => x.statut === 'essai').length;
     const churnes = t.filter((x: any) => x.statut === 'suspendu' || x.statut === 'annulé').length;
@@ -119,7 +147,8 @@ export async function GET(req: NextRequest) {
     }).length;
     const commissions = mrr * 0.05;
     const abonnesSansCompte = await abonnesStripeSansCompte(t);
-    return NextResponse.json({ tenants: t, mrr, actifs, essais, churnes, inactifs, commissions, arr: mrr * 12, abonnesSansCompte });
+    const inscritsSansEntreprise = await inscritsSansEntrepriseListe(t);
+    return NextResponse.json({ tenants: t, mrr, actifs, essais, churnes, inactifs, commissions, arr: mrr * 12, abonnesSansCompte, inscritsSansEntreprise });
   }
 
   if (action === 'health_scores') {
