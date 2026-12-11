@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { declencherWebhooks } from '../../lib/webhooksSortants';
 import { createClient } from '@supabase/supabase-js';
 import { getTenantIdFromRequest, verifierAccesModule } from '../../lib/supabaseServer';
 import { envoyerWhatsApp } from '../../lib/whatsapp';
@@ -112,6 +113,7 @@ export async function POST(req: NextRequest) {
       sentiment, statut: 'nouveau', company_id, tenant_id: tenantId,
     }).select().single();
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    await declencherWebhooks(tenantId, 'avis.recu', { id: data.id, client_nom, note: Number(note), commentaire, service, source: data.source }, company_id || null);
 
     // Alerte WhatsApp si avis négatif
     if (Number(note) <= 2) {

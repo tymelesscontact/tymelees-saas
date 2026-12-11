@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { declencherWebhooks } from '../../lib/webhooksSortants';
 import { PLAN_PRIX, PLAN_LABELS, MODULE_PRICES } from '../../lib/plans';
 import { allouerObjectifs } from '../../lib/walletObjectifs';
 import { finaliserAdhesionClub } from '../../lib/clubAdhesion';
@@ -117,6 +118,10 @@ export async function POST(req: NextRequest) {
               if (txFacture) {
                 try { await allouerObjectifs(sb, facture.tenant_id, txFacture.id, Number(facture.montant_ttc)); }
                 catch (e) { console.error('Objectifs (facture payee) error:', e); }
+                // Webhooks de l'entreprise (une seule fois : Stripe peut renvoyer le meme evenement)
+                const infos = { facture_id: facture.id, numero: facture.numero, client_nom: facture.client_nom, montant_ttc: Number(facture.montant_ttc), devise: 'EUR', methode: 'stripe' };
+                await declencherWebhooks(facture.tenant_id, 'facture.payee', infos, facture.company_id || null);
+                await declencherWebhooks(facture.tenant_id, 'paiement.recu', infos, facture.company_id || null);
               }
             }
           } catch (e) { console.error('Wallet (facture payee) error:', e); }

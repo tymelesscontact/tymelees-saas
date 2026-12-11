@@ -14,24 +14,27 @@ const PageAPI=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
   const[loading,setLoading]=useState(true);
   const[showKeyForm,setShowKeyForm]=useState(false);
   const[showWebhookForm,setShowWebhookForm]=useState(false);
-  const[keyForm,setKeyForm]=useState({nom:"",type:"live",permissions:["read","write"]});
+  const[keyForm,setKeyForm]=useState({nom:"",type:"live",permissions:["read"]});
   const[webhookForm,setWebhookForm]=useState({nom:"",url:"",evenements:["paiement.recu"]});
   const[newKeyValue,setNewKeyValue]=useState("");
+  const[reserveAdmin,setReserveAdmin]=useState(false);
   const[explicationIA,setExplicationIA]=useState({});
   const[visible,setVisible]=useState({});
 
   const EVENEMENTS_DISPO=["paiement.recu","client.cree","deal.gagne","facture.payee","avis.recu","membre.inscrit","essai.expire","abonnement.annule"];
+  // Evenements pas encore envoyes par Xyra : affiches mais non cochables
+  const EVENEMENTS_BIENTOT=["membre.inscrit","essai.expire","abonnement.annule"];
   const DOCS_ENDPOINTS=[
     {methode:"GET",path:"/api/v1/clients",desc:"Liste tous les clients"},
     {methode:"GET",path:"/api/v1/clients/:id",desc:"Détail d'un client"},
-    {methode:"POST",path:"/api/v1/clients",desc:"Créer un client"},
+    {methode:"POST",path:"/api/v1/clients",desc:"Créer un client (clé lecture + écriture)"},
     {methode:"GET",path:"/api/v1/factures",desc:"Liste des factures"},
-    {methode:"POST",path:"/api/v1/factures",desc:"Créer une facture"},
+    {methode:"POST",path:"/api/v1/factures",desc:"Non disponible : une facture se crée dans Xyra (numérotation légale)"},
     {methode:"GET",path:"/api/v1/wallet/solde",desc:"Solde du wallet"},
-    {methode:"POST",path:"/api/v1/wallet/virement",desc:"Effectuer un virement"},
+    {methode:"POST",path:"/api/v1/wallet/virement",desc:"Non disponible : un virement se valide toujours dans Xyra"},
     {methode:"GET",path:"/api/v1/deals",desc:"Liste des deals"},
-    {methode:"POST",path:"/api/v1/deals",desc:"Créer un deal"},
-    {methode:"GET",path:"/api/v1/analytique",desc:"Données analytiques"},
+    {methode:"POST",path:"/api/v1/deals",desc:"Créer un deal (clé lecture + écriture)"},
+    {methode:"GET",path:"/api/v1/analytique",desc:"Chiffre d'affaires (mois, année, total) et factures en attente"},
   ];
   const methodeColor={GET:C.green,POST:C.blue,PUT:C.orange,DELETE:C.red,PATCH:C.purple};
 
@@ -41,11 +44,12 @@ const PageAPI=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
       const companyParam=activeCompany?.id?`&company_id=${activeCompany.id}`:'';
       const res=await fetch('/api/api-xyra?action=all'+companyParam);
       const d=await res.json();
+      setReserveAdmin(d.error==="reserve_admin");
       setKeys(d.keys||[]);
       setWebhooks(d.webhooks||[]);
       setLogs(d.logs||[]);
       setTotalAppels(d.totalAppels||0);
-      setTauxSucces(d.tauxSucces||100);
+      setTauxSucces(d.tauxSucces??100);
       setLatenceMoy(d.latenceMoy||0);
     }catch(e){console.error(e);}
     setLoading(false);
@@ -56,23 +60,25 @@ const PageAPI=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
   const creerKey=async()=>{
     if(!keyForm.nom)return showToast("⚠️ Nom requis");
     try{
-      const res=await fetch('/api/api-xyra',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'create_key',...keyForm})});
+      const res=await fetch('/api/api-xyra',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'create_key',...keyForm,company_id:activeCompany?.id||null})});
       const d=await res.json();
-      if(d.success){setNewKeyValue(d.key_value);showToast("🔑 Clé créée ! Copiez-la maintenant.");setShowKeyForm(false);setKeyForm({nom:"",type:"live",permissions:["read","write"]});load();}
+      if(d.success){setNewKeyValue(d.key_value);showToast("🔑 Clé créée ! Copiez-la maintenant.");setShowKeyForm(false);setKeyForm({nom:"",type:"live",permissions:["read"]});load();}
+      else showToast("❌ "+(d.error||"Clé non créée"));
     }catch(e){showToast("❌ Erreur");}
   };
 
   const revoquerKey=async(id)=>{
     if(!confirm("Révoquer cette clé ?"))return;
-    try{await fetch('/api/api-xyra',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'revoquer_key',id})});showToast("🔒 Clé révoquée");load();}catch(e){showToast("❌ Erreur");}
+    try{const res=await fetch('/api/api-xyra',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'revoquer_key',id})});const d=await res.json();if(d.success){showToast("🔒 Clé révoquée");load();}else showToast("❌ "+(d.error||"Erreur"));}catch(e){showToast("❌ Erreur");}
   };
 
   const creerWebhook=async()=>{
     if(!webhookForm.nom||!webhookForm.url)return showToast("⚠️ Nom et URL requis");
     try{
-      const res=await fetch('/api/api-xyra',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'create_webhook',...webhookForm})});
+      const res=await fetch('/api/api-xyra',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'create_webhook',...webhookForm,company_id:activeCompany?.id||null})});
       const d=await res.json();
       if(d.success){showToast("✅ Webhook créé");setShowWebhookForm(false);setWebhookForm({nom:"",url:"",evenements:["paiement.recu"]});load();}
+      else showToast("❌ "+(d.error||"Webhook non créé"));
     }catch(e){showToast("❌ Erreur");}
   };
 
@@ -81,7 +87,7 @@ const PageAPI=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
     try{
       const res=await fetch('/api/api-xyra',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'tester_webhook',url:wh.url,secret:wh.secret})});
       const d=await res.json();
-      showToast(d.success?"✅ Webhook OK":"❌ Webhook KO");
+      showToast(d.success?"✅ Webhook OK — l'adresse a bien reçu le test":"❌ Webhook KO"+(d.status?" (réponse "+d.status+")":d.error?" : "+d.error:""));
     }catch(e){showToast("❌ Erreur réseau");}
   };
 
@@ -94,6 +100,7 @@ const PageAPI=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
   };
 
   if(!hasAccess(plan,"api",modulesActifs))return <div style={{padding:20}}><UpgradeWall page="api" plan={plan}/></div>;
+  if(!loading&&reserveAdmin)return <div style={{padding:20}}><Card><div style={{fontSize:13,color:C.text,fontWeight:700,marginBottom:6}}>🔒 Accès réservé</div><div style={{fontSize:12,color:C.muted,lineHeight:1.6}}>{"Les clés API et les webhooks donnent accès à toutes les données de l'entreprise. Seuls le propriétaire du compte et les membres avec le rôle Admin peuvent les gérer."}</div></Card></div>;
   if(loading)return <div style={{padding:20}}><div style={{fontSize:11,color:C.muted}}>⏳ Chargement API...</div></div>;
 
   const uptimeColor=tauxSucces>=99?C.green:tauxSucces>=95?C.gold:C.red;
@@ -115,7 +122,7 @@ const PageAPI=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
         <div style={{fontSize:11,color:C.muted}}>Clés API · Webhooks · Logs · Documentation · Intégrations</div>
       </div>
       <div style={{background:uptimeColor+"22",border:"1px solid "+uptimeColor+"44",borderRadius:8,padding:"6px 12px",fontSize:11,fontWeight:700,color:uptimeColor}}>
-        {uptimeIcon} {tauxSucces}% uptime
+        {uptimeIcon} {tauxSucces}{"% d'appels réussis"}
       </div>
     </div>
 
@@ -146,13 +153,19 @@ const PageAPI=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
       </div>
       {showKeyForm&&<Card style={{marginBottom:14,borderColor:C.gold+"44"}}>
         <STitle>🔑 Nouvelle clé API</STitle>
-        <div style={{background:C.orange+"11",border:"1px solid "+C.orange+"33",borderRadius:8,padding:10,marginBottom:12,fontSize:11,color:C.orange}}>⚠️ La clé ne sera affichée qu'une fois. Copiez-la immédiatement.</div>
+        <div style={{background:C.orange+"11",border:"1px solid "+C.orange+"33",borderRadius:8,padding:10,marginBottom:12,fontSize:11,color:C.orange}}>{"⚠️ Cette clé donne accès aux données de votre entreprise : ne la partagez qu'avec l'outil qui en a besoin, et révoquez-la si elle fuite."}</div>
         <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginBottom:10}}>
           <div><label style={{fontSize:11,color:C.muted,display:"block",marginBottom:4}}>Nom *</label><Inp value={keyForm.nom} onChange={e=>setKeyForm(f=>({...f,nom:e.target.value}))} placeholder="Ex: Zapier integration"/></div>
           <div><label style={{fontSize:11,color:C.muted,display:"block",marginBottom:4}}>Environnement</label>
             <Sel value={keyForm.type} onChange={e=>setKeyForm(f=>({...f,type:e.target.value}))}>
               <option value="live">🟢 Live (production)</option>
-              <option value="test">🧪 Test (sandbox)</option>
+              <option value="test">🧪 Test (lecture seule, vraies données)</option>
+            </Sel>
+          </div>
+          <div style={{gridColumn:"1/-1"}}><label style={{fontSize:11,color:C.muted,display:"block",marginBottom:4}}>Droits</label>
+            <Sel value={keyForm.type==="test"||!keyForm.permissions.includes("write")?"read":"write"} disabled={keyForm.type==="test"} onChange={e=>setKeyForm(f=>({...f,permissions:e.target.value==="write"?["read","write"]:["read"]}))}>
+              <option value="read">👁 Lecture seule (consulter clients, factures, deals, solde, CA)</option>
+              <option value="write">✏️ Lecture + écriture (peut aussi créer des clients et des deals)</option>
             </Sel>
           </div>
         </div>
@@ -199,9 +212,9 @@ const PageAPI=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
           <div style={{gridColumn:"1/-1"}}>
             <label style={{fontSize:11,color:C.muted,display:"block",marginBottom:6}}>Événements</label>
             <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>
-              {EVENEMENTS_DISPO.map(evt=><label key={evt} style={{display:"flex",gap:6,alignItems:"center",fontSize:11,cursor:"pointer",background:webhookForm.evenements.includes(evt)?C.blue+"15":"transparent",border:"1px solid "+(webhookForm.evenements.includes(evt)?C.blue:C.border),borderRadius:6,padding:"4px 10px"}}>
-                <input type="checkbox" checked={webhookForm.evenements.includes(evt)} onChange={e=>{const evts=e.target.checked?[...webhookForm.evenements,evt]:webhookForm.evenements.filter(x=>x!==evt);setWebhookForm(f=>({...f,evenements:evts}));}} style={{accentColor:C.blue}}/>
-                <span style={{color:webhookForm.evenements.includes(evt)?C.blue:C.muted}}>{evt}</span>
+              {EVENEMENTS_DISPO.map(evt=><label key={evt} style={{display:"flex",gap:6,alignItems:"center",fontSize:11,cursor:EVENEMENTS_BIENTOT.includes(evt)?"not-allowed":"pointer",opacity:EVENEMENTS_BIENTOT.includes(evt)?0.5:1,background:webhookForm.evenements.includes(evt)?C.blue+"15":"transparent",border:"1px solid "+(webhookForm.evenements.includes(evt)?C.blue:C.border),borderRadius:6,padding:"4px 10px"}}>
+                <input type="checkbox" disabled={EVENEMENTS_BIENTOT.includes(evt)} checked={webhookForm.evenements.includes(evt)} onChange={e=>{const evts=e.target.checked?[...webhookForm.evenements,evt]:webhookForm.evenements.filter(x=>x!==evt);setWebhookForm(f=>({...f,evenements:evts}));}} style={{accentColor:C.blue}}/>
+                <span style={{color:webhookForm.evenements.includes(evt)?C.blue:C.muted}}>{evt}{EVENEMENTS_BIENTOT.includes(evt)?" (bientôt)":""}</span>
               </label>)}
             </div>
           </div>

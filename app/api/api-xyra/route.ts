@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import crypto from 'crypto';
 import { getTenantIdFromRequest, verifierAccesModule } from '../../lib/supabaseServer';
+import { estAutoriseGererEquipe } from '../../lib/permissions';
 import { verifierUrlExterne } from '../../lib/urlExterne';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -35,6 +36,8 @@ export async function GET(req: NextRequest) {
     const tenantId = await getTenantIdFromRequest(req);
     const companyId = searchParams.get('company_id');
     if (!tenantId) return NextResponse.json({ keys: [], webhooks: [], logs: [], totalAppels: 0, tauxSucces: 100, latenceMoy: 0 });
+    // Une cle API ouvre toutes les donnees de l'entreprise : reserve au proprietaire et aux Admins
+    if (!(await estAutoriseGererEquipe(req, tenantId))) return NextResponse.json({ error: 'reserve_admin', keys: [], webhooks: [], logs: [], totalAppels: 0, tauxSucces: 100, latenceMoy: 0 }, { status: 403 });
     function scoped(q: any) {
       q = q.eq('tenant_id', tenantId);
       if (companyId && UUID_RE.test(companyId)) q = q.eq('company_id', companyId);
@@ -62,16 +65,24 @@ export async function POST(req: NextRequest) {
   const tenantId = await getTenantIdFromRequest(req);
   const body = await req.json();
   const { action } = body;
+  if (!tenantId) return NextResponse.json({ error: 'non_autorise' }, { status: 401 });
+  if (action !== 'expliquer_erreur' && !(await estAutoriseGererEquipe(req, tenantId))) {
+    return NextResponse.json({ error: 'Réservé au propriétaire du compte ou à un Admin' }, { status: 403 });
+  }
+  const companyIdPost = typeof body.company_id === 'string' && UUID_RE.test(body.company_id) ? body.company_id : null;
 
   if (action === 'create_key') {
     if (!tenantId) return NextResponse.json({ error: 'non_autorise' }, { status: 401 });
-    const { nom, type, permissions } = body;
+    const { nom, type } = body;
+    // Seules deux permissions existent : lecture, ou lecture + ecriture
+    const permissions = type !== 'test' && Array.isArray(body.permissions) && body.permissions.includes('write') ? ['read', 'write'] : ['read'];
     const key_value = genKey(type || 'live');
     const { data, error } = await sb.from('api_keys').insert({
       nom, key_value, type: type || 'live',
-      permissions: permissions || ['read'],
+      permissions,
       limite_mois: 10000,
       tenant_id: tenantId,
+      company_id: companyIdPost,
     }).select().single();
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
     return NextResponse.json({ success: true, key: data, key_value });
@@ -93,6 +104,7 @@ export async function POST(req: NextRequest) {
       nom, url, evenements: evenements || ['paiement.recu'],
       secret, statut: 'actif',
       tenant_id: tenantId,
+      company_id: companyIdPost,
     }).select().single();
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
     return NextResponse.json({ success: true, webhook: data });

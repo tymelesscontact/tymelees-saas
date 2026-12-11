@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { declencherWebhooks } from '../../lib/webhooksSortants';
 import { getTenantIdFromRequest, verifierAccesModule } from '../../lib/supabaseServer';
 import { createClient } from '@supabase/supabase-js';
 import { envoyerWhatsApp } from '../../lib/whatsapp';
@@ -159,6 +160,7 @@ export async function POST(req: NextRequest) {
         });
       }
       await sb.from('deals_timeline').insert({ deal_id: id, type: 'gagné', description: `Deal gagné — CA : ${deal?.valeur}€` });
+      if (deal) await declencherWebhooks(tenantId, 'deal.gagne', { id: deal.id, nom: deal.nom, valeur: deal.valeur, client_nom: deal.client_nom || deal.client || null, client_email: deal.client_email || deal.email || null }, deal.company_id || null);
     } else if (fields.etape && fields.etape !== oldEtape) {
       await sb.from('deals_timeline').insert({ deal_id: id, type: 'etape', description: `Étape : ${oldEtape || '?'} → ${fields.etape}` });
     }
@@ -170,7 +172,7 @@ export async function POST(req: NextRequest) {
     const { deal_id, type, description } = body;
     const { data: dealCible } = await sb.from('deals').select('id').eq('id', deal_id).eq('tenant_id', tenantId).maybeSingle();
     if (!dealCible) return NextResponse.json({ error: 'Deal introuvable' }, { status: 404 });
-    const { data, error } = await sb.from('deals_timeline').insert({ deal_id, type, description, operateur: 'Curtiss' }).select().single();
+    const { data, error } = await sb.from('deals_timeline').insert({ deal_id, type, description, operateur: 'Équipe' }).select().single();
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
     return NextResponse.json({ success: true, entree: data });
   }
@@ -228,7 +230,7 @@ Message court, naturel, non commercial, en français. 3-4 phrases max. Objectif 
         if (!envoi?.ok) return NextResponse.json({ error: "WhatsApp n'est pas connecté pour le moment — utilisez l'envoi par email" }, { status: 503 });
       }
       if (canal === 'email' && deal.email) await sendEmail(deal.email, `Suivi — ${deal.nom}`, `<p>${echapHtml(message).replace(/\n/g, '<br>')}</p>`);
-      await sb.from('deals_timeline').insert({ deal_id: deal.id, type: 'relance', description: `Relance envoyée par ${canal}`, operateur: 'Curtiss' });
+      await sb.from('deals_timeline').insert({ deal_id: deal.id, type: 'relance', description: `Relance envoyée par ${canal}`, operateur: 'Équipe' });
       await sb.from('deals').update({ dernierContact: new Date().toISOString().split('T')[0], updated_at: new Date().toISOString() }).eq('id', deal.id).eq('tenant_id', tenantId);
     } catch (e: any) {
       return NextResponse.json({ error: e.message }, { status: 500 });

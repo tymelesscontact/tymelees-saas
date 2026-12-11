@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { declencherWebhooks } from '../../lib/webhooksSortants';
 import { getTenantIdFromRequest, verifierAccesModule } from '../../lib/supabaseServer';
 import { estAutoriseGererEquipe } from '../../lib/permissions';
 import { createClient } from '@supabase/supabase-js';
@@ -109,6 +110,7 @@ export async function POST(req: NextRequest) {
         action_type: 'client', action_id: data.id, lu: false, traite: false,
       });
     } catch (e) { /* non bloquant */ }
+    await declencherWebhooks(tenantId, 'client.cree', data, data?.company_id || null);
     return NextResponse.json({ success: true, client: data });
   }
 
