@@ -41,11 +41,13 @@ export function useMultiSocietes() {
           .select("*")
           .eq("owner_id", user.id)
           .order("created_at");
-        if (companiesData?.length) {
-          setCompanies(companiesData);
+        // Les societes archivees (Multi-Societes) disparaissent du selecteur
+        const actives = (companiesData || []).filter(c => c.statut !== "archivée");
+        if (actives.length) {
+          setCompanies(actives);
           const savedId = typeof window !== "undefined" ? window.localStorage.getItem("ty_active_company_id") : null;
           if (savedId) {
-            const trouvee = companiesData.find(c => c.id === savedId);
+            const trouvee = actives.find(c => c.id === savedId);
             if (trouvee) setActiveCompanyState(trouvee);
           }
         }

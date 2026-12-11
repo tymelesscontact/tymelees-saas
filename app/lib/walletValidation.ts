@@ -66,7 +66,9 @@ export function bicValide(valeur: unknown): string | null {
 export function sommeSolde(lignes: { type: string; montant: number | string; commission?: number | string | null }[]): number {
   let solde = 0;
   for (const t of lignes) {
-    solde += t.type === 'entree' ? Number(t.montant) - Number(t.commission || 0) : -Number(t.montant);
+    // transfert_entrant : argent recu d'une autre societe du groupe (Multi-Societes), sans commission
+    if (t.type === 'transfert_entrant') solde += Number(t.montant);
+    else solde += t.type === 'entree' ? Number(t.montant) - Number(t.commission || 0) : -Number(t.montant);
   }
   return solde;
 }

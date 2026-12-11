@@ -1,7 +1,6 @@
 "use client";
 import { useState, useEffect } from "react";
-import { C, fmt, Card, CT, Btn, BtnGhost, TH, Td, STitle, Pill, Inp, Sel, conv, DEVISES } from "../lib/ui";
-import { CHARGES } from "../lib/seedData";
+import { C, fmt, Card, CT, Btn, BtnGhost, TH, Td, STitle, Pill, Inp, Sel, DEVISES } from "../lib/ui";
 
 const PageMultiSocietes=({plan,showToast,UpgradeWall})=>{
   const[onglet,setOnglet]=useState("consolidee");
@@ -16,6 +15,9 @@ const PageMultiSocietes=({plan,showToast,UpgradeWall})=>{
   const[newCompany,setNewCompany]=useState({nom:"",pays:"France",metier:"",devise:"EUR",couleur:"#C9A84C",siret:""});
   const[newTransfer,setNewTransfer]=useState({from_company_id:"",to_company_id:"",montant:"",devise:"EUR",libelle:""});
   const[selectedCompany,setSelectedCompany]=useState(null);
+  const[detail,setDetail]=useState(null);
+  const[seuils,setSeuils]=useState({critique:2000,bas:5000});
+  const[infoTaux,setInfoTaux]=useState(null);
 
   const load=async()=>{
     setLoading(true);
@@ -29,6 +31,8 @@ const PageMultiSocietes=({plan,showToast,UpgradeWall})=>{
       setCompanies(list.companies||[]);
       setConsolidee(consol.consolidee||[]);
       setTotaux(consol.totaux||null);
+      if(consol.seuils)setSeuils(consol.seuils);
+      setInfoTaux(consol.taux||null);
       setTransfers(trans.transfers||[]);
     }catch(e){console.error(e);}
     setLoading(false);
@@ -53,11 +57,30 @@ const PageMultiSocietes=({plan,showToast,UpgradeWall})=>{
   };
 
   const supprimerSociete=async(id)=>{
-    if(!confirm("Supprimer cette société ?"))return;
+    if(!confirm("Retirer cette société ?\n\nSi elle a déjà des données (factures, clients, transactions…), elle sera archivée : masquée du groupe, mais rien n'est effacé et vous pourrez la réactiver."))return;
     try{
-      await fetch('/api/multi-societes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'delete_company',id})});
-      showToast("✅ Société supprimée");load();
+      const res=await fetch('/api/multi-societes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'delete_company',id})});
+      const d=await res.json();
+      if(d.success){showToast(d.archivee?"📦 Société archivée — ses données sont conservées":"✅ Société supprimée (elle était vide)");setSelectedCompany(null);load();}
+      else showToast("❌ "+(d.error||"Erreur"));
     }catch(e){showToast("❌ Erreur");}
+  };
+
+  const reactiverSociete=async(id)=>{
+    try{
+      const res=await fetch('/api/multi-societes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'restore_company',id})});
+      const d=await res.json();
+      if(d.success){showToast("✅ Société réactivée");load();}else showToast("❌ "+(d.error||"Erreur"));
+    }catch(e){showToast("❌ Erreur");}
+  };
+
+  const ouvrirDetails=async(c)=>{
+    setSelectedCompany(c);setDetail(null);
+    try{
+      const res=await fetch(`/api/multi-societes?action=detail&company_id=${c.id}`);
+      const d=await res.json();
+      setDetail(d.compteurs||{});
+    }catch(e){setDetail({});}
   };
 
   const effectuerTransfert=async()=>{
@@ -66,7 +89,7 @@ const PageMultiSocietes=({plan,showToast,UpgradeWall})=>{
     try{
       const res=await fetch('/api/multi-societes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'intercompany_transfer',...newTransfer})});
       const d=await res.json();
-      if(d.success){showToast("✅ Transfert effectué");setShowTransferForm(false);setNewTransfer({from_company_id:"",to_company_id:"",montant:"",devise:"EUR",libelle:""});load();}
+      if(d.success){showToast(`✅ Transfert effectué — ${fmt(Number(d.montant_recu),d.devise_recue)} reçus`);setShowTransferForm(false);setNewTransfer({from_company_id:"",to_company_id:"",montant:"",devise:"EUR",libelle:""});load();}
       else showToast("❌ "+d.error);
     }catch(e){showToast("❌ Erreur");}
   };
@@ -78,7 +101,7 @@ const PageMultiSocietes=({plan,showToast,UpgradeWall})=>{
     {id:"alertes",label:"🔔 Alertes croisées"},
   ];
 
-  const scoreColor=(solde)=>solde>10000?C.green:solde>2000?C.gold:C.red;
+  const scoreColor=(solde)=>solde>=seuils.bas?C.green:solde>=seuils.critique?C.gold:C.red;
 
   return <div style={{padding:20}}>
     {/* HEADER */}
@@ -86,12 +109,32 @@ const PageMultiSocietes=({plan,showToast,UpgradeWall})=>{
       <div>
         <div style={{fontSize:18,fontWeight:700,color:C.text,fontFamily:"Georgia,serif"}}>🏢 Multi-Sociétés</div>
         <div style={{fontSize:11,color:C.muted}}>Vue consolidée · Gestion multi-entités · Transferts · Alertes croisées</div>
+        {infoTaux&&<div style={{fontSize:10,color:C.muted,marginTop:2}}>{infoTaux.source==="jour"?"💱 Taux de change du jour"+(infoTaux.date?" ("+new Date(infoTaux.date).toLocaleDateString("fr")+")":""):"💱 Taux de change de secours (service du jour indisponible)"}</div>}
       </div>
       <div style={{display:"flex",gap:8}}>
         <Sel value={devise} onChange={e=>setDevise(e.target.value)}>{DEVISES.map(d=><option key={d.code} value={d.code}>{d.flag} {d.code}</option>)}</Sel>
         <Btn onClick={()=>setShowAddForm(true)} style={{fontSize:11}}>+ Ajouter une autre société</Btn>
       </div>
     </div>
+
+    {/* DÉTAILS D'UNE SOCIÉTÉ */}
+    {selectedCompany&&<Card style={{marginBottom:14,borderColor:`${selectedCompany.couleur||C.gold}55`}}>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:10}}>
+        <STitle>🏢 {selectedCompany.nom}</STitle>
+        <BtnGhost onClick={()=>setSelectedCompany(null)} style={{fontSize:10}}>✕ Fermer</BtnGhost>
+      </div>
+      <div style={{fontSize:11,color:C.muted,marginBottom:10}}>{[selectedCompany.metier,selectedCompany.pays,selectedCompany.devise,selectedCompany.siret?"SIRET "+selectedCompany.siret:null].filter(Boolean).join(" · ")} · créée le {new Date(selectedCompany.created_at).toLocaleDateString("fr")}{selectedCompany.statut==="archivée"?" · 📦 archivée":""}</div>
+      {(()=>{const k=consolidee.find(x=>x.id===selectedCompany.id);return k?<div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:8,marginBottom:10}}>
+        <CT><div style={{fontSize:9,color:C.muted}}>CA 12 MOIS</div><div style={{fontSize:15,fontWeight:700,color:C.green}}>{fmt(k.ca_local,k.devise||"EUR")}</div></CT>
+        <CT><div style={{fontSize:9,color:C.muted}}>CHARGES / MOIS</div><div style={{fontSize:15,fontWeight:700,color:C.red}}>{fmt(k.charges_local,k.devise||"EUR")}</div></CT>
+        <CT><div style={{fontSize:9,color:C.muted}}>TRÉSORERIE</div><div style={{fontSize:15,fontWeight:700,color:scoreColor(k.solde)}}>{fmt(k.solde_local,k.devise||"EUR")}</div></CT>
+      </div>:null;})()}
+      {!detail?<div style={{fontSize:11,color:C.muted}}>⏳ Chargement...</div>:
+      <div style={{display:"grid",gridTemplateColumns:"repeat(5,1fr)",gap:8,marginBottom:10}}>
+        {[["Factures",detail.factures],["Clients",detail.clients],["Deals",detail.deals],["Transactions",detail.transactions],["Charges",detail.charges]].map(([l,v])=><CT key={l} style={{textAlign:"center",padding:"8px 4px"}}><div style={{fontSize:9,color:C.muted}}>{l}</div><div style={{fontSize:15,fontWeight:700}}>{v??0}</div></CT>)}
+      </div>}
+      <div style={{fontSize:11,color:C.muted}}>Transferts : {transfers.filter(t=>t.from_company_id===selectedCompany.id||t.to_company_id===selectedCompany.id).length} · Pour travailler dans cette société, sélectionnez-la dans le sélecteur de société en haut de Xyra.</div>
+    </Card>}
 
     {/* FORM AJOUT SOCIÉTÉ */}
     {showAddForm&&<Card style={{marginBottom:14,borderColor:`${C.gold}44`}}>
@@ -121,19 +164,19 @@ const PageMultiSocietes=({plan,showToast,UpgradeWall})=>{
         <div><label style={{fontSize:11,color:C.muted,display:"block",marginBottom:4}}>Société source *</label>
           <Sel value={newTransfer.from_company_id} onChange={e=>setNewTransfer(t=>({...t,from_company_id:e.target.value}))}>
             <option value="">Sélectionner...</option>
-            {companies.map(c=><option key={c.id} value={c.id}>{c.nom}</option>)}
+            {companies.filter(c=>c.statut!=="archivée").map(c=><option key={c.id} value={c.id}>{c.nom} ({c.devise||"EUR"})</option>)}
           </Sel>
         </div>
         <div><label style={{fontSize:11,color:C.muted,display:"block",marginBottom:4}}>Société destination *</label>
           <Sel value={newTransfer.to_company_id} onChange={e=>setNewTransfer(t=>({...t,to_company_id:e.target.value}))}>
             <option value="">Sélectionner...</option>
-            {companies.map(c=><option key={c.id} value={c.id}>{c.nom}</option>)}
+            {companies.filter(c=>c.statut!=="archivée").map(c=><option key={c.id} value={c.id}>{c.nom} ({c.devise||"EUR"})</option>)}
           </Sel>
         </div>
         <div><label style={{fontSize:11,color:C.muted,display:"block",marginBottom:4}}>Montant *</label><Inp type="number" value={newTransfer.montant} onChange={e=>setNewTransfer(t=>({...t,montant:e.target.value}))} placeholder="0"/></div>
         <div><label style={{fontSize:11,color:C.muted,display:"block",marginBottom:4}}>Devise</label>
-          <Sel value={newTransfer.devise} onChange={e=>setNewTransfer(t=>({...t,devise:e.target.value}))}>
-            {DEVISES.map(d=><option key={d.code} value={d.code}>{d.flag} {d.code}</option>)}
+          <Sel value={companies.find(c=>c.id===newTransfer.from_company_id)?.devise||"EUR"} disabled onChange={()=>{}}>
+            {DEVISES.map(d=><option key={d.code} value={d.code}>{d.flag} {d.code} (devise de la société source)</option>)}
           </Sel>
         </div>
         <div style={{gridColumn:"1/-1"}}><label style={{fontSize:11,color:C.muted,display:"block",marginBottom:4}}>Libellé</label><Inp value={newTransfer.libelle} onChange={e=>setNewTransfer(t=>({...t,libelle:e.target.value}))} placeholder="Ex: Avance de trésorerie"/></div>
@@ -147,9 +190,9 @@ const PageMultiSocietes=({plan,showToast,UpgradeWall})=>{
     {/* KPIs CONSOLIDÉS */}
     {totaux&&<div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:10,marginBottom:14}}>
       <CT><div style={{fontSize:9,color:C.muted,marginBottom:4}}>SOCIÉTÉS</div><div style={{fontSize:24,fontWeight:700,color:C.gold}}>{companies.length}</div></CT>
-      <CT><div style={{fontSize:9,color:C.muted,marginBottom:4}}>CA TOTAL CONSOLIDÉ</div><div style={{fontSize:18,fontWeight:700,color:C.green}}>{fmt(conv(totaux.ca,"EUR",devise),devise)}</div></CT>
-      <CT><div style={{fontSize:9,color:C.muted,marginBottom:4}}>CHARGES TOTALES</div><div style={{fontSize:18,fontWeight:700,color:C.red}}>{fmt(conv(totaux.charges,"EUR",devise),devise)}</div></CT>
-      <CT style={{borderColor:`${totaux.solde>0?C.green:C.red}44`}}><div style={{fontSize:9,color:C.muted,marginBottom:4}}>SOLDE CONSOLIDÉ</div><div style={{fontSize:18,fontWeight:700,color:totaux.solde>0?C.green:C.red}}>{fmt(conv(totaux.solde,"EUR",devise),devise)}</div></CT>
+      <CT><div style={{fontSize:9,color:C.muted,marginBottom:4}}>CA CONSOLIDÉ (12 DERNIERS MOIS)</div><div style={{fontSize:18,fontWeight:700,color:C.green}}>{fmt(totaux.ca,devise)}</div></CT>
+      <CT><div style={{fontSize:9,color:C.muted,marginBottom:4}}>CHARGES FIXES / MOIS</div><div style={{fontSize:18,fontWeight:700,color:C.red}}>{fmt(totaux.charges,devise)}</div></CT>
+      <CT style={{borderColor:`${totaux.solde>0?C.green:C.red}44`}}><div style={{fontSize:9,color:C.muted,marginBottom:4}}>TRÉSORERIE CONSOLIDÉE (WALLET)</div><div style={{fontSize:18,fontWeight:700,color:totaux.solde>0?C.green:C.red}}>{fmt(totaux.solde,devise)}</div></CT>
     </div>}
 
     {/* TABS */}
@@ -191,14 +234,14 @@ const PageMultiSocietes=({plan,showToast,UpgradeWall})=>{
                 <div style={{fontSize:11,color:C.muted}}>{c.metier} · {c.pays} · {c.devise}</div>
               </div>
               <div style={{display:"flex",gap:6}}>
-                <BtnGhost onClick={()=>setSelectedCompany(c)} style={{fontSize:10,padding:"4px 8px"}}>Détails</BtnGhost>
+                <BtnGhost onClick={()=>ouvrirDetails(c)} style={{fontSize:10,padding:"4px 8px"}}>Détails</BtnGhost>
                 <BtnGhost onClick={()=>supprimerSociete(c.id)} style={{fontSize:10,padding:"4px 8px",color:C.red,borderColor:`${C.red}44`}}>✕</BtnGhost>
               </div>
             </div>
             <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:6}}>
-              <CT style={{textAlign:"center",padding:"8px 4px"}}><div style={{fontSize:8,color:C.muted}}>CA</div><div style={{fontSize:13,fontWeight:700,color:C.green}}>{fmt(conv(c.ca,"EUR",devise),devise)}</div></CT>
-              <CT style={{textAlign:"center",padding:"8px 4px"}}><div style={{fontSize:8,color:C.muted}}>CHARGES</div><div style={{fontSize:13,fontWeight:700,color:C.red}}>{fmt(conv(c.charges,"EUR",devise),devise)}</div></CT>
-              <CT style={{textAlign:"center",padding:"8px 4px",borderColor:`${scoreColor(c.solde)}44`}}><div style={{fontSize:8,color:C.muted}}>SOLDE</div><div style={{fontSize:13,fontWeight:700,color:scoreColor(c.solde)}}>{fmt(conv(c.solde,"EUR",devise),devise)}</div></CT>
+              <CT style={{textAlign:"center",padding:"8px 4px"}}><div style={{fontSize:8,color:C.muted}}>CA 12 MOIS</div><div style={{fontSize:13,fontWeight:700,color:C.green}}>{fmt(c.ca,devise)}</div></CT>
+              <CT style={{textAlign:"center",padding:"8px 4px"}}><div style={{fontSize:8,color:C.muted}}>CHARGES / MOIS</div><div style={{fontSize:13,fontWeight:700,color:C.red}}>{fmt(c.charges,devise)}</div></CT>
+              <CT style={{textAlign:"center",padding:"8px 4px",borderColor:`${scoreColor(c.solde)}44`}}><div style={{fontSize:8,color:C.muted}}>TRÉSORERIE</div><div style={{fontSize:13,fontWeight:700,color:scoreColor(c.solde)}}>{fmt(c.solde,devise)}</div></CT>
             </div>
           </Card>)}
         </div>
@@ -226,8 +269,11 @@ const PageMultiSocietes=({plan,showToast,UpgradeWall})=>{
               </div>
             </div>
             <div style={{display:"flex",gap:6}}>
-              <Pill color={c.couleur||C.gold}>{c.statut}</Pill>
-              <BtnGhost onClick={()=>supprimerSociete(c.id)} style={{fontSize:10,color:C.red,borderColor:`${C.red}44`}}>Supprimer</BtnGhost>
+              <Pill color={c.statut==="archivée"?C.muted:(c.couleur||C.gold)}>{c.statut==="archivée"?"📦 archivée":c.statut}</Pill>
+              <BtnGhost onClick={()=>ouvrirDetails(c)} style={{fontSize:10}}>Détails</BtnGhost>
+              {c.statut==="archivée"
+                ?<BtnGhost onClick={()=>reactiverSociete(c.id)} style={{fontSize:10,color:C.green,borderColor:`${C.green}44`}}>Réactiver</BtnGhost>
+                :<BtnGhost onClick={()=>supprimerSociete(c.id)} style={{fontSize:10,color:C.red,borderColor:`${C.red}44`}}>Supprimer</BtnGhost>}
             </div>
           </div>
         </Card>)}
@@ -237,7 +283,7 @@ const PageMultiSocietes=({plan,showToast,UpgradeWall})=>{
     {/* ── TRANSFERTS INTER-SOCIÉTÉS ── */}
     {!loading&&onglet==="intercompany"&&<div>
       <div style={{background:`${C.blue}11`,border:`1px solid ${C.blue}33`,borderRadius:10,padding:12,marginBottom:14,fontSize:11,color:C.text}}>
-        🔄 Les transferts inter-sociétés permettent de déplacer de la trésorerie d'une entité à une autre. Chaque transfert est tracé et horodaté.
+        {"🔄 Un transfert sort réellement du Wallet de la société source et entre dans celui de la société destination (converti au taux du jour si les devises diffèrent). Il ne compte ni comme chiffre d'affaires ni comme dépense : c'est un mouvement de trésorerie interne au groupe. Impossible de transférer plus que le solde disponible."}
       </div>
       <div style={{display:"flex",justifyContent:"flex-end",marginBottom:10}}>
         <Btn onClick={()=>setShowTransferForm(true)} style={{background:C.blue,fontSize:11}}>+ Nouveau transfert</Btn>
@@ -270,15 +316,15 @@ const PageMultiSocietes=({plan,showToast,UpgradeWall})=>{
       {consolidee.length===0?<Card style={{textAlign:"center",padding:30}}>
         <div style={{fontSize:11,color:C.muted}}>Ajoutez des sociétés pour voir les alertes croisées.</div>
       </Card>:<div style={{display:"flex",flexDirection:"column",gap:10}}>
-        {consolidee.filter(c=>c.solde<2000).map((c,i)=><div key={i} style={{background:`${C.red}11`,border:`1px solid ${C.red}33`,borderRadius:10,padding:14}}>
+        {consolidee.filter(c=>c.solde<seuils.critique).map((c,i)=><div key={i} style={{background:`${C.red}11`,border:`1px solid ${C.red}33`,borderRadius:10,padding:14}}>
           <div style={{fontSize:12,fontWeight:700,color:C.red,marginBottom:4}}>🔴 Trésorerie critique — {c.nom}</div>
-          <div style={{fontSize:11,color:C.text}}>Solde de {fmt(conv(c.solde,"EUR",devise),devise)} sous le seuil critique. Envisagez un transfert inter-sociétés pour renflouer cette entité.</div>
+          <div style={{fontSize:11,color:C.text}}>Solde de {fmt(c.solde,devise)} sous le seuil critique. Envisagez un transfert inter-sociétés pour renflouer cette entité.</div>
         </div>)}
-        {consolidee.filter(c=>c.solde>=2000&&c.solde<5000).map((c,i)=><div key={i} style={{background:`${C.orange}11`,border:`1px solid ${C.orange}33`,borderRadius:10,padding:14}}>
+        {consolidee.filter(c=>c.solde>=seuils.critique&&c.solde<seuils.bas).map((c,i)=><div key={i} style={{background:`${C.orange}11`,border:`1px solid ${C.orange}33`,borderRadius:10,padding:14}}>
           <div style={{fontSize:12,fontWeight:700,color:C.orange,marginBottom:4}}>🟡 Trésorerie à surveiller — {c.nom}</div>
-          <div style={{fontSize:11,color:C.text}}>Solde de {fmt(conv(c.solde,"EUR",devise),devise)} en zone d'alerte.</div>
+          <div style={{fontSize:11,color:C.text}}>Solde de {fmt(c.solde,devise)} en zone d'alerte.</div>
         </div>)}
-        {consolidee.filter(c=>c.solde>=5000).length===consolidee.length&&<div style={{background:`${C.green}11`,border:`1px solid ${C.green}33`,borderRadius:10,padding:14}}>
+        {consolidee.filter(c=>c.solde>=seuils.bas).length===consolidee.length&&<div style={{background:`${C.green}11`,border:`1px solid ${C.green}33`,borderRadius:10,padding:14}}>
           <div style={{fontSize:12,fontWeight:700,color:C.green,marginBottom:4}}>🟢 Toutes vos sociétés sont en bonne santé</div>
           <div style={{fontSize:11,color:C.text}}>Aucune alerte active sur vos {consolidee.length} sociétés.</div>
         </div>}
