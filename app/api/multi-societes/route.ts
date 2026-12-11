@@ -1,5 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { totalCA } from '../../lib/chiffreAffaires';
+import { calculerSolde } from '../../lib/walletSolde';
+import { chargesFixesMensuelles } from '../../lib/coutEquipe';
+import { tauxDuJour, convertir } from '../../lib/tauxChange';
 import { createClient } from '@supabase/supabase-js';
 import { getTenantIdFromRequest, verifierAccesModule } from '../../lib/supabaseServer';
 
@@ -8,19 +11,13 @@ import { getTenantIdFromRequest, verifierAccesModule } from '../../lib/supabaseS
 // jamais le JWT de l'utilisateur (RLS le voyait comme anon, auth.uid()
 // toujours nul), ce qui bloquait silencieusement l'acces meme aux donnees
 // du bon tenant.
+type Societe = { id: string; nom: string; devise: string | null; statut: string | null; [k: string]: unknown };
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 const sb = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
   process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
 );
-
-const RATES: Record<string, number> = {
-  EUR: 1, XOF: 655.957, MAD: 10.8, AED: 3.97, USD: 1.08, GBP: 0.86,
-};
-
-function convert(amount: number, from: string, to: string) {
-  const inEur = amount / (RATES[from] || 1);
-  return Math.round(inEur * (RATES[to] || 1));
-}
 
 // Verifie qu'une societe appartient bien au tenant appelant, avant toute
 // lecture/ecriture liee a elle -- sans ca, un tenant pouvait agir sur les
@@ -48,48 +45,68 @@ export async function GET(req: NextRequest) {
   }
 
   if (action === 'consolidee') {
-    const { data: companies } = await sb.from('companies').select('*').eq('tenant_id', tenantId);
-    if (!companies?.length) return NextResponse.json({ consolidee: [] });
+    const { data: toutes } = await sb.from('companies').select('*').eq('tenant_id', tenantId).order('created_at');
+    // Les societes archivees ne comptent plus dans le groupe (leurs donnees restent conservees)
+    const companies = ((toutes || []) as Societe[]).filter(c => c.statut !== 'archivée');
+    const { taux, source: sourceTaux, date: dateTaux } = await tauxDuJour();
+    const { data: param } = await sb.from('tresorerie_parametres').select('seuil_alerte_critique,seuil_alerte_bas').eq('tenant_id', tenantId).maybeSingle();
+    const seuilCritiqueEur = Number(param?.seuil_alerte_critique ?? 2000);
+    const seuilBasEur = Number(param?.seuil_alerte_bas ?? 5000);
+    const seuils = { critique: convertir(seuilCritiqueEur, 'EUR', deviseConsolidee, taux), bas: convertir(seuilBasEur, 'EUR', deviseConsolidee, taux) };
+    if (!companies.length) return NextResponse.json({ consolidee: [], totaux: null, seuils, taux: { source: sourceTaux, date: dateTaux } });
 
+    const il_y_a_12_mois = new Date(); il_y_a_12_mois.setFullYear(il_y_a_12_mois.getFullYear() - 1);
     const consolidee = await Promise.all(companies.map(async (c) => {
-      const [walletRes, facturesRes, chargesRes] = await Promise.all([
+      const [walletRes, facturesRes, chargesRes, solde] = await Promise.all([
         sb.from('wallet_transactions').select('montant,type,statut,methode,libelle,ref,created_at').eq('company_id', c.id).eq('tenant_id', tenantId),
-        sb.from('factures').select('montant_ttc,statut,numero,date_emission,created_at').eq('company_id', c.id).eq('tenant_id', tenantId),
-        sb.from('charges').select('montant').eq('company_id', c.id).eq('tenant_id', tenantId),
+        sb.from('factures').select('montant_ttc,statut,numero,date_emission,created_at,type_document').eq('company_id', c.id).eq('tenant_id', tenantId),
+        sb.from('charges').select('montant,frequence').eq('company_id', c.id).eq('tenant_id', tenantId),
+        calculerSolde(sb, tenantId, c.id),
       ]);
-
-      const charges = (chargesRes.data || []).reduce((a: number, ch: any) => a + Number(ch.montant || 0), 0);
-      // CA : règle commune (app/lib/chiffreAffaires.ts), sans double comptage facture + Wallet
-      const ca = totalCA(walletRes.data || [], facturesRes.data || []);
-      const solde = ca - charges;
-
+      const devise = c.devise || 'EUR';
+      // CA des 12 derniers mois, regle commune ; les transferts entre societes n'en font jamais partie
+      const ca = totalCA(walletRes.data || [], (facturesRes.data || []).filter((f: { type_document?: string | null }) => f.type_document !== 'avoir'), il_y_a_12_mois);
+      const charges = chargesFixesMensuelles(chargesRes.data || []);
       return {
         ...c,
-        ca: convert(ca, c.devise, deviseConsolidee),
-        charges: convert(charges, c.devise, deviseConsolidee),
-        solde: convert(solde, c.devise, deviseConsolidee),
+        ca_local: Math.round(ca * 100) / 100,
+        charges_local: Math.round(charges * 100) / 100,
+        solde_local: Math.round(solde * 100) / 100,
+        ca: convertir(ca, devise, deviseConsolidee, taux),
+        charges: convertir(charges, devise, deviseConsolidee, taux),
+        solde: convertir(solde, devise, deviseConsolidee, taux),
         devise_consolidee: deviseConsolidee,
       };
     }));
 
     const totaux = {
-      ca: consolidee.reduce((a, c) => a + c.ca, 0),
-      charges: consolidee.reduce((a, c) => a + c.charges, 0),
-      solde: consolidee.reduce((a, c) => a + c.solde, 0),
+      ca: Math.round(consolidee.reduce((a, c) => a + c.ca, 0) * 100) / 100,
+      charges: Math.round(consolidee.reduce((a, c) => a + c.charges, 0) * 100) / 100,
+      solde: Math.round(consolidee.reduce((a, c) => a + c.solde, 0) * 100) / 100,
       devise: deviseConsolidee,
     };
 
-    return NextResponse.json({ consolidee, totaux });
+    return NextResponse.json({ consolidee, totaux, seuils, taux: { source: sourceTaux, date: dateTaux } });
+  }
+
+  if (action === 'detail' && companyId) {
+    if (!(await companyAppartientAuTenant(companyId, tenantId))) return NextResponse.json({ error: 'Societe introuvable' }, { status: 404 });
+    const compter = (table: string) => sb.from(table).select('id', { count: 'exact', head: true }).eq('tenant_id', tenantId).eq('company_id', companyId);
+    const [f, cl, d, w, ch] = await Promise.all([compter('factures'), compter('clients'), compter('deals'), compter('wallet_transactions'), compter('charges')]);
+    return NextResponse.json({ compteurs: { factures: f.count || 0, clients: cl.count || 0, deals: d.count || 0, transactions: w.count || 0, charges: ch.count || 0 } });
   }
 
   if (action === 'transfers') {
     // Pas de tenant_id sur cette table -- on ne garde que les transferts
     // dont les deux societes appartiennent au tenant appelant.
     const { data: mesCompanies } = await sb.from('companies').select('id').eq('tenant_id', tenantId);
-    const mesIds = new Set((mesCompanies || []).map((c: any) => c.id));
-    const { data } = await sb.from('intercompany_transfers').select('*').order('created_at', { ascending: false }).limit(200);
-    const filtres = (data || []).filter((t: any) => mesIds.has(t.from_company_id) || mesIds.has(t.to_company_id)).slice(0, 50);
-    return NextResponse.json({ transfers: filtres });
+    const ids = ((mesCompanies || []) as { id: string }[]).map(c => c.id).filter(id => UUID_RE.test(id));
+    if (ids.length === 0) return NextResponse.json({ transfers: [] });
+    const liste = ids.join(',');
+    const { data } = await sb.from('intercompany_transfers').select('*')
+      .or(`from_company_id.in.(${liste}),to_company_id.in.(${liste})`)
+      .order('created_at', { ascending: false }).limit(50);
+    return NextResponse.json({ transfers: data || [] });
   }
 
   if (action === 'access' && companyId) {
@@ -130,19 +147,66 @@ export async function POST(req: NextRequest) {
 
   if (action === 'delete_company') {
     const { id } = body;
+    if (!UUID_RE.test(String(id)) || !(await companyAppartientAuTenant(id, tenantId))) return NextResponse.json({ error: 'Societe introuvable' }, { status: 404 });
+    // Une societe qui a des donnees n'est jamais effacee : elle est archivee (masquee, tout est conserve)
+    const tables = ['factures', 'wallet_transactions', 'clients', 'deals', 'charges', 'devis'];
+    const comptes = await Promise.all(tables.map(t => sb.from(t).select('id', { count: 'exact', head: true }).eq('tenant_id', tenantId).eq('company_id', id)));
+    const { count: nbTransferts } = await sb.from('intercompany_transfers').select('id', { count: 'exact', head: true }).or(`from_company_id.eq.${id},to_company_id.eq.${id}`);
+    const aDesDonnees = comptes.some(c => (c.count || 0) > 0) || (nbTransferts || 0) > 0;
+    if (aDesDonnees) {
+      const { error } = await sb.from('companies').update({ statut: 'archivée' }).eq('id', id).eq('tenant_id', tenantId);
+      if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+      return NextResponse.json({ success: true, archivee: true });
+    }
     const { error } = await sb.from('companies').delete().eq('id', id).eq('tenant_id', tenantId);
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ success: true, archivee: false });
+  }
+
+  if (action === 'restore_company') {
+    const { id } = body;
+    const { error } = await sb.from('companies').update({ statut: 'actif' }).eq('id', id).eq('tenant_id', tenantId);
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
     return NextResponse.json({ success: true });
   }
 
   if (action === 'intercompany_transfer') {
-    const { from_company_id, to_company_id, montant, devise, libelle } = body;
-    if (!(await companyAppartientAuTenant(from_company_id, tenantId)) || !(await companyAppartientAuTenant(to_company_id, tenantId))) {
-      return NextResponse.json({ error: 'Societe introuvable' }, { status: 404 });
+    const { from_company_id, to_company_id, libelle } = body;
+    const montant = Math.round(Number(body.montant) * 100) / 100;
+    if (!UUID_RE.test(String(from_company_id)) || !UUID_RE.test(String(to_company_id))) return NextResponse.json({ error: 'Sociétés invalides' }, { status: 400 });
+    if (from_company_id === to_company_id) return NextResponse.json({ error: 'Même société source et destination' }, { status: 400 });
+    if (!(montant > 0)) return NextResponse.json({ error: 'Montant invalide' }, { status: 400 });
+    const { data: deux } = await sb.from('companies').select('id,nom,devise,statut').eq('tenant_id', tenantId).in('id', [from_company_id, to_company_id]);
+    const source = ((deux || []) as Societe[]).find(c => c.id === from_company_id);
+    const cible = ((deux || []) as Societe[]).find(c => c.id === to_company_id);
+    if (!source || !cible) return NextResponse.json({ error: 'Societe introuvable' }, { status: 404 });
+    if (source.statut === 'archivée' || cible.statut === 'archivée') return NextResponse.json({ error: 'Société archivée' }, { status: 400 });
+    // Le montant est saisi dans la devise de la societe source ; la cible le recoit converti
+    const deviseSource = source.devise || 'EUR';
+    const deviseCible = cible.devise || 'EUR';
+    const disponible = await calculerSolde(sb, tenantId, from_company_id);
+    if (montant > disponible) {
+      return NextResponse.json({ error: `Solde insuffisant chez ${source.nom} : ${disponible.toFixed(2)} ${deviseSource} disponibles` }, { status: 400 });
     }
-    const { error } = await sb.from('intercompany_transfers').insert({ from_company_id, to_company_id, montant: Number(montant), devise: devise || 'EUR', libelle, statut: 'effectué' });
-    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-    return NextResponse.json({ success: true });
+    const { taux } = await tauxDuJour();
+    const montantCible = deviseSource === deviseCible ? montant : convertir(montant, deviseSource, deviseCible, taux);
+    const { data: transfert, error } = await sb.from('intercompany_transfers').insert({
+      from_company_id, to_company_id, montant, devise: deviseSource,
+      libelle: typeof libelle === 'string' ? libelle.slice(0, 200) : null, statut: 'effectué',
+    }).select().single();
+    if (error || !transfert) return NextResponse.json({ error: error?.message || 'Transfert non enregistré' }, { status: 500 });
+    const ref = `INTERCO-${transfert.id}`;
+    const motif = (typeof libelle === 'string' && libelle.trim()) ? ` — ${libelle.trim().slice(0, 120)}` : '';
+    const { error: errTx } = await sb.from('wallet_transactions').insert([
+      { type: 'transfert_sortant', libelle: `Transfert vers ${cible.nom}${motif}`, montant, devise: deviseSource, methode: 'interne', statut: 'confirmé', ref, destinataire_nom: cible.nom, tenant_id: tenantId, company_id: from_company_id },
+      { type: 'transfert_entrant', libelle: `Transfert reçu de ${source.nom}${motif}`, montant: montantCible, devise: deviseCible, methode: 'interne', statut: 'confirmé', ref, destinataire_nom: cible.nom, tenant_id: tenantId, company_id: to_company_id },
+    ]);
+    if (errTx) {
+      // Sans les deux mouvements, le transfert n'existe pas : on l'annule
+      await sb.from('intercompany_transfers').delete().eq('id', transfert.id);
+      return NextResponse.json({ error: errTx.message }, { status: 500 });
+    }
+    return NextResponse.json({ success: true, transfert, montant_recu: montantCible, devise_recue: deviseCible });
   }
 
   if (action === 'set_access') {

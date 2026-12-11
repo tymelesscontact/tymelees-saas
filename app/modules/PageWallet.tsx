@@ -331,7 +331,7 @@ const PageWallet=({plan,showToast,profil,activeCompany,METHODES_PAY,Convertisseu
         <tbody>{histo.map((h,i)=><tr key={i}>
           <Td style={{color:C.muted,fontSize:10}}>{h.date}</Td>
           <Td style={{fontWeight:600}}>{h.libelle}</Td>
-          <Td style={{color:h.type==="entree"?C.green:C.red,fontWeight:700}}>{h.type==="entree"?"+":"-"}{fmt(h.montant,h.devise)}</Td>
+          <Td style={{color:["entree","transfert_entrant"].includes(h.type)?C.green:C.red,fontWeight:700}}>{["entree","transfert_entrant"].includes(h.type)?"+":"-"}{fmt(h.montant,h.devise)}</Td>
           <Td><Pill color={C.blue}>{h.methode}</Pill></Td>
           <Td><St s={h.statut}/></Td>
           <Td style={{color:C.gold}}>{h.com>0?`−${fmt(h.com,h.devise)}`:"—"}</Td>
