@@ -2,7 +2,7 @@
 import { useState, useEffect } from "react";
 import { C, fmt, Card, CT, Btn, BtnGhost, TH, Td, STitle, Pill, Inp, Sel, DEVISES } from "../lib/ui";
 
-const PageMultiSocietes=({plan,showToast,UpgradeWall})=>{
+const PageMultiSocietes=({plan,planReel,showToast,UpgradeWall})=>{
   const[onglet,setOnglet]=useState("consolidee");
   const[companies,setCompanies]=useState([]);
   const[consolidee,setConsolidee]=useState([]);
@@ -18,6 +18,7 @@ const PageMultiSocietes=({plan,showToast,UpgradeWall})=>{
   const[detail,setDetail]=useState(null);
   const[seuils,setSeuils]=useState({critique:2000,bas:5000});
   const[infoTaux,setInfoTaux]=useState(null);
+  const[quota,setQuota]=useState(null);
 
   const load=async()=>{
     setLoading(true);
@@ -29,6 +30,7 @@ const PageMultiSocietes=({plan,showToast,UpgradeWall})=>{
       ]);
       const [list,consol,trans]=await Promise.all([listRes.json(),consolRes.json(),transfersRes.json()]);
       setCompanies(list.companies||[]);
+      setQuota(list.quota===undefined?null:list.quota);
       setConsolidee(consol.consolidee||[]);
       setTotaux(consol.totaux||null);
       if(consol.seuils)setSeuils(consol.seuils);
@@ -40,8 +42,15 @@ const PageMultiSocietes=({plan,showToast,UpgradeWall})=>{
 
   useEffect(()=>{load();},[devise]);
 
-  const MULTI_PLANS=["multi_societes","multi_pro","multi_societes_pro","holding","enterprise","owner"];
-  if(!MULTI_PLANS.includes(plan))return <div style={{padding:20}}><UpgradeWall page="Multi-Sociétés" plan={plan}/></div>;
+  // Reserve aux 3 forfaits Multi-Societes (pendant l'essai, planReel = le forfait choisi)
+  const MULTI_PLANS=["multi_societes","multi_pro","multi_societes_pro","holding","owner"];
+  if(!MULTI_PLANS.includes(plan)&&!MULTI_PLANS.includes(planReel))return <div style={{padding:20}}><UpgradeWall page="multi_societes" plan={planReel||plan}/></div>;
+  const nbActives=companies.filter(c=>c.statut!=="archivée").length;
+  const limiteAtteinte=typeof quota==="number"&&nbActives>=quota;
+  const ouvrirAjout=()=>{
+    if(limiteAtteinte)return showToast(`⚠️ Votre forfait permet ${quota} sociétés actives. Archivez-en une ou passez au forfait supérieur.`);
+    setShowAddForm(true);
+  };
 
   const ajouterSociete=async()=>{
     if(!newCompany.nom)return showToast("⚠️ Nom requis");
@@ -109,11 +118,12 @@ const PageMultiSocietes=({plan,showToast,UpgradeWall})=>{
       <div>
         <div style={{fontSize:18,fontWeight:700,color:C.text,fontFamily:"Georgia,serif"}}>🏢 Multi-Sociétés</div>
         <div style={{fontSize:11,color:C.muted}}>Vue consolidée · Gestion multi-entités · Transferts · Alertes croisées</div>
+        {!loading&&<div style={{fontSize:10,color:limiteAtteinte?C.orange:C.muted,marginTop:2}}>🏢 {nbActives} société{nbActives>1?"s":""} active{nbActives>1?"s":""}{typeof quota==="number"?` sur ${quota} incluses dans votre forfait`:" · nombre illimité"}</div>}
         {infoTaux&&<div style={{fontSize:10,color:C.muted,marginTop:2}}>{infoTaux.source==="jour"?"💱 Taux de change du jour"+(infoTaux.date?" ("+new Date(infoTaux.date).toLocaleDateString("fr")+")":""):"💱 Taux de change de secours (service du jour indisponible)"}</div>}
       </div>
       <div style={{display:"flex",gap:8}}>
         <Sel value={devise} onChange={e=>setDevise(e.target.value)}>{DEVISES.map(d=><option key={d.code} value={d.code}>{d.flag} {d.code}</option>)}</Sel>
-        <Btn onClick={()=>setShowAddForm(true)} style={{fontSize:11}}>+ Ajouter une autre société</Btn>
+        <Btn onClick={ouvrirAjout} style={{fontSize:11}}>+ Ajouter une autre société</Btn>
       </div>
     </div>
 
@@ -208,7 +218,7 @@ const PageMultiSocietes=({plan,showToast,UpgradeWall})=>{
         <div style={{fontSize:32,marginBottom:8}}>🏢</div>
         <div style={{fontSize:13,fontWeight:700,marginBottom:6}}>Aucune société encore</div>
         <div style={{fontSize:11,color:C.muted,marginBottom:14}}>Ajoutez votre première société pour voir la vue consolidée.</div>
-        <Btn onClick={()=>setShowAddForm(true)}>+ Ajouter une autre société</Btn>
+        <Btn onClick={ouvrirAjout}>+ Ajouter une autre société</Btn>
       </Card>:<div>
         {/* Graphique comparatif */}
         <Card style={{marginBottom:12}}>
@@ -251,7 +261,7 @@ const PageMultiSocietes=({plan,showToast,UpgradeWall})=>{
     {/* ── MES SOCIÉTÉS ── */}
     {!loading&&onglet==="societes"&&<div>
       <div style={{display:"flex",justifyContent:"flex-end",marginBottom:10}}>
-        <Btn onClick={()=>setShowAddForm(true)} style={{fontSize:11}}>+ Ajouter une autre société</Btn>
+        <Btn onClick={ouvrirAjout} style={{fontSize:11}}>+ Ajouter une autre société</Btn>
       </div>
       {companies.length===0?<Card style={{textAlign:"center",padding:30}}>
         <div style={{fontSize:11,color:C.muted}}>Aucune société. Ajoutez-en une pour commencer.</div>

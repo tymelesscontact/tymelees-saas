@@ -40,7 +40,15 @@ const MODULE_PREVIEWS: Record<string, { icon: string; desc: string; features: st
   fournisseurs:{icon:"⊞",desc:"Fournisseurs",features:["Carnet fournisseurs","IBAN & délais","Chat fournisseur","Commandes"]},
   cartes:{icon:"◈",desc:"Cartes Virtuelles",features:["Cartes par collaborateur","Budgets projet","Approbations","Analyse IA dépenses"]},
   notefrais:{icon:"🧾",desc:"Notes de Frais",features:["Scan ticket (OCR)","Workflow validation","Écriture Wallet auto","Export FEC"]},
+  multi_societes:{icon:"🏢",desc:"Multi-Sociétés",features:["Vue consolidée du groupe","Transferts entre sociétés","Multi-devises au taux du jour","Alertes croisées"]},
 };
+
+// Les 3 forfaits Multi-Societes (memes prix et paliers que /pricing et /api/create-checkout)
+const OFFRES_MULTI = [
+  { plan: "multi_societes", nom: "MULTI-SOCIÉTÉS", prix: 499, color: "#4B7BFF", features: ["Jusqu'à 5 sociétés", "Vue consolidée", "Multi-devises", "Transferts entre sociétés"] },
+  { plan: "multi_societes_pro", nom: "MULTI-SOCIÉTÉS PRO", prix: 799, color: "#FF8C3A", features: ["Jusqu'à 10 sociétés", "Rapports consolidés", "Analytique multi-entités", "Onboarding personnalisé"] },
+  { plan: "holding", nom: "HOLDING", prix: 1200, color: "#C9A84C", features: ["Sociétés illimitées", "Vue holding complète", "Intercompany", "Support 24h"] },
+];
 
 const PLAN_FEATURES: Record<string, string[]> = {
   business: ["CRM · Devis · Facturation", "Équipe & RH · Planning", "Analytique · Trésorerie", "Prospection · Clients", "Stock · Services · Deals"],
@@ -76,13 +84,18 @@ export default function UpgradeWall({ page, plan }: Props) {
     try {
       const res = await fetch("/api/create-checkout", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corps) });
       const data = await res.json();
-      if (data.url) { window.location.href = data.url; return; }
+      if (data.url) { window.location.assign(data.url); return; }
       setChargement(null);
       alert(data.error || "Erreur lors de la création du paiement");
     } catch { setChargement(null); alert("Erreur de connexion"); }
   };
 
-  const nbCartes = (montrerAlaCarte ? 1 : 0) + (montrerBusiness ? 1 : 0) + (montrerEnterprise ? 1 : 0);
+  // Multi-Societes : on propose les forfaits Multi superieurs au forfait actuel, jamais Business/Enterprise
+  const estMulti = page === "multi_societes";
+  const rangMulti = OFFRES_MULTI.findIndex(o => o.plan === planEffectif || (planEffectif === "multi_pro" && o.plan === "multi_societes_pro"));
+  const offresMulti = estMulti ? OFFRES_MULTI.slice(rangMulti + 1) : [];
+
+  const nbCartes = estMulti ? offresMulti.length : (montrerAlaCarte ? 1 : 0) + (montrerBusiness ? 1 : 0) + (montrerEnterprise ? 1 : 0);
   const btnStyle = (color: string, texte: string): React.CSSProperties => ({
     background: `linear-gradient(135deg,${color},#a07c45)`, color: color === C.purple ? "#fff" : "#000",
     border: "none", borderRadius: 8, padding: "10px 0", cursor: "pointer", fontWeight: 700, fontSize: 13,
@@ -109,7 +122,21 @@ export default function UpgradeWall({ page, plan }: Props) {
       </div>
     </div>
 
-    {nbCartes > 0 && <div style={{ display: "grid", gridTemplateColumns: `repeat(${nbCartes},1fr)`, gap: 12, marginBottom: 16 }}>
+    {estMulti && offresMulti.length > 0 && <div style={{ display: "grid", gridTemplateColumns: `repeat(${offresMulti.length},1fr)`, gap: 12, marginBottom: 16 }}>
+      {offresMulti.map((o, idx) => <div key={o.plan} style={{ background: C.card, border: `2px solid ${o.color}66`, borderRadius: 16, padding: 20, textAlign: "center" }}>
+        <div style={{ fontSize: 11, color: o.color, fontWeight: 700, letterSpacing: "0.1em", marginBottom: 8 }}>{o.nom}{idx === 0 && rangMulti < 0 ? " · ⭐" : ""}</div>
+        <div style={{ fontSize: 32, fontWeight: 700, color: o.color, marginBottom: 2 }}>{o.prix.toLocaleString("fr-FR")}€</div>
+        <div style={{ fontSize: 11, color: C.muted, marginBottom: 16 }}>/mois</div>
+        <div style={{ display: "flex", flexDirection: "column", gap: 4, marginBottom: 12, textAlign: "left" }}>
+          {o.features.map((f, i) => <div key={i} style={{ fontSize: 11, color: C.muted }}><span style={{ color: o.color }}>✓</span> {f}</div>)}
+        </div>
+        <button onClick={() => lancerPaiement({ plan: o.plan, email: infoTenant.email || "", societe: infoTenant.societe || "" }, o.plan)} disabled={!!chargement} style={btnStyle(o.color, "")}>
+          {chargement === o.plan ? "Redirection…" : `Passer à ${PLAN_LABELS[o.plan] || o.nom}`}
+        </button>
+      </div>)}
+    </div>}
+
+    {!estMulti && nbCartes > 0 && <div style={{ display: "grid", gridTemplateColumns: `repeat(${nbCartes},1fr)`, gap: 12, marginBottom: 16 }}>
       {montrerAlaCarte && <div style={{ background: C.card, border: `2px solid ${C.gold}66`, borderRadius: 16, padding: 20, textAlign: "center" }}>
         <div style={{ fontSize: 11, color: C.gold, fontWeight: 700, letterSpacing: "0.1em", marginBottom: 8 }}>MODULE SEUL</div>
         <div style={{ fontSize: 32, fontWeight: 700, color: C.gold, marginBottom: 2 }}>{modulePrice}€</div>

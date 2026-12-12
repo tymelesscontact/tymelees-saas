@@ -56,7 +56,7 @@ export const PAGE_ACCESS: Record<string, string[]> = {
   // Club d'affaires — option séparée ou inclus Enterprise
   club_affaires:  ["enterprise","club_affaires","owner"],
   // Multi-Sociétés — plans multi uniquement
-  multi_societes: ["multi_societes","multi_pro","multi_societes_pro","holding","enterprise","white_label_starter","white_label_business","white_label_enterprise","owner"],
+  multi_societes: ["multi_societes","multi_pro","multi_societes_pro","holding","white_label_starter","white_label_business","white_label_enterprise","owner"],
   fournisseurs:   ["business","enterprise","multi_societes","multi_societes_pro","holding","white_label_starter","white_label_business","white_label_enterprise","owner"],
   signature:      ["business","enterprise","owner"],
   formation:      ["business","enterprise","owner"],

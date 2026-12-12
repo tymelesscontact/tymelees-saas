@@ -103,7 +103,8 @@ export const PAGE_ACCESS: Record<string, string[]> = {
   // interne) n'a volontairement pas d'entree : ouvert a tous les forfaits (decision 26/10).
   conversations_whatsapp: ["enterprise", "owner"],
   club_affaires: ["enterprise", "club_affaires", "owner"],
-  multi_societes: ["multi_societes", "multi_societes_pro", "holding", "enterprise", "owner"],
+  // Multi-Societes : reserve aux 3 forfaits Multi (Enterprise ne l'inclut pas, decision 13/12/2026)
+  multi_societes: ["multi_societes", "multi_societes_pro", "multi_pro", "holding", "owner"],
   signature: ["business", "enterprise", "owner"],
   formation: ["business", "enterprise", "owner"],
   deploiement: ["enterprise", "owner"],
@@ -123,6 +124,20 @@ export const MODULE_PRICES: Record<string, number> = {
   stock: 14, services: 14, notifications: 9, signature: 19,
   formation: 14, deploiement: 49, api: 29, investissement: 24,
   fournisseurs: 14,
+}
+
+// Nombre maximum de societes actives (non archivees) par forfait Multi-Societes,
+// tel qu'annonce sur /pricing. null = illimite.
+export const QUOTA_SOCIETES: Record<string, number | null> = {
+  multi_societes: 5,
+  multi_societes_pro: 10,
+  multi_pro: 10,
+  holding: null,
+  owner: null,
+}
+
+export function quotaSocietes(plan: string): number | null {
+  return plan in QUOTA_SOCIETES ? QUOTA_SOCIETES[plan] : 0
 }
 
 // modulesActifs = modules achetés à la carte par ce tenant (table modules_actifs).

@@ -132,6 +132,7 @@ const IbanMondial=({showToast})=>{
 export default function Xyra() {
   const[page,setPage]=useState("accueil");
   const[plan,setPlan]=useState("starter");
+  const[planReel,setPlanReel]=useState("starter"); // forfait souscrit (pendant l'essai, plan = "enterprise")
   const[tenantStatut,setTenantStatut]=useState(null);
   const[tenantInfo,setTenantInfo]=useState(null);
   const[essaiExpire,setEssaiExpire]=useState(false);
@@ -142,6 +143,7 @@ export default function Xyra() {
       setTenantInfo(d);
       if(Array.isArray(d.modules_actifs))setModulesActifs(d.modules_actifs);
       if(d.statut)setTenantStatut(d.statut);
+      if(d.plan)setPlanReel(normaliserPlan(d.plan));
       const trialFini=d.trial_ends_at&&new Date(d.trial_ends_at).getTime()<Date.now();
       if(d.statut==="essai"&&trialFini){
         setEssaiExpire(true);
@@ -352,7 +354,7 @@ export default function Xyra() {
     revendeur:<PageRevendeurModule plan={plan} modulesActifs={modulesActifs} showToast={showToast} UpgradeWall={UpgradeWall}/>,
     partenaires:<PagePartenairesModule plan={plan} modulesActifs={modulesActifs} showToast={showToast} setPage={setPage} UpgradeWall={UpgradeWall} activeCompany={activeCompany} Chat={Chat}/>,
     club_affaires:<PageClubAffairesModule plan={plan} modulesActifs={modulesActifs} showToast={showToast} UpgradeWall={UpgradeWall} setPage={setPage}/>,
-    multi_societes:<PageMultiSocietesModule plan={plan} modulesActifs={modulesActifs} showToast={showToast} UpgradeWall={UpgradeWall}/>,
+    multi_societes:<PageMultiSocietesModule plan={plan} planReel={planReel} modulesActifs={modulesActifs} showToast={showToast} UpgradeWall={UpgradeWall}/>,
     annuaire:<PageAnnuaireModule plan={plan} modulesActifs={modulesActifs} showToast={showToast} UpgradeWall={UpgradeWall} activeCompany={activeCompany} setPage={setPage}/>,
     evenements:<PageEvenementsModule plan={plan} modulesActifs={modulesActifs} showToast={showToast} UpgradeWall={UpgradeWall} activeCompany={activeCompany}/>,
     scoring:<PageScoringModule plan={plan} modulesActifs={modulesActifs} showToast={showToast} profil={profil} UpgradeWall={UpgradeWall} activeCompany={activeCompany}/>,

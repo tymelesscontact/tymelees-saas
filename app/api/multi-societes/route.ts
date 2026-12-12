@@ -5,6 +5,7 @@ import { chargesFixesMensuelles } from '../../lib/coutEquipe';
 import { tauxDuJour, convertir } from '../../lib/tauxChange';
 import { createClient } from '@supabase/supabase-js';
 import { getTenantIdFromRequest, verifierAccesModule } from '../../lib/supabaseServer';
+import { quotaSocietes, PLAN_LABELS } from '../../lib/plans';
 
 // Service role : le tenant_id est verifie et impose dans chaque requete de
 // ce fichier -- la cle anonyme ne marchait pas ici car ce client n'attache
@@ -27,6 +28,16 @@ async function companyAppartientAuTenant(companyId: string, tenantId: string): P
   return !!data;
 }
 
+// Limite de societes actives du forfait (archivees non comptees). Renvoie le message si atteinte.
+async function limiteAtteinte(tenantId: string, plan: string): Promise<string | null> {
+  const max = quotaSocietes(plan);
+  if (max === null) return null;
+  const { data } = await sb.from('companies').select('statut').eq('tenant_id', tenantId);
+  const actives = (data || []).filter((c: { statut: string | null }) => c.statut !== 'archivée').length;
+  if (actives < max) return null;
+  return `Votre forfait ${PLAN_LABELS[plan] || plan} permet ${max} société${max > 1 ? 's' : ''} active${max > 1 ? 's' : ''}. Archivez-en une ou passez au forfait supérieur.`;
+}
+
 // GET — liste des sociétés + données consolidées
 export async function GET(req: NextRequest) {
   const acces = await verifierAccesModule(req, "multi_societes");
@@ -41,7 +52,7 @@ export async function GET(req: NextRequest) {
 
   if (action === 'list') {
     const { data: companies } = await sb.from('companies').select('*').eq('tenant_id', tenantId).order('created_at');
-    return NextResponse.json({ companies: companies || [] });
+    return NextResponse.json({ companies: companies || [], quota: quotaSocietes(acces.plan), plan: acces.plan });
   }
 
   if (action === 'consolidee') {
@@ -130,6 +141,9 @@ export async function POST(req: NextRequest) {
 
   if (action === 'create_company') {
     const { nom, pays, metier, devise, couleur, siret } = body;
+    if (typeof nom !== 'string' || !nom.trim()) return NextResponse.json({ error: 'Nom requis' }, { status: 400 });
+    const limite = await limiteAtteinte(tenantId, acces.plan);
+    if (limite) return NextResponse.json({ error: limite, code: 'quota_societes' }, { status: 403 });
     const authHeader = req.headers.get('authorization') || '';
     const token = authHeader.replace('Bearer ', '');
     const { data: { user: authUser } } = await sb.auth.getUser(token);
@@ -165,6 +179,8 @@ export async function POST(req: NextRequest) {
 
   if (action === 'restore_company') {
     const { id } = body;
+    const limite = await limiteAtteinte(tenantId, acces.plan);
+    if (limite) return NextResponse.json({ error: limite, code: 'quota_societes' }, { status: 403 });
     const { error } = await sb.from('companies').update({ statut: 'actif' }).eq('id', id).eq('tenant_id', tenantId);
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
     return NextResponse.json({ success: true });

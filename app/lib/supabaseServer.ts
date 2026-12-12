@@ -93,7 +93,8 @@ export async function verifierAccesModule(req: NextRequest, page: string | strin
   } catch { /* non bloquant */ }
 
   const pages = Array.isArray(page) ? page : [page]
-  const autorise = pages.some(p => hasAccess(planAcces, p, modulesActifs))
+  // Pendant l'essai : tout ce qu'ouvre Enterprise + ce qu'ouvre le vrai forfait (ex. Multi-Societes)
+  const autorise = pages.some(p => hasAccess(planAcces, p, modulesActifs) || hasAccess(plan, p, modulesActifs))
   if (!autorise) {
     return { ok: false as const, reponse: NextResponse.json({ error: "Ce module n'est pas inclus dans votre forfait" }, { status: 403 }) }
   }
