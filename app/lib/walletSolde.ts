@@ -19,6 +19,9 @@ export async function calculerSolde(sbClient: any, tenantId: string, companyId: 
       .order('created_at', { ascending: true }).order('id', { ascending: true })
       .range(page * TAILLE, page * TAILLE + TAILLE - 1);
     if (companyId) q = q.eq('company_id', companyId);
+    // Vue globale (toutes societes) : un transfert interne ne change pas l'argent du groupe,
+    // et ses deux lignes peuvent etre dans deux devises differentes -> on les ignore
+    else q = q.not('type', 'in', '(transfert_entrant,transfert_sortant)');
     const { data, error } = await q;
     if (error) throw new Error(error.message);
     solde += sommeSolde(data || []);

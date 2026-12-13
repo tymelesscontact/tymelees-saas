@@ -61,6 +61,9 @@ export function journalCompta(wallet: TxCompta[], factures: FactureCompta[], not
       // Le paiement d'une facture est deja compte par la facture (en HT).
       if (!estFacture) lignes.push({ date, libelle: String(t.libelle || 'Encaissement'), montant: n(t.montant), type: 'recette' });
       if (n(t.commission) > 0) lignes.push({ date, libelle: `Commission Xyra — ${t.libelle || ''}`.trim(), montant: n(t.commission), type: 'depense' });
+    } else if (t.type === 'transfert_entrant' || t.type === 'transfert_sortant') {
+      // Transfert entre societes du groupe : mouvement de tresorerie, ni recette ni depense
+      continue;
     } else if (STATUTS_SORTIE_PAYEE.includes(String(t.statut))) {
       lignes.push({ date, libelle: String(t.libelle || t.destinataire_nom || t.type || 'Paiement'), montant: n(t.montant), type: 'depense' });
     }
@@ -92,6 +95,7 @@ const COMPTES_SORTIE: Record<string, [string, string]> = {
   commission: ['622200', 'Commissions et courtages'],
   fournisseur: ['604000', 'Achats de prestations de services'],
   remboursement: ['709000', 'Rabais remises ristournes accordes'],
+  transfert_sortant: ['451000', 'Groupe - comptes courants'],
 };
 
 function codeClient(nom: string) {
@@ -147,6 +151,15 @@ function ecrituresFEC(wallet: TxCompta[], factures: FactureCompta[], notes: Note
   // Banque : paiements sortants executes.
   for (const t of wallet) {
     if (t.type === 'entree' || !STATUTS_SORTIE_PAYEE.includes(String(t.statut))) continue;
+    if (t.type === 'transfert_entrant') {
+      // Argent recu d'une societe du groupe : banque au debit, compte courant groupe au credit
+      const mt = n(t.montant);
+      ecritures.push({ journal: 'BQ', libJournal: JOURNAUX.BQ, date: new Date(t.created_at || 0), piece: String(t.ref || 'INTERCO').slice(0, 30), libelle: String(t.libelle || 'Transfert groupe recu'), lignes: [
+        { compte: '512000', libCompte: 'Banque', debit: mt, credit: 0 },
+        { compte: '451000', libCompte: 'Groupe - comptes courants', debit: 0, credit: mt },
+      ] });
+      continue;
+    }
     const [compte, libCompte] = COMPTES_SORTIE[String(t.type)] || ['628000', 'Charges diverses'];
     const m = n(t.montant);
     ecritures.push({ journal: 'BQ', libJournal: JOURNAUX.BQ, date: new Date(t.created_at || 0), piece: String(t.ref || t.type || 'PAI').slice(0, 30), libelle: String(t.libelle || t.destinataire_nom || t.type || 'Paiement'), lignes: [

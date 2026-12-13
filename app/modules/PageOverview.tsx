@@ -44,9 +44,9 @@ const PageOverview=({plan, modulesActifs,profil,setPage,showToast,UpgradeWall,ac
       const caTotal=totalCA(wallet,factures);
 
       // Solde wallet
-      const solde=(walletRes.solde||walletRes.balance)||
+      const solde=walletRes.solde??walletRes.balance??(
         wallet.filter(t=>t.type==="entree"&&t.statut==="confirmé").reduce((a,t)=>a+Number(t.montant||0),0)-
-        wallet.filter(t=>t.type!=="entree"&&t.statut==="viré").reduce((a,t)=>a+Number(t.montant||0),0);
+        wallet.filter(t=>t.type!=="entree"&&t.statut==="viré").reduce((a,t)=>a+Number(t.montant||0),0));
 
       // Commissions dues
       const commissionsDues=wallet.filter(t=>t.type==="commission"&&t.statut==="à_virer").reduce((a,t)=>a+Number(t.montant||0),0);

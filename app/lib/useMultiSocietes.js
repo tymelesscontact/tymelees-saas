@@ -25,35 +25,28 @@ export function useMultiSocietes() {
   }, []);
 
   useEffect(() => {
+    // Societes du compte Xyra actif (cote serveur : session + forfait verifies), et non plus
+    // "celles que j'ai creees" : une societe creee par un membre de l'equipe apparait aussi,
+    // et celles d'un autre compte Xyra n'apparaissent plus.
     const loadCompanies = async () => {
       try {
-        const { createClient } = await import("@supabase/supabase-js");
-        const sbc = createClient(
-          process.env.NEXT_PUBLIC_SUPABASE_URL,
-          process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
-        );
-        // Securite: on ne fait JAMAIS confiance a un identifiant transmis de l'exterieur.
-        // On verifie ici la vraie session directement aupres de Supabase.
-        const { data: { user } } = await sbc.auth.getUser();
-        if (!user?.id) return;
-        const { data: companiesData } = await sbc
-          .from("companies")
-          .select("*")
-          .eq("owner_id", user.id)
-          .order("created_at");
-        if (companiesData?.length) {
-          setCompanies(companiesData);
-          const savedId = typeof window !== "undefined" ? window.localStorage.getItem("ty_active_company_id") : null;
-          if (savedId) {
-            const trouvee = companiesData.find(c => c.id === savedId);
-            if (trouvee) setActiveCompanyState(trouvee);
-          }
-        }
+        const res = await fetch("/api/multi-societes?action=list");
+        if (!res.ok) { setCompanies([]); return; } // forfait sans Multi-Societes, ou non connecte
+        const { companies: companiesData } = await res.json();
+        // Les societes archivees (Multi-Societes) disparaissent du selecteur
+        const actives = (companiesData || []).filter(c => c.statut !== "archivée");
+        setCompanies(actives);
+        const savedId = typeof window !== "undefined" ? window.localStorage.getItem("ty_active_company_id") : null;
+        const trouvee = savedId ? actives.find(c => c.id === savedId) : null;
+        setActiveCompanyState(trouvee || null);
       } catch (e) {
         console.error("useMultiSocietes:", e);
       }
     };
     loadCompanies();
+    // Mise a jour immediate quand une societe est creee, archivee ou reactivee (PageMultiSocietes)
+    window.addEventListener("xyra:societes-maj", loadCompanies);
+    return () => window.removeEventListener("xyra:societes-maj", loadCompanies);
   }, []);
 
   return { companies, setCompanies, activeCompany, setActiveCompany, vueGlobale, setVueGlobale };

@@ -132,6 +132,7 @@ const IbanMondial=({showToast})=>{
 export default function Xyra() {
   const[page,setPage]=useState("accueil");
   const[plan,setPlan]=useState("starter");
+  const[planReel,setPlanReel]=useState("starter"); // forfait souscrit (pendant l'essai, plan = "enterprise")
   const[tenantStatut,setTenantStatut]=useState(null);
   const[tenantInfo,setTenantInfo]=useState(null);
   const[essaiExpire,setEssaiExpire]=useState(false);
@@ -142,6 +143,7 @@ export default function Xyra() {
       setTenantInfo(d);
       if(Array.isArray(d.modules_actifs))setModulesActifs(d.modules_actifs);
       if(d.statut)setTenantStatut(d.statut);
+      if(d.plan)setPlanReel(normaliserPlan(d.plan));
       const trialFini=d.trial_ends_at&&new Date(d.trial_ends_at).getTime()<Date.now();
       if(d.statut==="essai"&&trialFini){
         setEssaiExpire(true);
@@ -177,6 +179,7 @@ export default function Xyra() {
   const[mesSocietes,setMesSocietes]=useState([]);
   const[societeActiveId,setSocieteActiveId]=useState(null);
   const[showAjoutSociete,setShowAjoutSociete]=useState(false);
+  const[listeSocietesOuverte,setListeSocietesOuverte]=useState(false);
   const[showAutreMetier,setShowAutreMetier]=useState(false);
   const[metierLibre,setMetierLibre]=useState("");
   const[genererLoading,setGenererLoading]=useState(false);
@@ -212,7 +215,7 @@ export default function Xyra() {
       const data=await res.json();
       if(data.tenants){
         setMesSocietes(data.tenants);
-        if(data.tenants.length>0&&!societeActiveId)setSocieteActiveId(data.tenants[0].id);
+        if(data.tenants.length>0)setSocieteActiveId(data.active_id&&data.tenants.some(t=>t.id===data.active_id)?data.active_id:data.tenants[0].id);
       }
     }catch(e){}
   };
@@ -222,7 +225,8 @@ export default function Xyra() {
       const res=await fetch("/api/changer-societe",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({tenant_id:id})});
       const data=await res.json();
       if(data.success){setSocieteActiveId(id);window.location.reload();}
-    }catch(e){}
+      else showToast("❌ "+(data.error||"Changement de société impossible"));
+    }catch(e){showToast("❌ Erreur de connexion");}
   };
   const ajouterSociete=async()=>{
     setErreurQuota("");
@@ -352,7 +356,7 @@ export default function Xyra() {
     revendeur:<PageRevendeurModule plan={plan} modulesActifs={modulesActifs} showToast={showToast} UpgradeWall={UpgradeWall}/>,
     partenaires:<PagePartenairesModule plan={plan} modulesActifs={modulesActifs} showToast={showToast} setPage={setPage} UpgradeWall={UpgradeWall} activeCompany={activeCompany} Chat={Chat}/>,
     club_affaires:<PageClubAffairesModule plan={plan} modulesActifs={modulesActifs} showToast={showToast} UpgradeWall={UpgradeWall} setPage={setPage}/>,
-    multi_societes:<PageMultiSocietesModule plan={plan} modulesActifs={modulesActifs} showToast={showToast} UpgradeWall={UpgradeWall}/>,
+    multi_societes:<PageMultiSocietesModule plan={plan} planReel={planReel} modulesActifs={modulesActifs} showToast={showToast} UpgradeWall={UpgradeWall}/>,
     annuaire:<PageAnnuaireModule plan={plan} modulesActifs={modulesActifs} showToast={showToast} UpgradeWall={UpgradeWall} activeCompany={activeCompany} setPage={setPage}/>,
     evenements:<PageEvenementsModule plan={plan} modulesActifs={modulesActifs} showToast={showToast} UpgradeWall={UpgradeWall} activeCompany={activeCompany}/>,
     scoring:<PageScoringModule plan={plan} modulesActifs={modulesActifs} showToast={showToast} profil={profil} UpgradeWall={UpgradeWall} activeCompany={activeCompany}/>,
@@ -397,9 +401,16 @@ export default function Xyra() {
           </select>
           <button onClick={()=>setShowAutreMetier(true)} style={{marginTop:4,width:"100%",background:"transparent",border:`1px dashed ${C.gold}44`,borderRadius:5,padding:"3px 6px",color:C.gold,fontSize:9,cursor:"pointer",fontFamily:"inherit"}}>Mon metier n'est pas liste</button>
           {mesSocietes.length>0&&<div style={{marginTop:8}}>
-            <select value={societeActiveId||""} onChange={e=>changerSociete(e.target.value)} style={{background:C.card2,border:`1px solid ${C.border}`,borderRadius:5,padding:"4px 6px",color:C.text,fontSize:10,width:"100%",fontFamily:"inherit"}}>
-              {mesSocietes.map(s=><option key={s.id} value={s.id}>🏢 {s.societe}</option>)}
-            </select>
+            {/* Liste integree (le menu natif du navigateur s'ouvrait decale) */}
+            <button onClick={()=>setListeSocietesOuverte(o=>!o)} style={{background:C.card2,border:`1px solid ${C.border}`,borderRadius:5,padding:"4px 6px",color:C.text,fontSize:10,width:"100%",fontFamily:"inherit",cursor:"pointer",display:"flex",justifyContent:"space-between",alignItems:"center",textAlign:"left"}}>
+              <span style={{overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>🏢 {(mesSocietes.find(s=>s.id===societeActiveId)||mesSocietes[0])?.societe}</span>
+              <span style={{color:"#9090B8"}}>{listeSocietesOuverte?"▴":"▾"}</span>
+            </button>
+            {listeSocietesOuverte&&<div style={{marginTop:2,background:C.card2,border:`1px solid ${C.border}`,borderRadius:5,overflow:"hidden"}}>
+              {mesSocietes.map(s=><div key={s.id} onClick={()=>{setListeSocietesOuverte(false);if(s.id!==societeActiveId)changerSociete(s.id);}} style={{padding:"5px 6px",fontSize:10,cursor:"pointer",color:s.id===societeActiveId?C.gold:C.text,background:s.id===societeActiveId?`${C.gold}15`:"transparent",display:"flex",gap:4}}>
+                <span>{s.id===societeActiveId?"✓":"🏢"}</span><span style={{overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{s.societe}</span>
+              </div>)}
+            </div>}
             {mesSocietes.length>1&&<div style={{fontSize:8,color:"#9090B8",marginTop:3}}>{mesSocietes.length} societes</div>}
             <button onClick={()=>setShowAjoutSociete(true)} style={{marginTop:4,width:"100%",background:"transparent",border:`1px dashed ${C.gold}44`,borderRadius:5,padding:"4px 6px",color:C.gold,fontSize:9,cursor:"pointer",fontFamily:"inherit"}}>+ Ajouter une societe</button>
           </div>}
@@ -419,7 +430,7 @@ export default function Xyra() {
             <div style={{fontSize:9,color:"#9090B8",letterSpacing:"0.2em",textTransform:"uppercase",padding:"10px 13px 3px",marginTop:gi>0?4:0,fontWeight:600}}>{grp.group}</div>
             {grp.items.map((item)=>{
               const active=page===item.id;
-              const locked=!hasAccess(plan,item.id)&&!modulesActifs.includes(item.id)&&!(item.id==="conversations_whatsapp"&&modulesActifs.includes("prospection"));
+              const locked=!hasAccess(plan,item.id)&&!hasAccess(planReel,item.id)&&!modulesActifs.includes(item.id)&&!(item.id==="conversations_whatsapp"&&modulesActifs.includes("prospection"));
               const badge=item.badge?badges[item.badge]:0;
               if(item.soon) return (
                 <button key={item.id} onClick={()=>setPage(item.id)} style={{display:"flex",alignItems:"center",gap:8,padding:"7px 13px",cursor:"pointer",color:"#5A5A7A",background:"transparent",border:"none",borderLeft:"2px solid transparent",width:"100%",textAlign:"left",fontFamily:"inherit",fontSize:12,opacity:0.6}}>
