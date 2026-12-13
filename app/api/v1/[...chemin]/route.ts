@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { calculerSolde } from '../../../lib/walletSolde';
-import { totalCA } from '../../../lib/chiffreAffaires';
+import { totalCA, deviseTx } from '../../../lib/chiffreAffaires';
+import { deviseFacture } from '../../../lib/pays';
+import { conversionPourDevises } from '../../../lib/tauxChange';
 import { hasAccess, normaliserPlan } from '../../../lib/plans';
 import { declencherWebhooks } from '../../../lib/webhooksSortants';
 
@@ -89,6 +91,13 @@ function portee(q: any, cle: Cle): any {
   return r;
 }
 
+/** Devise des montants renvoyes : celle de la societe si la cle y est limitee, sinon EUR (tout le compte). */
+async function deviseDeLaCle(companyId: string | null | undefined): Promise<string> {
+  if (!companyId) return 'EUR';
+  const { data } = await sb.from('companies').select('devise').eq('id', companyId).maybeSingle();
+  return String(data?.devise || 'EUR').toUpperCase();
+}
+
 async function traiterGET(chemin: string[], req: NextRequest, cle: Cle): Promise<NextResponse> {
   const [ressource, sous] = chemin;
   const limite = Math.min(Number(new URL(req.url).searchParams.get('limit')) || LIMITE_LISTE, LIMITE_LISTE);
@@ -116,25 +125,29 @@ async function traiterGET(chemin: string[], req: NextRequest, cle: Cle): Promise
   }
   if (ressource === 'wallet' && sous === 'solde') {
     const solde = await calculerSolde(sb, cle.tenant_id, cle.company_id);
-    return NextResponse.json({ data: { solde: Math.round(solde * 100) / 100, devise: 'EUR' } });
+    // Cle limitee a une societe : solde dans la devise de cette societe ; sinon tout le compte, en euros
+    return NextResponse.json({ data: { solde: Math.round(solde * 100) / 100, devise: await deviseDeLaCle(cle.company_id) } });
   }
   if (ressource === 'analytique' && !sous) {
     const [{ data: wallet }, { data: factures }] = await Promise.all([
-      portee(sb.from('wallet_transactions').select('type,statut,montant,methode,libelle,ref,created_at'), cle).limit(5000),
-      portee(sb.from('factures').select('numero,statut,montant_ttc,date_emission,created_at,type_document'), cle).limit(5000),
+      portee(sb.from('wallet_transactions').select('type,statut,montant,methode,libelle,ref,created_at,devise'), cle).limit(5000),
+      portee(sb.from('factures').select('numero,statut,montant_ttc,date_emission,created_at,type_document,tenant_snapshot'), cle).limit(5000),
     ]);
     const w = wallet || [];
     const f = (factures || []).filter((x: { type_document?: string | null }) => x.type_document !== 'avoir');
+    // Meme devise que le solde : chaque encaissement converti depuis sa propre devise
+    const devise = await deviseDeLaCle(cle.company_id);
+    const cible = { vers: devise, conv: await conversionPourDevises([...w.map((t: { devise?: string | null }) => deviseTx(t)), ...f.map((x: { tenant_snapshot?: { devise?: string | null } | null }) => deviseFacture(x))], devise) };
     const maintenant = new Date();
     const debutMois = new Date(maintenant.getFullYear(), maintenant.getMonth(), 1);
     const debutAnnee = new Date(maintenant.getFullYear(), 0, 1);
     return NextResponse.json({
       data: {
-        ca_mois: Math.round(totalCA(w, f, debutMois, maintenant) * 100) / 100,
-        ca_annee: Math.round(totalCA(w, f, debutAnnee, maintenant) * 100) / 100,
-        ca_total: Math.round(totalCA(w, f) * 100) / 100,
+        ca_mois: Math.round(totalCA(w, f, debutMois, maintenant, cible) * 100) / 100,
+        ca_annee: Math.round(totalCA(w, f, debutAnnee, maintenant, cible) * 100) / 100,
+        ca_total: Math.round(totalCA(w, f, undefined, undefined, cible) * 100) / 100,
         factures_en_attente: f.filter((x: { statut?: string | null }) => ['émise', 'en_retard'].includes(String(x.statut))).length,
-        devise: 'EUR',
+        devise,
       },
     });
   }

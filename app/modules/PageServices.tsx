@@ -1,6 +1,6 @@
 "use client";
 import { useState, useEffect, useRef } from "react";
-import { C, fmt, Card, CT, Btn, BtnGhost, TH, Td, KPI, STitle, Pill, Inp, Sel, SM } from "../lib/ui";
+import { C, fmt, Card, CT, Btn, BtnGhost, TH, Td, KPI, STitle, Pill, Inp, Sel, SM, conv } from "../lib/ui";
 import { hasAccess } from "../lib/plans";
 const PageServices=({plan, modulesActifs,showToast,profil,UpgradeWall,activeCompany})=>{
   const[services,setServices]=useState([]);
@@ -130,12 +130,14 @@ const PageServices=({plan, modulesActifs,showToast,profil,UpgradeWall,activeComp
     catch(e){showToast("❌ Erreur");}
   };
   const marge=(s)=>s.prix_standard>0?Math.round((s.prix_standard-(s.cout_reel||0))/s.prix_standard*100):0;
+  // CA affiche en euros : chaque devis converti depuis sa devise (inchange s'il est deja en euros)
+  const devisEnEur=(d)=>{const m=Number(d.montant)||0,dv=String(d.devise||"EUR").toUpperCase();return dv==="EUR"?m:conv(m,dv,"EUR");};
   const statsParService=(id)=>{
     const ventes=devisStats.filter(d=>d.service_id===id);
-    return {nb:ventes.length,ca:ventes.reduce((a,d)=>a+(Number(d.montant)||0),0)};
+    return {nb:ventes.length,ca:ventes.reduce((a,d)=>a+devisEnEur(d),0)};
   };
   if(!hasAccess(plan,"services",modulesActifs))return <div style={{padding:20}}><UpgradeWall page="services" plan={plan}/></div>;
-  const totalCA=devisStats.reduce((a,d)=>a+(Number(d.montant)||0),0);
+  const totalCA=devisStats.reduce((a,d)=>a+devisEnEur(d),0);
   const margeMoyenne=services.length>0?Math.round(services.reduce((a,s)=>a+marge(s),0)/services.length):0;
   return <div style={{padding:20}}>
     <div style={{display:"flex",gap:8,marginBottom:16,borderBottom:"1px solid #1E1E36",paddingBottom:2}}>

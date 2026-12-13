@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { totalCA } from '../../lib/chiffreAffaires';
+import { totalCA, deviseTx } from '../../lib/chiffreAffaires';
 import { calculerSolde } from '../../lib/walletSolde';
 import { chargesFixesMensuelles, coutEmployeurMembre } from '../../lib/coutEquipe';
 import { tauxDuJour, convertir } from '../../lib/tauxChange';
@@ -8,7 +8,7 @@ import { getTenantIdFromRequest, verifierAccesModule, droitsSocietesDeLaRequete 
 import { ROLES_SOCIETE, type RoleSociete } from '../../lib/accesSocietes';
 import { quotaSocietes, PLAN_LABELS } from '../../lib/plans';
 import { estAutoriseGererEquipe } from '../../lib/permissions';
-import { reglesPays, snapshotSociete, aIdentiteLegale } from '../../lib/pays';
+import { reglesPays, snapshotSociete, aIdentiteLegale, deviseFacture } from '../../lib/pays';
 import { echeancesSociete } from '../../lib/echeancesJuridiques';
 import { analyseLea } from '../../lib/leaCFO';
 import { montantValide } from '../../lib/walletValidation';
@@ -119,29 +119,32 @@ export async function GET(req: NextRequest) {
     const il_y_a_12_mois = new Date(); il_y_a_12_mois.setFullYear(il_y_a_12_mois.getFullYear() - 1);
     const consolidee = await Promise.all(companies.map(async (c) => {
       const [walletRes, facturesRes, chargesRes, solde, equipeRes] = await Promise.all([
-        sb.from('wallet_transactions').select('montant,type,statut,methode,libelle,ref,created_at').eq('company_id', c.id).eq('tenant_id', tenantId),
-        sb.from('factures').select('montant_ttc,statut,numero,date_emission,date_echeance,created_at,type_document').eq('company_id', c.id).eq('tenant_id', tenantId),
+        sb.from('wallet_transactions').select('montant,type,statut,methode,libelle,ref,created_at,devise').eq('company_id', c.id).eq('tenant_id', tenantId),
+        sb.from('factures').select('montant_ttc,statut,numero,date_emission,date_echeance,created_at,type_document,tenant_snapshot').eq('company_id', c.id).eq('tenant_id', tenantId),
         sb.from('charges').select('montant,frequence').eq('company_id', c.id).eq('tenant_id', tenantId),
         calculerSolde(sb, tenantId, c.id),
         sb.from('equipe').select('salaire,salaire_brut').eq('company_id', c.id).eq('tenant_id', tenantId),
       ]);
       const devise = c.devise || 'EUR';
+      // Une societe peut avoir des lignes dans une autre devise (ex. factures en euros avant un passage
+      // en francs CFA) : chaque montant est ramene dans la devise de la societe avant d'etre additionne.
+      const local = (m: number, d: string) => (d === String(devise).toUpperCase() ? m : convertir(m, d, devise, taux));
       // CA des 12 derniers mois, regle commune ; les transferts entre societes n'en font jamais partie
-      const ca = totalCA(walletRes.data || [], (facturesRes.data || []).filter((f: { type_document?: string | null }) => f.type_document !== 'avoir'), il_y_a_12_mois);
+      const ca = totalCA(walletRes.data || [], (facturesRes.data || []).filter((f: { type_document?: string | null }) => f.type_document !== 'avoir'), il_y_a_12_mois, undefined, { vers: String(devise).toUpperCase(), conv: (m, d) => local(m, d) });
       const charges = chargesFixesMensuelles(chargesRes.data || []);
       // ── Comparaison entre societes ──
       const equipe = (equipeRes.data || []).reduce((a: number, m: { salaire?: number | null; salaire_brut?: number | null }) => a + coutEmployeurMembre(m), 0);
       // Factures intragroupe reglees sur 12 mois : CA propre de la societe qui facture, achat de celle qui paie.
       // Elles s'annulent au niveau du groupe (jamais dans le CA consolide).
       let caIntragroupe = 0; let achatsIntragroupe = 0;
-      for (const t of (walletRes.data || []) as { type?: string; statut?: string; ref?: string | null; created_at?: string; montant?: number | string }[]) {
+      for (const t of (walletRes.data || []) as { type?: string; statut?: string; ref?: string | null; created_at?: string; montant?: number | string; devise?: string | null }[]) {
         if (t.statut !== 'confirmé' || !String(t.ref || '').startsWith('FI-') || !t.created_at || new Date(t.created_at) < il_y_a_12_mois) continue;
-        if (t.type === 'transfert_entrant') caIntragroupe += Number(t.montant || 0);
-        if (t.type === 'transfert_sortant') achatsIntragroupe += Number(t.montant || 0);
+        if (t.type === 'transfert_entrant') caIntragroupe += local(Number(t.montant || 0), deviseTx(t));
+        if (t.type === 'transfert_sortant') achatsIntragroupe += local(Number(t.montant || 0), deviseTx(t));
       }
       const caSociete = ca + caIntragroupe;
       const marge = caSociete - 12 * (charges + equipe) - achatsIntragroupe; // sur 12 mois : CA - charges fixes - cout employeur - achats au groupe
-      const factures = (facturesRes.data || []) as { numero?: string | null; statut?: string | null; montant_ttc?: number | null; date_emission?: string | null; date_echeance?: string | null; type_document?: string | null }[];
+      const factures = (facturesRes.data || []) as { numero?: string | null; statut?: string | null; montant_ttc?: number | null; date_emission?: string | null; date_echeance?: string | null; type_document?: string | null; tenant_snapshot?: { devise?: string | null } | null }[];
       // Delai de paiement reel : date d'encaissement dans le Wallet (ref = numero de facture) - date de la facture
       const encaissements = new Map<string, number>();
       for (const t of (walletRes.data || []) as { type?: string; statut?: string; ref?: string | null; created_at?: string }[]) {
@@ -155,12 +158,12 @@ export async function GET(req: NextRequest) {
       const delaiPaiement = delais.length ? Math.round(delais.reduce((a, d) => a + d, 0) / delais.length) : null;
       const aujourdhui = new Date().toISOString().slice(0, 10);
       const enRetard = factures.filter(f => f.type_document !== 'avoir' && f.date_echeance && f.date_echeance < aujourdhui && !['payée', 'payee', 'annulée', 'annulee'].includes(String(f.statut)));
-      const retardsMontant = enRetard.reduce((a, f) => a + Number(f.montant_ttc || 0), 0);
+      const retardsMontant = enRetard.reduce((a, f) => a + local(Number(f.montant_ttc || 0), deviseFacture(f)), 0);
       // A encaisser dans les 30 jours : factures emises non payees, echeance entre aujourd'hui et J+30 (les retards ne sont pas comptes)
       const dans30 = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
       const aEncaisser30 = factures.filter(f => f.type_document !== 'avoir' && f.date_echeance && f.date_echeance >= aujourdhui && f.date_echeance <= dans30
         && !['payée', 'payee', 'annulée', 'annulee', 'brouillon'].includes(String(f.statut)) && !String(f.numero || '').startsWith('FI-'))
-        .reduce((a, f) => a + Number(f.montant_ttc || 0), 0);
+        .reduce((a, f) => a + local(Number(f.montant_ttc || 0), deviseFacture(f)), 0);
       const r2 = (n: number) => Math.round(n * 100) / 100;
       return {
         ...c,

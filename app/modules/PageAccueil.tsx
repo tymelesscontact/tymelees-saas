@@ -1,8 +1,8 @@
 "use client";
 import { ouvrirWalletOnglet } from "../lib/ouvrirWallet";
-import { encaissementsCA } from "../lib/chiffreAffaires";
+import { encaissementsCA, deviseTx } from "../lib/chiffreAffaires";
 import { useState, useEffect } from "react";
-import { C, fmt, Card, CT, STitle } from "../lib/ui";
+import { C, fmt, Card, CT, STitle, conv } from "../lib/ui";
 import { chargesFixesMensuelles } from "../lib/coutEquipe";
 
 const PageAccueil=({notifs,setNotifs,profil,setPage,activeCompany,vueGlobale})=>{
@@ -52,7 +52,8 @@ const PageAccueil=({notifs,setNotifs,profil,setPage,activeCompany,vueGlobale})=>
         const txs=wRes.transactions||[];
         let caM=0,caMp=0;
         // CA : regle commune (app/lib/chiffreAffaires.ts), chaque encaissement compte une seule fois
-        const encaissements=encaissementsCA(txs,fRes.factures||[]);
+        // Montants affiches en euros : chaque encaissement converti depuis sa devise (inchange si deja en EUR)
+        const encaissements=encaissementsCA(txs,fRes.factures||[],{vers:"EUR",conv});
         encaissements.forEach(e=>{
           const d=e.date,m=e.montant;
           if(d.getMonth()===moisActuel&&d.getFullYear()===anneeActuelle)caM+=m;
@@ -65,7 +66,7 @@ const PageAccueil=({notifs,setNotifs,profil,setPage,activeCompany,vueGlobale})=>
         setTotalCharges(totalCh);
         const marge=caM>0?Math.round(((caM-totalCh)/caM)*100):0;
         setMargeNette(Math.max(0,Math.min(100,marge)));
-        const comm=txs.filter(t=>t.type==="commission"&&t.statut==="à_virer").reduce((a,t)=>a+Number(t.montant||0),0);
+        const comm=txs.filter(t=>t.type==="commission"&&t.statut==="à_virer").reduce((a,t)=>{const d=deviseTx(t);return a+(d==="EUR"?Number(t.montant||0):conv(Number(t.montant||0),d,"EUR"));},0);
         setCommissionsAVirer(comm);
         try{
           const crmRes=await fetch(`/api/crm${cid?"?"+cid.slice(1):""}`).then(r=>r.json()).catch(()=>({}));

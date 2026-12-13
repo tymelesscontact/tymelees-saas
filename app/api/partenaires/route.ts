@@ -6,6 +6,7 @@ import { envoyerWhatsApp } from '../../lib/whatsapp';
 import { urlRetourInvitation } from '../../lib/invitation';
 import { estAutoriseGererEquipe } from '../../lib/permissions';
 import { calculerSolde } from '../../lib/walletSolde';
+import { conversionPourDevises, lignesWalletEnEur } from '../../lib/tauxChange';
 import { echapHtml } from '../../lib/walletValidation';
 const UUID_RE =/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -81,7 +82,7 @@ function genererPdfContrat(p: any): Promise<Buffer> {
   });
 }
 
-type TxCommission = { partenaire_id?: string | null; destinataire_nom?: string | null; statut?: string; montant?: number | string | null };
+type TxCommission = { partenaire_id?: string | null; destinataire_nom?: string | null; statut?: string; montant?: number | string | null; devise?: string | null };
 
 export async function GET(req: NextRequest) {
   const acces = await verifierAccesModule(req, "partenaires");
@@ -104,7 +105,9 @@ export async function GET(req: NextRequest) {
   const { data: leads } = idsLeads.length ? await sb.from('leads_partenaires').select('*').in('partenaire_id', idsLeads).order('created_at', { ascending: false }) : vide;
   const { data: docs } = idsParts.length ? await sb.from('partner_documents').select('*').in('partenaire_id', idsParts).order('created_at', { ascending: false }) : vide;
   const { data: msgs } = idsParts.length ? await sb.from('partner_messages').select('*').in('partenaire_id', idsParts).order('created_at', { ascending: true }) : vide;
-  const { data: commTx } = await sb.from('wallet_transactions').select('*').eq('type', 'commission').eq('tenant_id', tenantId);
+  const { data: commTxBrut } = await sb.from('wallet_transactions').select('*').eq('type', 'commission').eq('tenant_id', tenantId);
+  // Commissions comparees a des montants en euros : chaque ligne ramenee en euros depuis sa devise
+  const commTx = lignesWalletEnEur((commTxBrut || []) as TxCommission[], await conversionPourDevises((commTxBrut || []).map((t: { devise?: string | null }) => t.devise)));
 
   const enriched = (parts || []).map((p: any) => {
     // un lead peut avoir été déposé via le dashboard interne (partenaire_id = p.id)
@@ -273,8 +276,10 @@ export async function POST(req: NextRequest) {
     const { data: pLeads } = await sb.from('leads_partenaires').select('*').in('partenaire_id', [p.id, p.user_id].filter(Boolean));
     // Rattachement par ID reel : voir le meme choix dans le GET ci-dessus. Filtre fait ici en JS,
     // jamais en inserant le nom du partenaire dans un filtre PostgREST (virgule, parenthese...).
-    const { data: txTenant } = await sb.from('wallet_transactions').select('*').eq('type', 'commission').eq('tenant_id', tenantId);
-    const commTx = ((txTenant || []) as TxCommission[]).filter((t) => t.partenaire_id ? t.partenaire_id === p.id : t.destinataire_nom === p.nom);
+    const { data: txTenantBrut } = await sb.from('wallet_transactions').select('*').eq('type', 'commission').eq('tenant_id', tenantId);
+    // Commission due en euros (le paiement cree plus bas est en EUR) : lignes ramenees en euros
+    const txTenant = lignesWalletEnEur((txTenantBrut || []) as TxCommission[], await conversionPourDevises((txTenantBrut || []).map((t: { devise?: string | null }) => t.devise)));
+    const commTx = txTenant.filter((t) => t.partenaire_id ? t.partenaire_id === p.id : t.destinataire_nom === p.nom);
 
     const ca = (pLeads || []).filter((l: any) => l.statut === 'gagné').reduce((a: number, l: any) => a + Number(l.ca_estime || 0), 0);
     const commissionTheorique = Math.round(ca * (Number(p.commission) || 0) / 100);
