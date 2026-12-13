@@ -209,6 +209,9 @@ export default function Xyra() {
   };
   const[nouvelleSocieteForm,setNouvelleSocieteForm]=useState({societe:"",metier:"",pays:""});
   const[erreurQuota,setErreurQuota]=useState("");
+  const[quotaGroupeAtteint,setQuotaGroupeAtteint]=useState(false);
+  const[compteSepare,setCompteSepare]=useState(false); // forfait Multi : creer quand meme un compte Xyra separe
+  const[listeGroupeOuverte,setListeGroupeOuverte]=useState(false);
   const chargerSocietes=async()=>{
     try{
       const res=await fetch("/api/mes-societes");
@@ -229,8 +232,25 @@ export default function Xyra() {
     }catch(e){showToast("❌ Erreur de connexion");}
   };
   const ajouterSociete=async()=>{
-    setErreurQuota("");
+    setErreurQuota("");setQuotaGroupeAtteint(false);
     if(!nouvelleSocieteForm.societe)return;
+    // Forfait Multi-Societes : la societe est creee dans le groupe (comptee dans le quota du forfait)
+    if(estForfaitMulti&&!compteSepare){
+      try{
+        const res=await fetch("/api/multi-societes",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"create_company",nom:nouvelleSocieteForm.societe,metier:nouvelleSocieteForm.metier,pays:nouvelleSocieteForm.pays||"France",devise:nouvelleSocieteForm.devise||"EUR"})});
+        const data=await res.json();
+        if(data.success){
+          setShowAjoutSociete(false);
+          setNouvelleSocieteForm({societe:"",metier:"",pays:""});
+          window.dispatchEvent(new Event("xyra:societes-maj"));
+          showToast(`✅ ${data.company?.nom||"Société"} ajoutée à votre groupe — choisissez-la dans le sélecteur de société pour y travailler`);
+        }else{
+          if(data.code==="quota_societes")setQuotaGroupeAtteint(true);
+          setErreurQuota(data.error||"Erreur");
+        }
+      }catch(e){setErreurQuota("Erreur de connexion");}
+      return;
+    }
     try{
       const res=await fetch("/api/ajouter-societe",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(nouvelleSocieteForm)});
       const data=await res.json();
@@ -243,6 +263,8 @@ export default function Xyra() {
       }
     }catch(e){setErreurQuota("Erreur de connexion");}
   };
+  const MULTI_PLANS_GROUPE=["multi_societes","multi_pro","multi_societes_pro","holding","owner"];
+  const estForfaitMulti=MULTI_PLANS_GROUPE.includes(plan)||MULTI_PLANS_GROUPE.includes(planReel);
   const demarrerPaiement=async()=>{
     setPaiementLoading(true);
     try{
@@ -321,7 +343,7 @@ export default function Xyra() {
     }).catch(()=>{});
   },[]);
   const[toast,setToast]=useState(null);
-  const{companies,setCompanies,activeCompany,setActiveCompany,vueGlobale,setVueGlobale}=useMultiSocietes();
+  const{companies,setCompanies,activeCompany,setActiveCompany,vueGlobale,setVueGlobale,restreint:groupeRestreint}=useMultiSocietes();
   // Solde reel du Wallet, affiche dans l'en-tete : il vient de l'API (plus de montant ecrit en dur).
   const[soldeWallet,setSoldeWallet]=useState(null);
   useEffect(()=>{
@@ -414,6 +436,22 @@ export default function Xyra() {
             {mesSocietes.length>1&&<div style={{fontSize:8,color:"#9090B8",marginTop:3}}>{mesSocietes.length} societes</div>}
             <button onClick={()=>setShowAjoutSociete(true)} style={{marginTop:4,width:"100%",background:"transparent",border:`1px dashed ${C.gold}44`,borderRadius:5,padding:"4px 6px",color:C.gold,fontSize:9,cursor:"pointer",fontFamily:"inherit"}}>+ Ajouter une societe</button>
           </div>}
+          {/* Societes du groupe (Multi-Societes) : toutes les pages se filtrent sur la societe choisie */}
+          {companies.length>0&&<div style={{marginTop:8}}>
+            <div style={{fontSize:8,color:"#9090B8",marginBottom:2,letterSpacing:"0.1em"}}>SOCIÉTÉ DU GROUPE</div>
+            <button onClick={()=>setListeGroupeOuverte(o=>!o)} style={{background:C.card2,border:`1px solid ${C.purple}44`,borderRadius:5,padding:"4px 6px",color:C.purple,fontSize:10,width:"100%",fontFamily:"inherit",cursor:"pointer",display:"flex",justifyContent:"space-between",alignItems:"center",textAlign:"left"}}>
+              <span style={{overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{activeCompany?`🏢 ${activeCompany.nom}`:"🌐 Vue globale (toutes)"}</span>
+              <span style={{color:"#9090B8"}}>{listeGroupeOuverte?"▴":"▾"}</span>
+            </button>
+            {listeGroupeOuverte&&<div style={{marginTop:2,background:C.card2,border:`1px solid ${C.border}`,borderRadius:5,overflow:"hidden"}}>
+              {!groupeRestreint&&<div onClick={()=>{setListeGroupeOuverte(false);setVueGlobale(true);setActiveCompany(null);}} style={{padding:"5px 6px",fontSize:10,cursor:"pointer",color:!activeCompany?C.purple:C.text,background:!activeCompany?`${C.purple}15`:"transparent",display:"flex",gap:4}}>
+                <span>{!activeCompany?"✓":"🌐"}</span><span>Vue globale (toutes)</span>
+              </div>}
+              {companies.map(c=><div key={c.id} onClick={()=>{setListeGroupeOuverte(false);setVueGlobale(false);setActiveCompany(c);}} style={{padding:"5px 6px",fontSize:10,cursor:"pointer",color:activeCompany?.id===c.id?C.purple:C.text,background:activeCompany?.id===c.id?`${C.purple}15`:"transparent",display:"flex",gap:4}}>
+                <span>{activeCompany?.id===c.id?"✓":"🏢"}</span><span style={{overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{c.nom}{c.role_acces==="lecture"?" (lecture)":""}</span>
+              </div>)}
+            </div>}
+          </div>}
         </div>
 
         {/* Nav */}
@@ -424,7 +462,8 @@ export default function Xyra() {
             return item.label;
           };
           return NAV.map((grpOrig,gi)=>{
-            const grp=modulesAutorises?{...grpOrig,items:grpOrig.items.filter(it=>modulesAutorises.includes(it.id))}:grpOrig;
+            // Multi-Societes depend du forfait, pas du secteur : toujours visible quand le forfait y donne droit
+            const grp=modulesAutorises?{...grpOrig,items:grpOrig.items.filter(it=>modulesAutorises.includes(it.id)||(it.id==="multi_societes"&&(hasAccess(plan,it.id)||hasAccess(planReel,it.id))))}:grpOrig;
             if(grp.items.length===0)return null;
             return <div key={gi}>
             <div style={{fontSize:9,color:"#9090B8",letterSpacing:"0.2em",textTransform:"uppercase",padding:"10px 13px 3px",marginTop:gi>0?4:0,fontWeight:600}}>{grp.group}</div>
@@ -521,20 +560,24 @@ export default function Xyra() {
       </div>}
       {showAjoutSociete&&<div style={{position:"fixed",inset:0,background:"#000000CC",display:"flex",alignItems:"center",justifyContent:"center",zIndex:99998}}>
         <div style={{background:C.card,border:`1px solid ${C.border}`,borderRadius:16,padding:28,maxWidth:400,width:"90%"}}>
-          <div style={{fontSize:16,fontWeight:700,color:C.gold,marginBottom:16,fontFamily:"Georgia,serif"}}>+ Nouvelle societe</div>
+          <div style={{fontSize:16,fontWeight:700,color:C.gold,marginBottom:estForfaitMulti?6:16,fontFamily:"Georgia,serif"}}>+ Nouvelle societe</div>
+          {estForfaitMulti&&<div style={{fontSize:11,color:C.muted,marginBottom:14,lineHeight:1.5}}>{compteSepare?"Compte Xyra séparé : données, abonnement et équipe à part, hors de votre groupe.":"La société rejoint votre groupe Multi-Sociétés (comptée dans les sociétés incluses dans votre forfait)."}{" "}<span onClick={()=>{setCompteSepare(v=>!v);setErreurQuota("");setQuotaGroupeAtteint(false);}} style={{color:C.gold,cursor:"pointer",textDecoration:"underline"}}>{compteSepare?"Ajouter plutôt à mon groupe":"Créer plutôt un compte Xyra séparé"}</span></div>}
           <div style={{display:"flex",flexDirection:"column",gap:10}}>
             <input value={nouvelleSocieteForm.societe} onChange={e=>setNouvelleSocieteForm(f=>({...f,societe:e.target.value}))} placeholder="Nom de la societe" style={{background:C.card2,border:`1px solid ${C.border}`,borderRadius:6,padding:"10px",color:C.text,fontSize:13,fontFamily:"inherit"}}/>
             <input value={nouvelleSocieteForm.metier} onChange={e=>setNouvelleSocieteForm(f=>({...f,metier:e.target.value}))} placeholder="Metier / Secteur" style={{background:C.card2,border:`1px solid ${C.border}`,borderRadius:6,padding:"10px",color:C.text,fontSize:13,fontFamily:"inherit"}}/>
             <input value={nouvelleSocieteForm.pays} onChange={e=>setNouvelleSocieteForm(f=>({...f,pays:e.target.value}))} placeholder="Pays" style={{background:C.card2,border:`1px solid ${C.border}`,borderRadius:6,padding:"10px",color:C.text,fontSize:13,fontFamily:"inherit"}}/>
+            {estForfaitMulti&&!compteSepare&&<select value={nouvelleSocieteForm.devise||"EUR"} onChange={e=>setNouvelleSocieteForm(f=>({...f,devise:e.target.value}))} style={{background:C.card2,border:`1px solid ${C.border}`,borderRadius:6,padding:"10px",color:C.text,fontSize:13,fontFamily:"inherit"}}>
+              {DEVISES.map(d=><option key={d.code} value={d.code}>{d.flag} {d.code} — devise de la société</option>)}
+            </select>}
           </div>
           {erreurQuota&&<div style={{marginTop:10,fontSize:12,color:C.red,background:`${C.red}11`,padding:"8px 10px",borderRadius:6}}>{erreurQuota}</div>}
           <div style={{display:"flex",gap:8,marginTop:20}}>
-            {erreurQuota&&erreurQuota.includes("limite")?(
+            {erreurQuota&&(erreurQuota.includes("limite")||quotaGroupeAtteint)?(
               <a href={`/pricing?upgrade_from=${plan}`} style={{flex:1,background:C.gold,color:"#000",border:"none",borderRadius:8,padding:"10px",fontWeight:700,fontSize:13,textAlign:"center",textDecoration:"none",display:"block"}}>Changer de forfait</a>
             ):(
               <button onClick={ajouterSociete} style={{flex:1,background:C.gold,color:"#000",border:"none",borderRadius:8,padding:"10px",fontWeight:700,fontSize:13,cursor:"pointer"}}>Creer</button>
             )}
-            <button onClick={()=>{setShowAjoutSociete(false);setErreurQuota("");}} style={{flex:1,background:"transparent",color:C.muted,border:`1px solid ${C.border}`,borderRadius:8,padding:"10px",fontSize:13,cursor:"pointer"}}>Fermer</button>
+            <button onClick={()=>{setShowAjoutSociete(false);setErreurQuota("");setQuotaGroupeAtteint(false);setCompteSepare(false);}} style={{flex:1,background:"transparent",color:C.muted,border:`1px solid ${C.border}`,borderRadius:8,padding:"10px",fontSize:13,cursor:"pointer"}}>Fermer</button>
           </div>
         </div>
       </div>}

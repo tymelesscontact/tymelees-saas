@@ -12,6 +12,7 @@ const PageClients=({plan, modulesActifs,showToast,profil,setPage,UpgradeWall,act
   const[onglet,setOnglet]=useState("liste");
   const[showAdd,setShowAdd]=useState(false);
   const[addForm,setAddForm]=useState({nom:"",email:"",tel:"",ville:"",metier:""});
+  const[visibilite,setVisibilite]=useState("groupe"); // Multi-Societes : "groupe" = toutes les societes, "societe" = la societe active
 
   const loadAll=async()=>{
     try{
@@ -49,7 +50,7 @@ const PageClients=({plan, modulesActifs,showToast,profil,setPage,UpgradeWall,act
   const ajouterClient=async()=>{
     if(!addForm.nom)return showToast("⚠️ Le nom est requis");
     try{
-      const res=await fetch('/api/clients',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'creer',...addForm})});
+      const res=await fetch('/api/clients',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'creer',...addForm,company_id:activeCompany?.id&&visibilite==="societe"?activeCompany.id:null})});
       const data=await res.json();
       if(data.success){
         showToast(`✅ ${data.client.nom} ajouté !`);
@@ -57,6 +58,18 @@ const PageClients=({plan, modulesActifs,showToast,profil,setPage,UpgradeWall,act
         loadAll();
       }else showToast("❌ "+(data.error||"Erreur"));
     }catch(e){showToast("❌ Erreur de connexion");}
+  };
+
+  // Multi-Societes : reserver le client a la societe active, ou le partager avec tout le groupe
+  const changerPartage=async(c)=>{
+    if(!activeCompany?.id)return;
+    const vers=c.company_id?null:activeCompany.id;
+    try{
+      const res=await fetch('/api/clients',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'partage',id:c.id,company_id:vers})});
+      const d=await res.json();
+      if(d.success){showToast(vers?`🏢 ${c.nom} réservé à ${activeCompany.nom}`:`🌐 ${c.nom} partagé avec tout le groupe`);setSel(s=>s&&s.id===c.id?{...s,company_id:vers}:s);loadAll();}
+      else showToast("❌ "+(d.error||"Erreur"));
+    }catch{showToast("❌ Erreur");}
   };
 
   const toggleVip=async(c)=>{
@@ -118,6 +131,11 @@ const PageClients=({plan, modulesActifs,showToast,profil,setPage,UpgradeWall,act
       <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8,marginBottom:8}}>
         {[["Nom","nom"],["Email","email"],["Téléphone","tel"],["Ville","ville"],["Métier","metier"]].map(([l,k])=><div key={k}><label style={{fontSize:11,color:C.muted,display:"block",marginBottom:4}}>{l}</label><Inp value={addForm[k]} onChange={e=>setAddForm(f=>({...f,[k]:e.target.value}))} placeholder={l}/></div>)}
       </div>
+      {activeCompany?.id&&<div style={{marginBottom:8}}><label style={{fontSize:11,color:C.muted,display:"block",marginBottom:4}}>Visible dans</label>
+        <Sel value={visibilite} onChange={e=>setVisibilite(e.target.value)}>
+          <option value="groupe">🌐 Toutes les sociétés du groupe</option>
+          <option value="societe">🏢 Seulement {activeCompany.nom}</option>
+        </Sel></div>}
       <div style={{display:"flex",gap:8}}>
         <Btn onClick={ajouterClient}>✅ Ajouter</Btn>
         <BtnGhost onClick={()=>setShowAdd(false)}>Annuler</BtnGhost>
@@ -148,7 +166,7 @@ const PageClients=({plan, modulesActifs,showToast,profil,setPage,UpgradeWall,act
             {c.vip&&<div style={{position:"absolute",top:-3,right:-3,width:12,height:12,borderRadius:"50%",background:C.gold,display:"flex",alignItems:"center",justifyContent:"center",fontSize:7}}>★</div>}
           </div>
           <div style={{flex:1}}>
-            <div style={{fontSize:12,fontWeight:700}}>{c.nom}</div>
+            <div style={{fontSize:12,fontWeight:700}}>{c.nom}{activeCompany?.id&&!c.company_id&&<span style={{fontSize:9,color:C.blue,fontWeight:600,marginLeft:6}}>🌐 Groupe</span>}</div>
             <div style={{fontSize:10,color:C.muted}}>{c.pays} {c.ville} · {c.metier}</div>
           </div>
           <div style={{textAlign:"right"}}>
@@ -181,6 +199,7 @@ const PageClients=({plan, modulesActifs,showToast,profil,setPage,UpgradeWall,act
             <Btn onClick={()=>creerDevisPour(sel)} style={{fontSize:11,background:C.blue}}>◧ Créer devis</Btn>
             <BtnGhost onClick={()=>envoyerEmail(sel,"Je reviens vers vous concernant votre dossier.","Suivi de votre dossier")} style={{fontSize:11}}>📧 Email</BtnGhost>
             <BtnGhost onClick={()=>toggleVip(sel)} style={{fontSize:11,color:C.gold,borderColor:`${C.gold}44`}}>{sel.vip?"Retirer VIP":"⭐ Mettre VIP"}</BtnGhost>
+            {activeCompany?.id&&<BtnGhost onClick={()=>changerPartage(sel)} style={{fontSize:11,color:C.blue,borderColor:`${C.blue}44`,gridColumn:"1 / -1"}}>{sel.company_id?`🏢 Réservé à ${activeCompany.nom} — partager avec tout le groupe`:`🌐 Partagé avec tout le groupe — réserver à ${activeCompany.nom}`}</BtnGhost>}
             <BtnGhost onClick={()=>inviterPortail(sel)} style={{fontSize:11,color:C.purple,borderColor:`${C.purple}44`,gridColumn:"1 / -1"}}>🔑 Envoyer l&apos;accès au portail client</BtnGhost>
           </div>
         </Card>

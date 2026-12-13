@@ -38,7 +38,8 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const body = await req.json();
+  // Lu sur une copie : le controle des droits par societe relit le corps ensuite
+  const body = await req.clone().json();
   const { action } = body;
   const cronOk = !!process.env.CRON_SECRET && req.headers.get('authorization') === `Bearer ${process.env.CRON_SECRET}`;
 

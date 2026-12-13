@@ -40,10 +40,17 @@ export function entreesWalletCA<T extends TxCA>(wallet: T[]): T[] {
   return wallet.filter(t => t.type === 'entree' && t.statut === 'confirmé');
 }
 
-/** Factures payees qui comptent dans le CA (celles deja encaissees via le Wallet sont exclues). */
+/** Facture entre deux societes du meme groupe (serie FI-, Multi-Societes). */
+export function estFactureIntragroupe(f: FactureCA): boolean {
+  return String(f.numero || '').startsWith('FI-');
+}
+
+/** Factures payees qui comptent dans le CA (celles deja encaissees via le Wallet sont exclues).
+ *  Une facture intragroupe n'est jamais du CA : l'argent reste dans le groupe. Le CA propre a
+ *  chaque societe qui l'inclut est calcule a part dans Multi-Societes. */
 export function facturesPayeesHorsWallet<F extends FactureCA>(factures: F[], wallet: TxCA[]): F[] {
   const refs = refsFacturesDansWallet(wallet);
-  return factures.filter(f => f.statut === 'payée' && !(f.numero && refs.has(String(f.numero))));
+  return factures.filter(f => f.statut === 'payée' && !estFactureIntragroupe(f) && !(f.numero && refs.has(String(f.numero))));
 }
 
 export type EncaissementCA<T, F> =

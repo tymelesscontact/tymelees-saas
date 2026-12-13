@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
-import { createClient } from "@supabase/supabase-js"
+import { createClient, type User } from "@supabase/supabase-js"
 import { normaliserPlan, hasAccess } from "./plans"
+import { droitsSocietes, controlerAccesSociete } from "./accesSocietes"
 
 export function getAdminClient() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL!
@@ -8,7 +9,15 @@ export function getAdminClient() {
   return createClient(url, key)
 }
 
-async function getUserFromRequest(req: NextRequest) {
+// Une seule verification du jeton par requete (plusieurs fonctions ci-dessous en ont besoin)
+const cacheUtilisateur = new WeakMap<NextRequest, Promise<User | null>>()
+function getUserFromRequest(req: NextRequest): Promise<User | null> {
+  let p = cacheUtilisateur.get(req)
+  if (!p) { p = lireUtilisateur(req); cacheUtilisateur.set(req, p) }
+  return p
+}
+
+async function lireUtilisateur(req: NextRequest) {
   const token = req.cookies.get("sb-access-token")?.value
   if (!token) return null
   const sb = getAdminClient()
@@ -36,11 +45,39 @@ export async function getTenantIdFromRequest(req: NextRequest): Promise<string |
   const tenants = await getTenantsForRequest(req)
   if (tenants.length === 0) return null
 
-  if (activeCookie && tenants.some(t => t.id === activeCookie)) {
-    return activeCookie
-  }
+  const tenant = (activeCookie && tenants.find(t => t.id === activeCookie)) || tenants[0]
+  // Droits par societe (Multi-Societes) : un membre limite a certaines societes ne recoit
+  // aucun compte pour un appel hors de ses droits (toutes les API repondent alors "non autorise").
+  if (await refusParDroitsSocietes(req, tenant)) return null
+  return tenant.id
+}
 
-  return tenants[0].id
+const cacheRefus = new WeakMap<NextRequest, Promise<string | null>>()
+function refusParDroitsSocietes(req: NextRequest, tenant: { id: string; role?: string; user_id?: string }): Promise<string | null> {
+  let p = cacheRefus.get(req)
+  if (!p) {
+    p = (async () => {
+      const user = await getUserFromRequest(req)
+      if (!user) return null
+      const estProprietaire = tenant.role === "owner" || tenant.user_id === user.id
+      const sb = getAdminClient()
+      const droits = await droitsSocietes(sb, tenant.id, user.id, estProprietaire)
+      return controlerAccesSociete(sb, req, tenant.id, droits)
+    })()
+    cacheRefus.set(req, p)
+  }
+  return p
+}
+
+/** Droits par societe de l'utilisateur connecte sur le compte actif (null si non connecte). */
+export async function droitsSocietesDeLaRequete(req: NextRequest) {
+  const tenants = await getTenantsForRequest(req)
+  if (!tenants.length) return null
+  const activeCookie = req.cookies.get("active_tenant_id")?.value
+  const tenant = (activeCookie && tenants.find(t => t.id === activeCookie)) || tenants[0]
+  const user = await getUserFromRequest(req)
+  if (!user) return null
+  return droitsSocietes(getAdminClient(), tenant.id, user.id, tenant.role === "owner" || tenant.user_id === user.id)
 }
 
 export async function getTenantFromRequest(req: NextRequest): Promise<any | null> {

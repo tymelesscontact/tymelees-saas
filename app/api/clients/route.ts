@@ -7,6 +7,7 @@ import { envoyerWhatsApp } from '../../lib/whatsapp';
 import { echapHtml } from '../../lib/walletValidation';
 import { urlRetourInvitation } from '../../lib/invitation';
 import { coutEmployeurMembre } from '../../lib/coutEquipe';
+import { rattachementValide } from '../../lib/societeGroupe';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 const sb = createClient(
@@ -99,8 +100,11 @@ export async function POST(req: NextRequest) {
     if (!tenantId) return NextResponse.json({ error: 'Session invalide' }, { status: 401 });
     const { nom, email, tel, ville, metier, pays } = body;
     if (!nom) return NextResponse.json({ error: 'Nom requis' }, { status: 400 });
+    // Multi-Societes : client propre a une societe, ou partage (null = toutes les societes du groupe)
+    const rattache = await rattachementValide(sb, tenantId, body.company_id);
+    if (!rattache.ok) return NextResponse.json({ error: 'Société invalide' }, { status: 400 });
     const { data, error } = await sb.from('clients').insert({
-      nom, email, tel, ville, metier, pays: pays || '🇫🇷', statut: 'actif', vip: false, tenant_id: tenantId,
+      nom, email, tel, ville, metier, pays: pays || '🇫🇷', statut: 'actif', vip: false, tenant_id: tenantId, company_id: rattache.valeur,
     }).select().single();
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
     try {
@@ -166,11 +170,21 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ success: true });
   }
 
+  if (action === 'partage') {
+    if (!tenantId) return NextResponse.json({ error: 'Session invalide' }, { status: 401 });
+    const rattache = await rattachementValide(sb, tenantId, body.company_id);
+    if (!rattache.ok || !UUID_RE.test(String(body.id))) return NextResponse.json({ error: 'Société invalide' }, { status: 400 });
+    const { error } = await sb.from('clients').update({ company_id: rattache.valeur }).eq('id', body.id).eq('tenant_id', tenantId);
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ success: true, company_id: rattache.valeur });
+  }
+
   if (action === 'modifier') {
     if (!tenantId) return NextResponse.json({ error: 'Session invalide' }, { status: 401 });
     const { id, ...fields } = body;
     // Champs techniques jamais modifiables depuis l'ecran (rattachement entreprise/compte)
-    for (const champ of ['action', 'id', 'tenant_id', 'user_id', 'created_at']) delete (fields as any)[champ];
+    // company_id : seulement via l'action 'partage' (verifie que la societe appartient au compte)
+    for (const champ of ['action', 'id', 'tenant_id', 'user_id', 'created_at', 'company_id']) delete (fields as any)[champ];
     const { error } = await sb.from('clients').update(fields).eq('id', id).eq('tenant_id', tenantId);
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
     return NextResponse.json({ success: true });

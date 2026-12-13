@@ -11,6 +11,8 @@ const PageFournisseurs = ({ plan, modulesActifs, showToast, UpgradeWall, activeC
   const [showAdd, setShowAdd] = useState(false);
   const [form, setForm] = useState({ nom: "", categorie: "", contact: "", email: "", tel: "", iban: "", delai_livraison: "" });
   const [edition, setEdition] = useState(false);
+  // Multi-Societes : "societe" = fournisseur propre a la societe active (comportement d'origine), "groupe" = partage
+  const [visibilite, setVisibilite] = useState("societe");
 
   const charger = async () => {
     setChargement(true);
@@ -33,7 +35,7 @@ const PageFournisseurs = ({ plan, modulesActifs, showToast, UpgradeWall, activeC
           action: edition ? "modifier" : "creer",
           id: edition ? sel?.id : undefined,
           ...form,
-          company_id: activeCompany?.id || null,
+          company_id: activeCompany?.id && visibilite === "societe" ? activeCompany.id : null,
         }),
       });
       const d = await res.json();
@@ -43,6 +45,21 @@ const PageFournisseurs = ({ plan, modulesActifs, showToast, UpgradeWall, activeC
         setForm({ nom: "", categorie: "", contact: "", email: "", tel: "", iban: "", delai_livraison: "" });
         charger();
       } else showToast("❌ " + (d.error || "Erreur"));
+    } catch { showToast("❌ Erreur de connexion"); }
+  };
+
+  // Multi-Societes : reserver le fournisseur a la societe active, ou le partager avec tout le groupe
+  const changerPartage = async (f: any) => {
+    if (!activeCompany?.id) return;
+    const vers = f.company_id ? null : activeCompany.id;
+    try {
+      const res = await fetch("/api/fournisseurs", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "partage", id: f.id, company_id: vers }),
+      });
+      const d = await res.json();
+      if (d.success) { showToast(vers ? `🏢 ${f.nom} réservé à ${activeCompany.nom}` : `🌐 ${f.nom} partagé avec tout le groupe`); charger(); }
+      else showToast("❌ " + (d.error || "Erreur"));
     } catch { showToast("❌ Erreur de connexion"); }
   };
 
@@ -99,6 +116,11 @@ const PageFournisseurs = ({ plan, modulesActifs, showToast, UpgradeWall, activeC
         {champ("delai_livraison", "Delai de livraison")}
         {champ("iban", "IBAN")}
       </div>
+      {activeCompany?.id && !edition && <div style={{ marginBottom: 8 }}><label style={{ fontSize: 11, color: C.muted, display: "block", marginBottom: 4 }}>Visible dans</label>
+        <Sel value={visibilite} onChange={(e: { target: { value: string } }) => setVisibilite(e.target.value)}>
+          <option value="societe">🏢 Seulement {activeCompany.nom}</option>
+          <option value="groupe">🌐 Toutes les sociétés du groupe</option>
+        </Sel></div>}
       <div style={{ display: "flex", gap: 8 }}>
         <Btn onClick={enregistrer}>✅ {edition ? "Enregistrer" : "Ajouter"}</Btn>
         <BtnGhost onClick={() => { setShowAdd(false); setEdition(false); }}>Annuler</BtnGhost>
@@ -115,7 +137,7 @@ const PageFournisseurs = ({ plan, modulesActifs, showToast, UpgradeWall, activeC
       <table style={{ width: "100%", borderCollapse: "collapse" }}>
         <thead><tr><TH>Fournisseur</TH><TH>Categorie</TH><TH>Contact</TH><TH>Delai</TH><TH>Actions</TH></tr></thead>
         <tbody>{fournisseurs.map((f) => <tr key={f.id}>
-          <Td style={{ fontWeight: 600 }}>{f.nom}</Td>
+          <Td style={{ fontWeight: 600 }}>{f.nom}{activeCompany?.id && !f.company_id && <span style={{ fontSize: 9, color: C.blue, fontWeight: 600, marginLeft: 6 }}>🌐 Groupe</span>}</Td>
           <Td style={{ color: C.muted, fontSize: 11 }}>{f.categorie || "—"}</Td>
           <Td style={{ fontSize: 11 }}>
             {f.email && <div style={{ color: C.text }}>{f.email}</div>}
@@ -127,6 +149,7 @@ const PageFournisseurs = ({ plan, modulesActifs, showToast, UpgradeWall, activeC
             <div style={{ display: "flex", gap: 6 }}>
               {(f.email || f.tel) && <Btn onClick={() => ouvrirChat({ nom: f.nom, email: f.email, tel: f.tel, type: "fournisseur" }, setPage, showToast)} style={{ fontSize: 10, padding: "4px 10px", background: C.green }}>💬 Discuter</Btn>}
               <BtnGhost onClick={() => modifier(f)} style={{ fontSize: 10, padding: "4px 10px" }}>Modifier</BtnGhost>
+              {activeCompany?.id && <BtnGhost onClick={() => changerPartage(f)} style={{ fontSize: 10, padding: "4px 10px", color: C.blue, borderColor: `${C.blue}44` }}>{f.company_id ? "🌐 Partager" : "🏢 Réserver"}</BtnGhost>}
               <BtnGhost onClick={() => supprimer(f)} style={{ fontSize: 10, padding: "4px 10px", color: C.red, borderColor: `${C.red}44` }}>Supprimer</BtnGhost>
             </div>
           </Td>
