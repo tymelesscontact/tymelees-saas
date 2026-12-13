@@ -4,6 +4,7 @@ import { getTenantIdFromRequest, verifierAccesModule } from '../../lib/supabaseS
 import { estAutoriseGererEquipe } from '../../lib/permissions';
 import { montantValide } from '../../lib/walletValidation';
 import { calculerSolde } from '../../lib/walletSolde';
+import { rattachementValide } from '../../lib/societeGroupe';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const sb = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -17,7 +18,8 @@ export async function GET(req: NextRequest) {
   const tenantId = await getTenantIdFromRequest(req);
   if (!tenantId) return NextResponse.json({ fournisseurs: [] });
   let query = sb.from('fournisseurs').select('*').eq('tenant_id', tenantId).order('nom');
-  if (companyId && UUID_RE.test(companyId)) query = query.eq('company_id', companyId);
+  // Fournisseurs de la societe + fournisseurs partages par tout le groupe (company_id vide)
+  if (companyId && UUID_RE.test(companyId)) query = query.or(`company_id.eq.${companyId},company_id.is.null`);
   const { data, error } = await query;
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
   return NextResponse.json({ fournisseurs: data || [] });
@@ -31,13 +33,24 @@ export async function POST(req: NextRequest) {
   if (action === 'creer') {
     const { nom, categorie, contact, email, tel, iban, delai_livraison, company_id } = body;
     if (!nom) return NextResponse.json({ success: false, error: 'Nom requis' }, { status: 400 });
+    if (!tenantId) return NextResponse.json({ success: false, error: 'Session invalide' }, { status: 401 });
+    const rattache = await rattachementValide(sb, tenantId, company_id);
+    if (!rattache.ok) return NextResponse.json({ success: false, error: 'Société invalide' }, { status: 400 });
     const { data, error } = await sb.from('fournisseurs').insert({
       nom, categorie, contact, email: email || null, tel: tel || null, iban, delai_livraison,
       tenant_id: tenantId,
-      company_id: company_id || null,
+      company_id: rattache.valeur,
     }).select().single();
     if (error) return NextResponse.json({ success: false, error: error.message }, { status: 500 });
     return NextResponse.json({ success: true, fournisseur: data });
+  }
+  if (action === 'partage') {
+    if (!tenantId) return NextResponse.json({ success: false, error: 'Session invalide' }, { status: 401 });
+    const rattache = await rattachementValide(sb, tenantId, body.company_id);
+    if (!rattache.ok || !UUID_RE.test(String(body.id))) return NextResponse.json({ success: false, error: 'Société invalide' }, { status: 400 });
+    const { error } = await sb.from('fournisseurs').update({ company_id: rattache.valeur }).eq('id', body.id).eq('tenant_id', tenantId);
+    if (error) return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+    return NextResponse.json({ success: true, company_id: rattache.valeur });
   }
   if (action === 'modifier') {
     const { id, nom, categorie, contact, email, tel, iban, delai_livraison } = body;
