@@ -53,7 +53,7 @@ const PageOverview=({plan, modulesActifs,profil,setPage,showToast,UpgradeWall,ac
       const commissionsDues=wallet.filter(t=>t.type==="commission"&&t.statut==="à_virer").reduce((a,t)=>a+Number(t.montant||0),0);
 
       // Factures en attente
-      const facturesEnAttente=factures.filter(f=>f.statut!=="payée"&&f.statut!=="annulée");
+      const facturesEnAttente=factures.filter(f=>f.type_document!=="avoir"&&f.statut!=="payée"&&f.statut!=="annulée"); // un avoir n'est pas de l'argent à recevoir
       const montantEnAttente=sommeFactures(facturesEnAttente,"montant_ttc","EUR",conv); // en euros, converti ensuite vers la devise choisie
 
       // Devis en cours

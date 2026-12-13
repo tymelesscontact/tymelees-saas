@@ -25,7 +25,7 @@ const PageWallet=({plan,showToast,profil,activeCompany,METHODES_PAY,Convertisseu
       ]);
       const factures=fRes.factures||[];
       const devis=dRes.devis||[];
-      const facturesEnAttente=factures.filter(f=>f.statut!=="payée"&&f.statut!=="annulée");
+      const facturesEnAttente=factures.filter(f=>f.type_document!=="avoir"&&f.statut!=="payée"&&f.statut!=="annulée"); // un avoir n'est pas de l'argent à recevoir
       const idsDevisFactures=new Set(factures.map(f=>f.devis_id).filter(Boolean));
       const devisSignesNonFactures=devis.filter(d=>d.statut==="signé"&&!idsDevisFactures.has(d.id));
       setPipeline({

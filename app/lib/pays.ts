@@ -93,6 +93,16 @@ export function deviseFacture(f: { tenant_snapshot?: { devise?: string | null } 
   return String(f?.tenant_snapshot?.devise || 'EUR').toUpperCase();
 }
 
+// Devises sans centimes pour Stripe : le montant s'envoie tel quel, pas multiplie par 100
+const DEVISES_SANS_CENTIMES = ['BIF', 'CLP', 'DJF', 'GNF', 'JPY', 'KMF', 'KRW', 'MGA', 'PYG', 'RWF', 'UGX', 'VND', 'VUV', 'XAF', 'XOF', 'XPF'];
+
+/** Montant d'une facture au format Stripe : le client paie dans la devise de la facture. */
+export function montantStripe(montant: number | string | null | undefined, devise: string): { currency: string; unit_amount: number } {
+  const d = String(devise || 'EUR').toUpperCase();
+  const m = Number(montant || 0);
+  return { currency: d.toLowerCase(), unit_amount: DEVISES_SANS_CENTIMES.includes(d) ? Math.round(m) : Math.round(m * 100) };
+}
+
 /** Convertit un montant d'une devise vers une autre. */
 export type Conversion = (montant: number, de: string, vers: string) => number;
 

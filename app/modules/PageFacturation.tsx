@@ -70,7 +70,7 @@ const PageFacturation=({plan, modulesActifs,showToast,UpgradeWall,activeCompany}
   const facturesEmises=factures.filter(f=>["émise","en_retard","payée"].includes(f.statut));
   // Chaque facture est convertie depuis sa devise vers celle affichée avant d'être additionnée
   const caEncaisseHT=sommeFactures(factures.filter(f=>f.statut==="payée"),"montant_ht",deviseFact,conv);
-  const aEncaisserHT=sommeFactures(factures.filter(f=>["émise","en_retard"].includes(f.statut)),"montant_ht",deviseFact,conv);
+  const aEncaisserHT=sommeFactures(factures.filter(f=>f.type_document!=="avoir"&&["émise","en_retard"].includes(f.statut)),"montant_ht",deviseFact,conv);
   const payées=factures.filter(f=>f.statut==="payée").length;
 
   // Apercu = le vrai PDF envoye au client (mentions legales comprises)

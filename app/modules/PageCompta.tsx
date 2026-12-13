@@ -52,7 +52,7 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
   const marge=recettes>0?Math.round((resultatNet/recettes)*100):0;
 
   // Bilan affiché en euros : chaque facture est convertie depuis sa devise
-  const creancesClients=sommeFactures(factures.filter(f=>f.statut!=="payée"&&f.statut!=="annulée"),"montant_ttc","EUR",conv);
+  const creancesClients=sommeFactures(factures.filter(f=>f.type_document!=="avoir"&&f.statut!=="payée"&&f.statut!=="annulée"),"montant_ttc","EUR",conv);
   const dettesFournisseurs=wallet.filter(w=>w.type==="fournisseur"&&w.statut==="à_virer").reduce((a,w)=>a+Number(w.montant),0);
   const commissionsDues=wallet.filter(w=>w.type==="commission"&&w.statut==="à_virer").reduce((a,w)=>a+Number(w.montant),0);
 

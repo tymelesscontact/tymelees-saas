@@ -49,9 +49,9 @@ export async function GET(req: NextRequest) {
   if (action === 'donnees') {
     const [cl, dv, fa, mi, co] = await Promise.all([
       sb.from('clients').select('tenant_id,nom').ilike('email', motif),
-      sb.from('devis').select('id,tenant_id,reference,token_public,service,description,montant,statut,created_at,expire_le')
+      sb.from('devis').select('id,tenant_id,reference,token_public,service,description,montant,devise,statut,created_at,expire_le')
         .ilike('client_email', motif).in('statut', STATUTS_DEVIS_VISIBLES).order('created_at', { ascending: false }),
-      sb.from('factures').select('id,tenant_id,numero,type_document,description,montant_ttc,statut,date_emission,date_echeance,created_at')
+      sb.from('factures').select('id,tenant_id,numero,type_document,description,montant_ttc,devise:tenant_snapshot->>devise,statut,date_emission,date_echeance,created_at')
         .ilike('client_email', motif).order('created_at', { ascending: false }),
       sb.from('missions').select('id,tenant_id,service,date_mission,heure,adresse,statut')
         .ilike('client_email', motif).order('date_mission', { ascending: false }),

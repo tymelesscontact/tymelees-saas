@@ -6,7 +6,7 @@ import { alerterEntreprise } from '../../lib/rappels';
 import { sommeSolde } from '../../lib/walletValidation';
 import { coutEmployeurMembre, chargesFixesMensuelles } from '../../lib/coutEquipe';
 import { sommeFactures, type Conversion } from '../../lib/pays';
-import { conversionPourFactures } from '../../lib/tauxChange';
+import { conversionPourFactures, conversionPourDevises, lignesWalletEnEur } from '../../lib/tauxChange';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 // Service role : le tenant_id est deja verifie et impose dans chaque requete
@@ -83,7 +83,10 @@ export async function GET(req: NextRequest) {
     scoped(sb.from('tresorerie_lignes_manuelles').select('*')),
   ]);
 
-  const wallet = walletRes.data || [];
+  // La page affiche tout en euros : chaque ligne du Wallet est convertie depuis sa devise
+  // (sinon, en vue globale, des FCFA etaient additionnes comme des euros)
+  const walletBrut = walletRes.data || [];
+  const wallet: any[] = lignesWalletEnEur(walletBrut as any[], await conversionPourDevises(walletBrut.map((t: any) => t.devise))); // eslint-disable-line @typescript-eslint/no-explicit-any
   const factures = facturesRes.data || [];
   const charges = chargesRes.data || [];
   const param = paramRes.data || { seuil_alerte_bas: 5000, seuil_alerte_critique: 2000, seuil_sortie_importante: 3000, placement_seuil: 20000 };
@@ -151,7 +154,7 @@ export async function GET(req: NextRequest) {
   // depuis la moyenne des 4 dernieres semaines. Le connu ne varie pas
   // selon le scenario (ce sont des faits, pas des projections) ; seule
   // la partie estimee est ajustee par les facteurs optimiste/pessimiste.
-  const facturesDues = factures.filter((f: any) => f.statut !== 'payée' && f.statut !== 'annulée' && f.date_echeance);
+  const facturesDues = factures.filter((f: any) => f.type_document !== 'avoir' && f.statut !== 'payée' && f.statut !== 'annulée' && f.date_echeance);
   const genererPrevisions = (facteurEntrees: number, facteurSorties: number) => {
     const prevs: any[] = [];
     let solde = soldeActuel;
@@ -263,7 +266,7 @@ export async function GET(req: NextRequest) {
     manqueSeuilBas,
     sources,
     commissionsDues,
-    facturesEnAttente: sommeFactures(factures.filter((f: any) => f.statut !== 'payée' && f.statut !== 'annulée'), 'montant_ttc', 'EUR', versEur),
+    facturesEnAttente: sommeFactures(factures.filter((f: any) => f.type_document !== 'avoir' && f.statut !== 'payée' && f.statut !== 'annulée'), 'montant_ttc', 'EUR', versEur),
     chargesMensuelles,
     clientsEnRetard,
     suggestionsPlacement,
@@ -369,12 +372,13 @@ Inclus : 1 chiffre clé, 1 risque, 1 priorité cette semaine. Commence par "Bonj
     // baisse depuis la derniere alerte -- avant, chaque ouverture de la page renvoyait le meme email.
     try {
       const [walletR, facturesR, paramR] = await Promise.all([
-        sb.from('wallet_transactions').select('type,montant,commission,statut,methode,libelle,ref').eq('tenant_id', tenantId),
+        sb.from('wallet_transactions').select('type,montant,commission,statut,methode,libelle,ref,devise').eq('tenant_id', tenantId),
         sb.from('factures').select('numero,statut,montant_ttc,tenant_snapshot').eq('tenant_id', tenantId),
         sb.from('tresorerie_parametres').select('*').eq('tenant_id', tenantId).limit(1).maybeSingle(),
       ]);
       if (walletR.error || facturesR.error) return NextResponse.json({ error: 'lecture_impossible' }, { status: 500 });
-      const soldeActuel = Math.round(calculerSoldesTresorerie(walletR.data || [], facturesR.data || [], await conversionPourFactures(facturesR.data || [])).soldeActuel);
+      const walletEur = lignesWalletEnEur(walletR.data || [], await conversionPourDevises((walletR.data || []).map(t => t.devise)));
+      const soldeActuel = Math.round(calculerSoldesTresorerie(walletEur, facturesR.data || [], await conversionPourFactures(facturesR.data || [])).soldeActuel);
       const p = paramR.data as { id?: string; seuil_alerte_critique?: number | null; derniere_alerte_le?: string | null; derniere_alerte_solde?: number | null } | null;
       const seuil = Number(p?.seuil_alerte_critique ?? 2000);
       if (soldeActuel >= seuil) return NextResponse.json({ success: true, envoye: false, raison: 'au_dessus_du_seuil' });

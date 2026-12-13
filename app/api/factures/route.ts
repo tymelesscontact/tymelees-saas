@@ -6,7 +6,7 @@ import { createClient } from '@supabase/supabase-js';
 import { envoyerWhatsApp } from '../../lib/whatsapp';
 import { estAutoriseGererEquipe } from '../../lib/permissions';
 import { montantValide } from '../../lib/walletValidation';
-import { reglesPays, snapshotSociete } from '../../lib/pays';
+import { reglesPays, snapshotSociete, deviseFacture, montantDevise, montantStripe } from '../../lib/pays';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 const sb = createClient(
@@ -269,11 +269,12 @@ export async function POST(req: NextRequest) {
         metadata: { type: 'facture_payment', facture_id: facture.id },
         line_items: [{
           price_data: {
-            currency: 'eur',
+            // Le client paie dans la devise de la facture (FCFA sans centimes, euros, dirhams...)
+            currency: montantStripe(facture.montant_ttc, deviseFacture(facture)).currency,
             // Stripe refuse une chaine vide pour "description" (meme bug corrige dans le Wallet) : une
             // facture sans description faisait toujours echouer la creation du lien de paiement.
             product_data: facture.description ? { name: `Facture ${facture.numero}`, description: facture.description } : { name: `Facture ${facture.numero}` },
-            unit_amount: Math.round(Number(facture.montant_ttc) * 100),
+            unit_amount: montantStripe(facture.montant_ttc, deviseFacture(facture)).unit_amount,
           },
           quantity: 1,
         }],
@@ -296,15 +297,15 @@ export async function POST(req: NextRequest) {
         await resend.emails.send({
           from: 'Xyra <notifications@xyraio.fr>',
           to: facture.client_email,
-          subject: `Facture ${facture.numero} — ${facture.montant_ttc}€`,
-          html: `<div style="font-family:sans-serif;padding:24px;"><p>Bonjour ${facture.client_nom},</p><p>Voici votre facture ${facture.numero} d'un montant de <strong>${facture.montant_ttc}€</strong>, en pièce jointe.</p><p><a href="${paymentUrl}" style="background:#C9A84C;color:#000;padding:12px 24px;text-decoration:none;border-radius:6px;font-weight:bold;">Payer ${facture.montant_ttc}€</a></p></div>`,
+          subject: `Facture ${facture.numero} — ${montantDevise(facture.montant_ttc, deviseFacture(facture))}`,
+          html: `<div style="font-family:sans-serif;padding:24px;"><p>Bonjour ${facture.client_nom},</p><p>Voici votre facture ${facture.numero} d'un montant de <strong>${montantDevise(facture.montant_ttc, deviseFacture(facture))}</strong>, en pièce jointe.</p><p><a href="${paymentUrl}" style="background:#C9A84C;color:#000;padding:12px 24px;text-decoration:none;border-radius:6px;font-weight:bold;">Payer ${montantDevise(facture.montant_ttc, deviseFacture(facture))}</a></p></div>`,
           attachments: [{ filename: `Facture-${facture.numero}.pdf`, content: pdfBuffer.toString('base64') }],
         });
       } catch (e) { console.error('Email error:', e); }
     }
     if (facture.client_tel) {
       try {
-        await envoyerWhatsApp(facture.client_tel, `Bonjour ${facture.client_nom},\n\nVotre facture ${facture.numero} (${facture.montant_ttc}€) est disponible.\nPayer ici : ${paymentUrl}\n\nMerci 🙏`, tenantIdPost);
+        await envoyerWhatsApp(facture.client_tel, `Bonjour ${facture.client_nom},\n\nVotre facture ${facture.numero} (${montantDevise(facture.montant_ttc, deviseFacture(facture))}) est disponible.\nPayer ici : ${paymentUrl}\n\nMerci 🙏`, tenantIdPost);
       } catch (e) { console.error('WhatsApp error:', e); }
     }
 
@@ -321,7 +322,7 @@ export async function POST(req: NextRequest) {
       try {
         await sb.from('notifications').insert({
           tenant_id: tenantIdPost, type: 'facture', icon: '💰', urgence: 'normale',
-          titre: `Facture payee : ${factureMaj.client_nom || 'client'}`, message: `${factureMaj.montant_ttc || 0}€ — ${factureMaj.numero || ''}`,
+          titre: `Facture payee : ${factureMaj.client_nom || 'client'}`, message: `${montantDevise(factureMaj.montant_ttc, deviseFacture(factureMaj))} — ${factureMaj.numero || ''}`,
           action_type: 'facture', action_id: factureMaj.id, lu: false, traite: false,
         });
       } catch (e) { /* non bloquant */ }
@@ -348,7 +349,7 @@ export async function POST(req: NextRequest) {
           from: 'Xyra <notifications@xyraio.fr>',
           to: facture.client_email,
           subject: `Rappel — Facture ${facture.numero} en attente de paiement`,
-          html: `<div style="font-family:sans-serif;padding:24px;"><p>Bonjour ${facture.client_nom},</p><p>Petit rappel : votre facture ${facture.numero} d'un montant de <strong>${facture.montant_ttc}€</strong> est toujours en attente de paiement (facture jointe).</p>${lien ? `<p><a href="${lien}" style="background:#C9A84C;color:#000;padding:12px 24px;text-decoration:none;border-radius:6px;font-weight:bold;">Payer maintenant</a></p>` : ''}</div>`,
+          html: `<div style="font-family:sans-serif;padding:24px;"><p>Bonjour ${facture.client_nom},</p><p>Petit rappel : votre facture ${facture.numero} d'un montant de <strong>${montantDevise(facture.montant_ttc, deviseFacture(facture))}</strong> est toujours en attente de paiement (facture jointe).</p>${lien ? `<p><a href="${lien}" style="background:#C9A84C;color:#000;padding:12px 24px;text-decoration:none;border-radius:6px;font-weight:bold;">Payer maintenant</a></p>` : ''}</div>`,
           attachments: [{ filename: `Facture-${facture.numero}.pdf`, content: pdfBuffer.toString('base64') }],
         });
         if (erreurRelance) { console.error('Email error:', erreurRelance.message); raisonEchec = 'email refusé : ' + erreurRelance.message; }
@@ -357,7 +358,7 @@ export async function POST(req: NextRequest) {
     }
     if (facture.client_tel) {
       try {
-        const envoiWa = await envoyerWhatsApp(facture.client_tel, `Bonjour ${facture.client_nom}, petit rappel pour votre facture ${facture.numero} (${facture.montant_ttc}€) toujours en attente.${lien ? `\nPayer : ${lien}` : ''}`, tenantIdPost);
+        const envoiWa = await envoyerWhatsApp(facture.client_tel, `Bonjour ${facture.client_nom}, petit rappel pour votre facture ${facture.numero} (${montantDevise(facture.montant_ttc, deviseFacture(facture))}) toujours en attente.${lien ? `\nPayer : ${lien}` : ''}`, tenantIdPost);
         if (envoiWa?.ok) envoye = true;
         else if (!raisonEchec) raisonEchec = 'WhatsApp indisponible et pas d\'email client';
       } catch (e) { console.error('WhatsApp error:', e); }
