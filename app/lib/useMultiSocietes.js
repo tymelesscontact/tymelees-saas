@@ -4,6 +4,8 @@ export function useMultiSocietes() {
   const [companies, setCompanies] = useState([]);
   const [activeCompany, setActiveCompanyState] = useState(null);
   const [vueGlobale, setVueGlobaleState] = useState(true);
+  // Membre limite a certaines societes (role Gerant ou Lecture) : pas de vue globale
+  const [restreint, setRestreint] = useState(false);
 
   const setActiveCompany = (c) => {
     setActiveCompanyState(c);
@@ -32,13 +34,17 @@ export function useMultiSocietes() {
       try {
         const res = await fetch("/api/multi-societes?action=list");
         if (!res.ok) { setCompanies([]); return; } // forfait sans Multi-Societes, ou non connecte
-        const { companies: companiesData } = await res.json();
+        const { companies: companiesData, restreint: estRestreint } = await res.json();
+        setRestreint(!!estRestreint);
         // Les societes archivees (Multi-Societes) disparaissent du selecteur
         const actives = (companiesData || []).filter(c => c.statut !== "archivée");
         setCompanies(actives);
         const savedId = typeof window !== "undefined" ? window.localStorage.getItem("ty_active_company_id") : null;
         const trouvee = savedId ? actives.find(c => c.id === savedId) : null;
-        setActiveCompanyState(trouvee || null);
+        // Acces limite : toujours dans une de ses societes (jamais la vue globale)
+        const choisie = trouvee || (estRestreint ? actives[0] || null : null);
+        setActiveCompanyState(choisie);
+        if (estRestreint && choisie) setVueGlobaleState(false);
       } catch (e) {
         console.error("useMultiSocietes:", e);
       }
@@ -49,5 +55,5 @@ export function useMultiSocietes() {
     return () => window.removeEventListener("xyra:societes-maj", loadCompanies);
   }, []);
 
-  return { companies, setCompanies, activeCompany, setActiveCompany, vueGlobale, setVueGlobale };
+  return { companies, setCompanies, activeCompany, setActiveCompany, vueGlobale, setVueGlobale, restreint };
 }

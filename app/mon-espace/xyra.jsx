@@ -211,6 +211,7 @@ export default function Xyra() {
   const[erreurQuota,setErreurQuota]=useState("");
   const[quotaGroupeAtteint,setQuotaGroupeAtteint]=useState(false);
   const[compteSepare,setCompteSepare]=useState(false); // forfait Multi : creer quand meme un compte Xyra separe
+  const[listeGroupeOuverte,setListeGroupeOuverte]=useState(false);
   const chargerSocietes=async()=>{
     try{
       const res=await fetch("/api/mes-societes");
@@ -342,7 +343,7 @@ export default function Xyra() {
     }).catch(()=>{});
   },[]);
   const[toast,setToast]=useState(null);
-  const{companies,setCompanies,activeCompany,setActiveCompany,vueGlobale,setVueGlobale}=useMultiSocietes();
+  const{companies,setCompanies,activeCompany,setActiveCompany,vueGlobale,setVueGlobale,restreint:groupeRestreint}=useMultiSocietes();
   // Solde reel du Wallet, affiche dans l'en-tete : il vient de l'API (plus de montant ecrit en dur).
   const[soldeWallet,setSoldeWallet]=useState(null);
   useEffect(()=>{
@@ -434,6 +435,22 @@ export default function Xyra() {
             </div>}
             {mesSocietes.length>1&&<div style={{fontSize:8,color:"#9090B8",marginTop:3}}>{mesSocietes.length} societes</div>}
             <button onClick={()=>setShowAjoutSociete(true)} style={{marginTop:4,width:"100%",background:"transparent",border:`1px dashed ${C.gold}44`,borderRadius:5,padding:"4px 6px",color:C.gold,fontSize:9,cursor:"pointer",fontFamily:"inherit"}}>+ Ajouter une societe</button>
+          </div>}
+          {/* Societes du groupe (Multi-Societes) : toutes les pages se filtrent sur la societe choisie */}
+          {companies.length>0&&<div style={{marginTop:8}}>
+            <div style={{fontSize:8,color:"#9090B8",marginBottom:2,letterSpacing:"0.1em"}}>SOCIÉTÉ DU GROUPE</div>
+            <button onClick={()=>setListeGroupeOuverte(o=>!o)} style={{background:C.card2,border:`1px solid ${C.purple}44`,borderRadius:5,padding:"4px 6px",color:C.purple,fontSize:10,width:"100%",fontFamily:"inherit",cursor:"pointer",display:"flex",justifyContent:"space-between",alignItems:"center",textAlign:"left"}}>
+              <span style={{overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{activeCompany?`🏢 ${activeCompany.nom}`:"🌐 Vue globale (toutes)"}</span>
+              <span style={{color:"#9090B8"}}>{listeGroupeOuverte?"▴":"▾"}</span>
+            </button>
+            {listeGroupeOuverte&&<div style={{marginTop:2,background:C.card2,border:`1px solid ${C.border}`,borderRadius:5,overflow:"hidden"}}>
+              {!groupeRestreint&&<div onClick={()=>{setListeGroupeOuverte(false);setVueGlobale(true);setActiveCompany(null);}} style={{padding:"5px 6px",fontSize:10,cursor:"pointer",color:!activeCompany?C.purple:C.text,background:!activeCompany?`${C.purple}15`:"transparent",display:"flex",gap:4}}>
+                <span>{!activeCompany?"✓":"🌐"}</span><span>Vue globale (toutes)</span>
+              </div>}
+              {companies.map(c=><div key={c.id} onClick={()=>{setListeGroupeOuverte(false);setVueGlobale(false);setActiveCompany(c);}} style={{padding:"5px 6px",fontSize:10,cursor:"pointer",color:activeCompany?.id===c.id?C.purple:C.text,background:activeCompany?.id===c.id?`${C.purple}15`:"transparent",display:"flex",gap:4}}>
+                <span>{activeCompany?.id===c.id?"✓":"🏢"}</span><span style={{overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{c.nom}{c.role_acces==="lecture"?" (lecture)":""}</span>
+              </div>)}
+            </div>}
           </div>}
         </div>
 

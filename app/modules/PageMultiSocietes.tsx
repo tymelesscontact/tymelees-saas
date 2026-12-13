@@ -25,6 +25,38 @@ const PageMultiSocietes=({plan,planReel,showToast,UpgradeWall})=>{
   const[showFactureForm,setShowFactureForm]=useState(false);
   const[newFacture,setNewFacture]=useState({emettrice_id:"",payeuse_id:"",montant_ht:"",taux_tva:"20",description:""});
   const[factureEnCours,setFactureEnCours]=useState("");
+  const[membres,setMembres]=useState(null);
+  const[droitsEdit,setDroitsEdit]=useState({});
+  const[droitsEnCours,setDroitsEnCours]=useState("");
+
+  const chargerMembres=async()=>{
+    try{
+      const res=await fetch('/api/multi-societes?action=membres');
+      const d=await res.json();
+      if(!res.ok){setMembres([]);showToast("❌ "+(d.error==="reserve_au_proprietaire_ou_admin"?"Réservé au propriétaire du compte":(d.error||"Erreur")));return;}
+      setMembres(d.membres||[]);
+      const brouillon={};
+      for(const m of d.membres||[]){
+        const roles=m.roles||{};
+        const valeurs=Object.values(roles);
+        const limite=valeurs.length>0&&!valeurs.includes("dirigeant");
+        brouillon[m.user_id]={dirigeant:!limite,roles:limite?{...roles}:{}};
+      }
+      setDroitsEdit(brouillon);
+    }catch{setMembres([]);}
+  };
+
+  const enregistrerDroits=async(userId)=>{
+    const b=droitsEdit[userId];if(!b||droitsEnCours)return;
+    setDroitsEnCours(userId);
+    try{
+      const res=await fetch('/api/multi-societes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'droits_membre',user_id:userId,dirigeant:b.dirigeant,roles:b.roles})});
+      const d=await res.json();
+      if(d.success){showToast("✅ Droits enregistrés");chargerMembres();}
+      else showToast("❌ "+(d.error||"Erreur"));
+    }catch{showToast("❌ Erreur");}
+    setDroitsEnCours("");
+  };
 
   const load=async()=>{
     setLoading(true);
@@ -149,6 +181,7 @@ const PageMultiSocietes=({plan,planReel,showToast,UpgradeWall})=>{
     {id:"intercompany",label:"🔄 Transferts & factures groupe"},
     {id:"comparaison",label:"🏆 Comparaison"},
     {id:"alertes",label:"🔔 Alertes croisées"},
+    {id:"droits",label:"🔐 Droits"},
   ];
 
   // Comparaison : sens = 1 si "plus grand = mieux", -1 si "plus petit = mieux"
@@ -263,7 +296,7 @@ const PageMultiSocietes=({plan,planReel,showToast,UpgradeWall})=>{
 
     {/* TABS */}
     <div style={{marginBottom:14,display:"flex",gap:4,background:C.card2,borderRadius:8,padding:4,flexWrap:"wrap"}}>
-      {tabs.map(t=><button key={t.id} onClick={()=>setOnglet(t.id)} style={{background:onglet===t.id?C.card:"transparent",color:onglet===t.id?C.gold:C.muted,border:onglet===t.id?`1px solid ${C.border}`:"1px solid transparent",borderRadius:6,padding:"5px 10px",cursor:"pointer",fontSize:11,fontFamily:"inherit",fontWeight:onglet===t.id?600:400,whiteSpace:"nowrap"}}>{t.label}</button>)}
+      {tabs.map(t=><button key={t.id} onClick={()=>{setOnglet(t.id);if(t.id==="droits"&&membres===null)chargerMembres();}} style={{background:onglet===t.id?C.card:"transparent",color:onglet===t.id?C.gold:C.muted,border:onglet===t.id?`1px solid ${C.border}`:"1px solid transparent",borderRadius:6,padding:"5px 10px",cursor:"pointer",fontSize:11,fontFamily:"inherit",fontWeight:onglet===t.id?600:400,whiteSpace:"nowrap"}}>{t.label}</button>)}
     </div>
 
     {loading&&<div style={{fontSize:11,color:C.muted}}>⏳ Chargement...</div>}
@@ -471,6 +504,44 @@ const PageMultiSocietes=({plan,planReel,showToast,UpgradeWall})=>{
           <div style={{fontSize:11,color:C.text}}>Aucune alerte active sur vos {consolidee.length} sociétés.</div>
         </div>}
       </div>}
+    </div>}
+
+    {/* ── DROITS PAR SOCIÉTÉ ── */}
+    {!loading&&onglet==="droits"&&<div>
+      <div style={{background:`${C.purple}11`,border:`1px solid ${C.purple}33`,borderRadius:10,padding:12,marginBottom:14,fontSize:11,color:C.text,lineHeight:1.6}}>
+        {"🔐 Qui voit quoi dans le groupe. Dirigeant : voit et gère toutes les sociétés. Gérant : voit et gère seulement les sociétés cochées. Lecture : voit les sociétés cochées sans rien pouvoir modifier (idéal pour un expert-comptable). Un accès limité ne donne jamais la vue globale ni les pages qui concernent tout le groupe. Contrôlé par le serveur, pas seulement à l'écran."}
+      </div>
+      {membres===null?<div style={{fontSize:11,color:C.muted}}>⏳ Chargement des membres...</div>
+      :membres.length===0?<Card style={{textAlign:"center",padding:30}}><div style={{fontSize:11,color:C.muted}}>{"Aucun membre pour le moment. Invitez votre équipe depuis la page Équipe, puis revenez ici pour choisir leurs sociétés."}</div></Card>
+      :<div style={{display:"grid",gap:10}}>{membres.map(m=>{
+        const b=droitsEdit[m.user_id]||{dirigeant:true,roles:{}};
+        const maj=(nv)=>setDroitsEdit(x=>({...x,[m.user_id]:{...b,...nv}}));
+        return <Card key={m.user_id}>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:10,flexWrap:"wrap"}}>
+            <div>
+              <div style={{fontSize:13,fontWeight:700}}>{m.nom||m.email||"Membre"}</div>
+              <div style={{fontSize:10,color:C.muted}}>{[m.email&&m.nom?m.email:null,m.poste].filter(Boolean).join(" · ")||"—"}</div>
+            </div>
+            {m.proprietaire?<Pill color={C.gold}>Propriétaire · tout le groupe</Pill>:<div style={{display:"flex",gap:6,alignItems:"center"}}>
+              <Sel value={b.dirigeant?"dirigeant":"limite"} onChange={(e:{target:{value:string}})=>maj({dirigeant:e.target.value==="dirigeant"})} style={{width:"auto"}}>
+                <option value="dirigeant">Dirigeant — tout le groupe</option>
+                <option value="limite">Accès limité à certaines sociétés</option>
+              </Sel>
+              <Btn onClick={()=>enregistrerDroits(m.user_id)} style={{fontSize:11,opacity:droitsEnCours?0.6:1}}>{droitsEnCours===m.user_id?"⏳":"Enregistrer"}</Btn>
+            </div>}
+          </div>
+          {!m.proprietaire&&!b.dirigeant&&<div style={{marginTop:10,display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(220px,1fr))",gap:8}}>
+            {companies.filter(c=>c.statut!=="archivée").map(c=><div key={c.id} style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:6,background:C.card2,borderRadius:6,padding:"6px 8px"}}>
+              <span style={{fontSize:11,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>🏢 {c.nom}</span>
+              <Sel value={b.roles[c.id]||"aucun"} onChange={(e:{target:{value:string}})=>maj({roles:{...b.roles,[c.id]:e.target.value}})} style={{width:"auto",fontSize:10}}>
+                <option value="aucun">Aucun accès</option>
+                <option value="gerant">Gérant</option>
+                <option value="lecture">Lecture</option>
+              </Sel>
+            </div>)}
+          </div>}
+        </Card>;
+      })}</div>}
     </div>}
   </div>;
 };

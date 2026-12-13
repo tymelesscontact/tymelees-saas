@@ -143,7 +143,8 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({ error: 'Action inconnue' }, { status: 400 });
 }
 export async function POST(req: NextRequest) {
-  const body = await req.json();
+  // Lu sur une copie : le controle des droits par societe relit le corps ensuite
+  const body = await req.clone().json();
   const { action } = body;
   // 'verifier_code' et 'signer' sont appeles par le signataire externe depuis
   // le lien public /signature/[token], sans session Xyra -- ne jamais les

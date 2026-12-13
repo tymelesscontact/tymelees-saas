@@ -4,7 +4,8 @@ import { calculerSolde } from '../../lib/walletSolde';
 import { chargesFixesMensuelles, coutEmployeurMembre } from '../../lib/coutEquipe';
 import { tauxDuJour, convertir } from '../../lib/tauxChange';
 import { createClient } from '@supabase/supabase-js';
-import { getTenantIdFromRequest, verifierAccesModule } from '../../lib/supabaseServer';
+import { getTenantIdFromRequest, verifierAccesModule, droitsSocietesDeLaRequete } from '../../lib/supabaseServer';
+import { ROLES_SOCIETE, type RoleSociete } from '../../lib/accesSocietes';
 import { quotaSocietes, PLAN_LABELS } from '../../lib/plans';
 import { estAutoriseGererEquipe } from '../../lib/permissions';
 import { montantValide } from '../../lib/walletValidation';
@@ -63,7 +64,42 @@ export async function GET(req: NextRequest) {
 
   if (action === 'list') {
     const { data: companies } = await sb.from('companies').select('*').eq('tenant_id', tenantId).order('created_at');
-    return NextResponse.json({ companies: companies || [], quota: quotaSocietes(acces.plan), plan: acces.plan });
+    // Membre limite a certaines societes : il ne voit que les siennes (avec son role)
+    const droits = await droitsSocietesDeLaRequete(req);
+    if (droits?.restreint) {
+      const miennes = ((companies || []) as Societe[]).filter(c => droits.roles.has(c.id)).map(c => ({ ...c, role_acces: droits.roles.get(c.id) }));
+      return NextResponse.json({ companies: miennes, restreint: true, quota: quotaSocietes(acces.plan), plan: acces.plan });
+    }
+    return NextResponse.json({ companies: companies || [], restreint: false, quota: quotaSocietes(acces.plan), plan: acces.plan });
+  }
+
+  // Membres du compte et leurs droits par societe (proprietaire / admin seulement)
+  if (action === 'membres') {
+    if (!(await estAutoriseGererEquipe(req, tenantId))) return NextResponse.json({ error: 'reserve_au_proprietaire_ou_admin' }, { status: 403 });
+    const { data: membres } = await sb.from('tenant_membres').select('user_id,role').eq('tenant_id', tenantId);
+    const { data: proprio } = await sb.from('tenants').select('user_id').eq('id', tenantId).maybeSingle();
+    const { data: societes } = await sb.from('companies').select('id').eq('tenant_id', tenantId);
+    const idsSocietes = ((societes || []) as { id: string }[]).map(c => c.id);
+    const userIds = [...new Set(((membres || []) as { user_id: string }[]).map(m => m.user_id).filter(Boolean))];
+    const [{ data: fiches }, { data: acces }] = await Promise.all([
+      userIds.length ? sb.from('equipe').select('user_id,prenom,nom,email,role').eq('tenant_id', tenantId).in('user_id', userIds) : Promise.resolve({ data: [] }),
+      userIds.length && idsSocietes.length ? sb.from('company_access').select('user_id,company_id,role').in('company_id', idsSocietes).in('user_id', userIds) : Promise.resolve({ data: [] }),
+    ]);
+    const liste = await Promise.all(((membres || []) as { user_id: string; role: string }[]).filter(m => m.user_id).map(async m => {
+      const f = ((fiches || []) as { user_id: string; prenom?: string; nom?: string; email?: string; role?: string }[]).find(x => x.user_id === m.user_id);
+      let email = f?.email || null;
+      if (!email) { try { const { data } = await sb.auth.admin.getUserById(m.user_id); email = data?.user?.email || null; } catch { /* sans email */ } }
+      const roles: Record<string, string> = {};
+      for (const a of (acces || []) as { user_id: string; company_id: string; role: string }[]) if (a.user_id === m.user_id) roles[a.company_id] = a.role;
+      return {
+        user_id: m.user_id, email,
+        nom: f ? [f.prenom, f.nom].filter(Boolean).join(' ') : null,
+        poste: f?.role || null,
+        proprietaire: m.role === 'owner' || proprio?.user_id === m.user_id,
+        roles,
+      };
+    }));
+    return NextResponse.json({ membres: liste });
   }
 
   if (action === 'consolidee') {
@@ -400,8 +436,48 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ success: true, montant_paye: montantP, devise_payee: deviseP });
   }
 
+  // Droits par societe : seul le proprietaire (ou un admin) les attribue -- avant, n'importe quel
+  // membre pouvait s'en donner (faille corrigee)
+  if (['set_access', 'remove_access', 'droits_membre'].includes(action)) {
+    if (!(await estAutoriseGererEquipe(req, tenantId))) return NextResponse.json({ error: 'reserve_au_proprietaire_ou_admin' }, { status: 403 });
+    const { data: membre } = await sb.from('tenant_membres').select('role').eq('tenant_id', tenantId).eq('user_id', String(body.user_id || '')).maybeSingle();
+    if (!membre) return NextResponse.json({ error: "Cette personne n'est pas membre du compte" }, { status: 404 });
+    const { data: proprio } = await sb.from('tenants').select('user_id').eq('id', tenantId).maybeSingle();
+    if (membre.role === 'owner' || proprio?.user_id === body.user_id) return NextResponse.json({ error: 'Le propriétaire du compte a toujours accès à tout le groupe' }, { status: 400 });
+  }
+
+  // Remplace tous les droits d'un membre : dirigeant (tout le groupe) ou une liste societe -> gerant/lecture
+  if (action === 'droits_membre') {
+    const { user_id } = body;
+    const { data: societes } = await sb.from('companies').select('id').eq('tenant_id', tenantId);
+    const ids = ((societes || []) as { id: string }[]).map(c => c.id);
+    let lignes: { company_id: string; user_id: string; role: RoleSociete }[] = [];
+    if (body.dirigeant === true) {
+      lignes = ids.map(id => ({ company_id: id, user_id, role: 'dirigeant' as RoleSociete }));
+    } else {
+      const roles = (body.roles && typeof body.roles === 'object') ? body.roles as Record<string, string> : {};
+      for (const [cid, r] of Object.entries(roles)) {
+        if (!ids.includes(cid)) return NextResponse.json({ error: 'Societe introuvable' }, { status: 404 });
+        if (r === 'gerant' || r === 'lecture') lignes.push({ company_id: cid, user_id, role: r });
+        else if (r && r !== 'aucun') return NextResponse.json({ error: 'Rôle invalide' }, { status: 400 });
+      }
+      // Sans aucune societe, le membre retrouverait l'acces a tout : on refuse
+      if (!lignes.length) return NextResponse.json({ error: 'Choisissez au moins une société pour un accès limité (ou « Dirigeant » pour tout le groupe)' }, { status: 400 });
+    }
+    if (ids.length) {
+      const { error: errDel } = await sb.from('company_access').delete().eq('user_id', user_id).in('company_id', ids);
+      if (errDel) return NextResponse.json({ error: errDel.message }, { status: 500 });
+    }
+    if (lignes.length) {
+      const { error } = await sb.from('company_access').insert(lignes);
+      if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    }
+    return NextResponse.json({ success: true });
+  }
+
   if (action === 'set_access') {
     const { company_id, user_id, role } = body;
+    if (!ROLES_SOCIETE.includes(role)) return NextResponse.json({ error: 'Rôle invalide' }, { status: 400 });
     if (!(await companyAppartientAuTenant(company_id, tenantId))) return NextResponse.json({ error: 'Societe introuvable' }, { status: 404 });
     const { error } = await sb.from('company_access').upsert({ company_id, user_id, role }, { onConflict: 'company_id,user_id' });
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
