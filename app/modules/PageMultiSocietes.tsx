@@ -61,7 +61,7 @@ const PageMultiSocietes=({plan,planReel,showToast,UpgradeWall})=>{
       const{data:{session}}=await sb.auth.getSession();
       const res=await fetch('/api/multi-societes',{method:'POST',headers:{'Content-Type':'application/json','Authorization':`Bearer ${session?.access_token}`},body:JSON.stringify({action:'create_company',...newCompany})});
       const d=await res.json();
-      if(d.success){showToast("✅ Société ajoutée");setShowAddForm(false);setNewCompany({nom:"",pays:"France",metier:"",devise:"EUR",couleur:"#C9A84C",siret:""});load();}
+      if(d.success){showToast("✅ Société ajoutée");window.dispatchEvent(new Event("xyra:societes-maj"));setShowAddForm(false);setNewCompany({nom:"",pays:"France",metier:"",devise:"EUR",couleur:"#C9A84C",siret:""});load();}
       else showToast("❌ "+d.error);
     }catch(e){showToast("❌ Erreur");}
   };
@@ -71,7 +71,7 @@ const PageMultiSocietes=({plan,planReel,showToast,UpgradeWall})=>{
     try{
       const res=await fetch('/api/multi-societes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'delete_company',id})});
       const d=await res.json();
-      if(d.success){showToast(d.archivee?"📦 Société archivée — ses données sont conservées":"✅ Société supprimée (elle était vide)");setSelectedCompany(null);load();}
+      if(d.success){showToast(d.archivee?"📦 Société archivée — ses données sont conservées":"✅ Société supprimée (elle était vide)");setSelectedCompany(null);window.dispatchEvent(new Event("xyra:societes-maj"));load();}
       else showToast("❌ "+(d.error||"Erreur"));
     }catch(e){showToast("❌ Erreur");}
   };
@@ -80,7 +80,7 @@ const PageMultiSocietes=({plan,planReel,showToast,UpgradeWall})=>{
     try{
       const res=await fetch('/api/multi-societes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'restore_company',id})});
       const d=await res.json();
-      if(d.success){showToast("✅ Société réactivée");load();}else showToast("❌ "+(d.error||"Erreur"));
+      if(d.success){showToast("✅ Société réactivée");window.dispatchEvent(new Event("xyra:societes-maj"));load();}else showToast("❌ "+(d.error||"Erreur"));
     }catch(e){showToast("❌ Erreur");}
   };
 
