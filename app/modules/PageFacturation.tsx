@@ -3,7 +3,7 @@ import { useState, useEffect } from "react";
 import { C, fmt, Card, CT, Btn, BtnGhost, TH, Td, STitle, Pill, Inp, conv } from "../lib/ui";
 import { FORMATION } from "../lib/seedData";
 import { hasAccess } from "../lib/plans";
-import { reglesPays, sommeFactures } from "../lib/pays";
+import { reglesPays, sommeFactures, deviseFacture } from "../lib/pays";
 
 const PageFacturation=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
   const[onglet,setOnglet]=useState("dashboard");
@@ -162,7 +162,7 @@ const PageFacturation=({plan, modulesActifs,showToast,UpgradeWall,activeCompany}
         {factures.slice(0,6).map((f,i)=><div key={i} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"8px 0",borderBottom:`1px solid ${C.border}22`}}>
           <div><div style={{fontSize:11,fontWeight:600}}>{f.numero}</div><div style={{fontSize:10,color:C.muted}}>{f.client_nom} · {f.date_emission}</div></div>
           <div style={{display:"flex",gap:6,alignItems:"center"}}>
-            <div style={{fontSize:11,fontWeight:700,color:C.gold}}>{fmt(f.montant_ttc,f.tenant_snapshot?.devise||deviseFact)}</div>
+            <div style={{fontSize:11,fontWeight:700,color:C.gold}}>{fmt(f.montant_ttc,deviseFacture(f))}</div>
             <Pill color={statutColor[f.statut]||C.muted}>{f.statut}</Pill>
           </div>
         </div>)}
@@ -262,9 +262,9 @@ const PageFacturation=({plan, modulesActifs,showToast,UpgradeWall,activeCompany}
           <Td style={{color:C.gold,fontWeight:700,fontSize:10}}>{f.numero}</Td>
           <Td style={{fontWeight:600}}>{f.client_nom}</Td>
           <Td style={{color:C.muted,fontSize:10}}>{f.date_emission}</Td>
-          <Td style={{color:C.text,fontWeight:600}}>{fmt(f.montant_ht,f.tenant_snapshot?.devise||deviseFact)}</Td>
-          <Td style={{color:C.orange}}>{fmt(f.montant_tva,f.tenant_snapshot?.devise||deviseFact)}</Td>
-          <Td style={{color:C.gold,fontWeight:700}}>{fmt(f.montant_ttc,f.tenant_snapshot?.devise||deviseFact)}</Td>
+          <Td style={{color:C.text,fontWeight:600}}>{fmt(f.montant_ht,deviseFacture(f))}</Td>
+          <Td style={{color:C.orange}}>{fmt(f.montant_tva,deviseFacture(f))}</Td>
+          <Td style={{color:C.gold,fontWeight:700}}>{fmt(f.montant_ttc,deviseFacture(f))}</Td>
           <Td><Pill color={statutColor[f.statut]||C.muted}>{f.statut}</Pill></Td>
           <Td><Pill color={f.statut_dgfip==="transmise"?C.green:f.statut_dgfip==="a_transmettre"?C.orange:C.muted}>{f.statut_dgfip==="non_applicable"?"N/A":f.statut_dgfip==="a_transmettre"?"À transmettre":f.statut_dgfip==="transmise"?"Transmise":"—"}</Pill></Td>
           <Td><div style={{display:"flex",gap:4,flexWrap:"wrap"}}>
