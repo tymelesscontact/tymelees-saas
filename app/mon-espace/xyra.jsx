@@ -462,7 +462,8 @@ export default function Xyra() {
             return item.label;
           };
           return NAV.map((grpOrig,gi)=>{
-            const grp=modulesAutorises?{...grpOrig,items:grpOrig.items.filter(it=>modulesAutorises.includes(it.id))}:grpOrig;
+            // Multi-Societes depend du forfait, pas du secteur : toujours visible quand le forfait y donne droit
+            const grp=modulesAutorises?{...grpOrig,items:grpOrig.items.filter(it=>modulesAutorises.includes(it.id)||(it.id==="multi_societes"&&(hasAccess(plan,it.id)||hasAccess(planReel,it.id))))}:grpOrig;
             if(grp.items.length===0)return null;
             return <div key={gi}>
             <div style={{fontSize:9,color:"#9090B8",letterSpacing:"0.2em",textTransform:"uppercase",padding:"10px 13px 3px",marginTop:gi>0?4:0,fontWeight:600}}>{grp.group}</div>
