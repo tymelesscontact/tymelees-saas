@@ -25,6 +25,7 @@ export type FactureCompta = FactureCA & {
   type_document?: string | null;
 };
 export type NoteFraisCompta = {
+  devise?: string | null;
   date?: string | null;
   created_at?: string | null;
   statut?: string | null;
@@ -44,7 +45,7 @@ type Origine = { _devise?: string; _src?: any }; // eslint-disable-line @typescr
 /**
  * Factures, lignes Wallet et notes de frais ramenees dans cible.vers, avant tout calcul.
  * Une donnee deja dans la bonne devise est rendue telle quelle (meme objet).
- * Les notes de frais n'ont pas de devise : elles sont en euros.
+ * Note de frais : sa devise (EUR si absente).
  * Facture : TTC et TVA convertis, HT = TTC - TVA (ecriture toujours equilibree).
  */
 export function donneesEnDevise<W extends TxCompta, F extends FactureCompta, N extends NoteFraisCompta>(
@@ -65,9 +66,10 @@ export function donneesEnDevise<W extends TxCompta, F extends FactureCompta, N e
       return { ...f, montant_ttc: ttc, montant_tva: tva, montant_ht: arrondi(ttc - tva), tenant_snapshot: { ...(f.tenant_snapshot || {}), devise: vers }, _devise: d, _src: f };
     }),
     notes: (notes || []).map(nf => {
-      if (vers === 'EUR') return nf;
+      const d = deviseTx(nf);
+      if (d === vers) return nf;
       const tva = nf.tva_deductible != null ? 'tva_deductible' : 'tva';
-      return { ...nf, montant: cv(nf.montant, 'EUR'), [tva]: cv(tvaNoteFrais(nf), 'EUR'), _devise: 'EUR', _src: nf };
+      return { ...nf, montant: cv(nf.montant, d), [tva]: cv(tvaNoteFrais(nf), d), devise: vers, _devise: d, _src: nf };
     }),
   };
 }

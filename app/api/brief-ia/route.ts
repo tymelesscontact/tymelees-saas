@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminClient, getTenantIdFromRequest } from '../../lib/supabaseServer';
-import { coutEmployeurMembre } from '../../lib/coutEquipe';
+import { coutEmployeurMembre, chargesFixesMensuelles } from '../../lib/coutEquipe';
 import { sommeFactures, montantFactureEn } from '../../lib/pays';
-import { conversionPourFactures } from '../../lib/tauxChange';
+import { conversionPourFactures, conversionPourDevises } from '../../lib/tauxChange';
 
 const sb = getAdminClient();
 
@@ -105,7 +105,7 @@ async function collecterSignaux(tenantId: string) {
     sb.from('contrats').select('id,titre,nom_membre,lien_expire_le').eq('tenant_id', tenantId).eq('statut', 'envoye').gt('lien_expire_le', maintenant),
     sb.from('evenements').select('id,titre,date_evenement').eq('tenant_id', tenantId).gte('date_evenement', maintenant).lte('date_evenement', dans7j),
     sb.from('factures').select('montant_ttc,date_emission,created_at,tenant_snapshot').eq('tenant_id', tenantId).eq('statut', 'payée'),
-    sb.from('charges').select('montant,frequence').eq('tenant_id', tenantId),
+    sb.from('charges').select('montant,frequence,devise').eq('tenant_id', tenantId),
     sb.from('crm_leads').select('id').eq('tenant_id', tenantId).eq('etape', 'Nouveau'),
   ]);
   const employesMargeNegative = await calculerEmployesEnMargeNegative(tenantId);
@@ -123,12 +123,8 @@ async function collecterSignaux(tenantId: string) {
     if (d.toISOString() >= debutMois) caMois += m;
     else if (d.toISOString() >= debutMoisDernier && d.toISOString() < finMoisDernier) caMoisDernier += m;
   });
-  const chargesMensuelles = (charges || []).reduce((a: number, c: any) => {
-    const m = Number(c.montant || 0);
-    if (c.frequence === 'annuelle') return a + m / 12;
-    if (c.frequence === 'ponctuelle') return a;
-    return a + m;
-  }, 0);
+  // Meme regle que partout (coutEquipe.ts), chaque charge ramenee en euros depuis sa devise
+  const chargesMensuelles = chargesFixesMensuelles(charges || [], { vers: 'EUR', conv: await conversionPourDevises((charges || []).map((c: { devise?: string | null }) => c.devise)) });
   const marge = caMois > 0 ? Math.round(((caMois - chargesMensuelles) / caMois) * 100) : 0;
 
   return {

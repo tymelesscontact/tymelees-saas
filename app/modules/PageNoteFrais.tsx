@@ -1,9 +1,19 @@
 "use client";
 import { useState, useEffect, useRef } from "react";
-import { C, Card, CT, Btn, BtnGhost, TH, Td, STitle, Pill, Inp, Sel, SM, Tabs } from "../lib/ui";
+import { C, Card, CT, Btn, BtnGhost, TH, Td, STitle, Pill, Inp, Sel, SM, Tabs, conv, DEVISES } from "../lib/ui";
+import { reglesPays } from "../lib/pays";
 import { hasAccess } from "../lib/plans";
 
 const PageNoteFrais=({plan,modulesActifs,showToast,activeCompany,UpgradeWall})=>{
+  // Devise de l'ecran (societe active, EUR en vue globale) et taux de TVA normal du pays
+  const reglesNdf=reglesPays(activeCompany?.pays);
+  const deviseEcran=String(activeCompany?.devise||reglesNdf.devise||"EUR").toUpperCase();
+  const tauxTvaPays=Number(reglesNdf.tauxTva?.[0]?.taux??20)/100;
+  // Chaque note ramenee dans la devise de l'ecran (inchangee si deja dans cette devise)
+  const enEcran=(n,champ="montant")=>{const v=Number(n?.[champ]||0),d=String(n?.devise||"EUR").toUpperCase();return d===deviseEcran?v:conv(v,d,deviseEcran);};
+  const sym=(d)=>(d==="EUR"?"€":" "+d);
+  // Plafonds legaux francais (en euros) : la note est comparee apres conversion en euros
+  const enEur=(n)=>{const v=Number(n?.montant||0),d=String(n?.devise||"EUR").toUpperCase();return d==="EUR"?v:conv(v,d,"EUR");};
   const[onglet,setOnglet]=useState("saisie");
   const[notes,setNotes]=useState([]);
   const[loadingNotes,setLoadingNotes]=useState(true);
@@ -21,7 +31,7 @@ const PageNoteFrais=({plan,modulesActifs,showToast,activeCompany,UpgradeWall})=>
   useEffect(()=>{
     chargerNotes();
   },[activeCompany?.id]);
-  const[form,setForm]=useState({employe:"",date:"",categorie:"Transport",marchand:"",montant:"",tva:"",projet:"",notes:"",justificatif:false});
+  const[form,setForm]=useState({employe:"",date:"",categorie:"Transport",marchand:"",montant:"",tva:"",projet:"",notes:"",justificatif:false,devise:null as string|null});
   const[scanning,setScanning]=useState(false);
   const[envoiEnCours,setEnvoiEnCours]=useState(false);
   const[justifInfo,setJustifInfo]=useState(null);
@@ -75,6 +85,7 @@ const PageNoteFrais=({plan,modulesActifs,showToast,activeCompany,UpgradeWall})=>
         setForm(f=>({...f,
           marchand:d.marchand||f.marchand,
           montant:d.montant_ttc?String(d.montant_ttc):f.montant,
+          devise:/^[A-Za-z]{3}$/.test(String(d.devise||""))?String(d.devise).toUpperCase():f.devise,
           tva:d.tva?String(d.tva):f.tva,
           categorie:d.categorie||f.categorie,
           date:d.date||new Date().toISOString().slice(0,10),
@@ -82,9 +93,9 @@ const PageNoteFrais=({plan,modulesActifs,showToast,activeCompany,UpgradeWall})=>
         }));
         if(data.justificatif)setJustifInfo(data.justificatif);
         if(data.doublon){
-          showToast("⚠️ Deja utilise le "+data.doublon.date+" ("+data.doublon.marchand+" · "+data.doublon.montant+"€)");
+          showToast("⚠️ Deja utilise le "+data.doublon.date+" ("+data.doublon.marchand+" · "+data.doublon.montant+sym(String(d.devise||"EUR").toUpperCase())+")");
         }else{
-          showToast("🤖 Lea : "+(d.marchand||"marchand ?")+" · "+(d.montant_ttc||"?")+"€ · "+(d.date||"?")+" · "+(d.confiance||"—")+"%");
+          showToast("🤖 Lea : "+(d.marchand||"marchand ?")+" · "+(d.montant_ttc||"?")+sym(String(d.devise||"EUR").toUpperCase())+" · "+(d.date||"?")+" · "+(d.confiance||"—")+"%");
         }
       }else{
         showToast("⚠️ "+(data.error||"Ticket illisible — remplissez manuellement"));
@@ -109,7 +120,9 @@ const PageNoteFrais=({plan,modulesActifs,showToast,activeCompany,UpgradeWall})=>
     if(!form.employe||!form.montant||!form.date)return showToast("⚠️ Remplissez les champs obligatoires");
     setEnvoiEnCours(true);
     const plafond=plafonds[form.categorie];
-    if(plafond&&parseFloat(form.montant)>plafond)showToast("⚠️ Plafond légal dépassé — "+form.categorie+" : "+plafond+"€ max");
+    // Plafonds legaux exprimes en euros : le montant est compare apres conversion
+    const montantEur=(form.devise||deviseEcran)!=="EUR"?conv(parseFloat(form.montant)||0,form.devise||deviseEcran,"EUR"):parseFloat(form.montant);
+    if(plafond&&montantEur>plafond)showToast("⚠️ Plafond légal dépassé — "+form.categorie+" : "+plafond+"€ max");
     try{
       const res=await fetch('/api/notefrais',{
         method:'POST',
@@ -122,6 +135,7 @@ const PageNoteFrais=({plan,modulesActifs,showToast,activeCompany,UpgradeWall})=>
           marchand:form.marchand,
           montant:parseFloat(form.montant)||0,
           tva:parseFloat(form.tva)||0,
+          devise:form.devise||deviseEcran,
           justificatif:form.justificatif,
           compte_cpt:comptes[form.categorie],
           projet:form.projet,
@@ -137,7 +151,7 @@ const PageNoteFrais=({plan,modulesActifs,showToast,activeCompany,UpgradeWall})=>
       const data=await res.json();
       if(data.note){
         setNotes(n=>[{...data.note,compteCpt:data.note.compte_cpt},...n]);
-        setForm({employe:"",date:"",categorie:"Transport",marchand:"",montant:"",tva:"",projet:"",notes:"",justificatif:false});
+        setForm({employe:"",date:"",categorie:"Transport",marchand:"",montant:"",tva:"",projet:"",notes:"",justificatif:false,devise:null});
         setJustifInfo(null);
         showToast("✅ Note soumise — en attente de validation"); chargerNotes();
       }else{showToast("❌ Erreur lors de la soumission");}
@@ -211,25 +225,26 @@ const PageNoteFrais=({plan,modulesActifs,showToast,activeCompany,UpgradeWall})=>
     const liste=notesDuMois();
     if(liste.length===0)return showToast("ℹ️ Aucune note de frais ce mois-ci");
     const esc=(v)=>String(v??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
-    const eur=(v)=>Number(v||0).toFixed(2).replace(".",",")+" €";
-    const parCat={};liste.forEach(n=>{parCat[n.categorie||"Autre"]=(parCat[n.categorie||"Autre"]||0)+Number(n.montant||0);});
-    const total=liste.reduce((a,n)=>a+Number(n.montant||0),0);
+    const eur=(v,d=deviseEcran)=>Number(v||0).toFixed(2).replace(".",",")+" "+(d==="EUR"?"€":d);
+    // Totaux dans la devise de l'ecran ; chaque note garde sa propre devise dans la liste
+    const parCat={};liste.forEach(n=>{parCat[n.categorie||"Autre"]=(parCat[n.categorie||"Autre"]||0)+enEcran(n);});
+    const total=liste.reduce((a,n)=>a+enEcran(n),0);
     const libMois=new Date(moisCourant+"-15").toLocaleDateString("fr-FR",{month:"long",year:"numeric"});
     const barres=Object.entries(parCat).sort((a,b)=>b[1]-a[1]).map(([c,v])=>`<tr><td>${esc(c)}</td><td style="width:50%"><div style="background:#C9A84C;height:10px;width:${total>0?Math.round(v/total*100):0}%"></div></td><td>${eur(v)}</td></tr>`).join("");
     const w=window.open("","_blank");
     if(!w)return showToast("⚠️ Autorisez les fenêtres pour ce site");
-    w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Notes de frais ${esc(libMois)}</title><style>body{font-family:sans-serif;padding:28px;color:#111}table{border-collapse:collapse;width:100%;margin:10px 0 22px}td,th{border-bottom:1px solid #ddd;padding:6px;text-align:left;font-size:12px}@media print{button{display:none}}</style></head><body><h1>Notes de frais — ${esc(libMois)}</h1><p>${liste.length} note(s) · Total ${eur(total)} TTC</p><h3>Par catégorie</h3><table>${barres}</table><h3>Détail</h3><table><tr><th>Date</th><th>Salarié</th><th>Catégorie</th><th>Marchand</th><th>Montant</th><th>Statut</th></tr>${liste.map(n=>`<tr><td>${esc(n.date)}</td><td>${esc(n.employe)}</td><td>${esc(n.categorie)}</td><td>${esc(n.marchand)}</td><td>${eur(n.montant)}</td><td>${esc(n.statut)}</td></tr>`).join("")}</table><button onclick="window.print()">🖨 Imprimer / Enregistrer en PDF</button><script>window.onload=()=>window.print()<\/script></body></html>`);
+    w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Notes de frais ${esc(libMois)}</title><style>body{font-family:sans-serif;padding:28px;color:#111}table{border-collapse:collapse;width:100%;margin:10px 0 22px}td,th{border-bottom:1px solid #ddd;padding:6px;text-align:left;font-size:12px}@media print{button{display:none}}</style></head><body><h1>Notes de frais — ${esc(libMois)}</h1><p>${liste.length} note(s) · Total ${eur(total)} TTC</p><h3>Par catégorie</h3><table>${barres}</table><h3>Détail</h3><table><tr><th>Date</th><th>Salarié</th><th>Catégorie</th><th>Marchand</th><th>Montant</th><th>Statut</th></tr>${liste.map(n=>`<tr><td>${esc(n.date)}</td><td>${esc(n.employe)}</td><td>${esc(n.categorie)}</td><td>${esc(n.marchand)}</td><td>${eur(n.montant,String(n.devise||"EUR").toUpperCase())}</td><td>${esc(n.statut)}</td></tr>`).join("")}</table><button onclick="window.print()">🖨 Imprimer / Enregistrer en PDF</button><script>window.onload=()=>window.print()<\/script></body></html>`);
     w.document.close();
   };
-  const totalMois=notes.reduce((a,n)=>a+n.montant,0);
-  const totalValidé=notes.filter(n=>n.statut==="validé").reduce((a,n)=>a+n.montant,0);
-  const totalTVA=notes.filter(n=>n.statut==="validé").reduce((a,n)=>a+n.tva,0);
+  const totalMois=notes.reduce((a,n)=>a+enEcran(n),0);
+  const totalValidé=notes.filter(n=>n.statut==="validé").reduce((a,n)=>a+enEcran(n),0);
+  const totalTVA=notes.filter(n=>n.statut==="validé").reduce((a,n)=>a+enEcran(n,"tva"),0);
   const enAttente=notes.filter(n=>n.statut==="en_attente");
   const notesFiltrées=filterStatut==="tous"?notes:notes.filter(n=>n.statut===filterStatut);
 
   // Dépenses par catégorie
   const depCat={};
-  cats.forEach(c=>{depCat[c]=notes.filter(n=>n.categorie===c).reduce((a,n)=>a+n.montant,0);});
+  cats.forEach(c=>{depCat[c]=notes.filter(n=>n.categorie===c).reduce((a,n)=>a+enEcran(n),0);});
 
   if(!hasAccess(plan,"notefrais",modulesActifs))return <div style={{padding:20}}><UpgradeWall page="notefrais" plan={plan}/></div>;
 
@@ -247,7 +262,7 @@ const PageNoteFrais=({plan,modulesActifs,showToast,activeCompany,UpgradeWall})=>
         </div>
       </div>
       <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8,flexShrink:0}}>
-        {[[totalMois.toFixed(2)+"€","Total mois",C.blue],[totalValidé.toFixed(2)+"€","Validé",C.green],[totalTVA.toFixed(2)+"€","TVA récup.",C.teal],[enAttente.length+" notes","En attente",C.gold]].map(([v,l,c],i)=>(
+        {[[totalMois.toFixed(2)+sym(deviseEcran),"Total mois",C.blue],[totalValidé.toFixed(2)+sym(deviseEcran),"Validé",C.green],[totalTVA.toFixed(2)+sym(deviseEcran),"TVA récup.",C.teal],[enAttente.length+" notes","En attente",C.gold]].map(([v,l,c],i)=>(
           <div key={i} style={{background:C.card2,borderRadius:8,padding:"8px 12px",textAlign:"center",border:`1px solid ${c}33`}}>
             <div style={{fontSize:14,fontWeight:700,color:c}}>{v}</div>
             <div style={{fontSize:9,color:C.muted}}>{l}</div>
@@ -261,7 +276,7 @@ const PageNoteFrais=({plan,modulesActifs,showToast,activeCompany,UpgradeWall})=>
       <span style={{fontSize:18}}>⏳</span>
       <div style={{flex:1}}>
         <span style={{fontSize:12,fontWeight:600,color:C.gold}}>{enAttente.length} note(s) en attente de validation</span>
-        <span style={{fontSize:11,color:C.muted,marginLeft:8}}>Montant total : {enAttente.reduce((a,n)=>a+n.montant,0).toFixed(2)}€</span>
+        <span style={{fontSize:11,color:C.muted,marginLeft:8}}>Montant total : {enAttente.reduce((a,n)=>a+enEcran(n),0).toFixed(2)}{sym(deviseEcran)}</span>
       </div>
       <button onClick={()=>setOnglet("validation")} style={{background:C.gold,color:"#000",border:"none",borderRadius:6,padding:"6px 12px",cursor:"pointer",fontSize:11,fontWeight:700,fontFamily:"inherit"}}>Valider →</button>
     </div>}
@@ -310,9 +325,12 @@ const PageNoteFrais=({plan,modulesActifs,showToast,activeCompany,UpgradeWall})=>
             <Inp value={form.marchand} onChange={e=>setForm(f=>({...f,marchand:e.target.value}))} placeholder="Ex: Uber, Brasserie du Centre..."/>
           </div>
           <div>
-            <label style={{fontSize:10,color:C.muted,display:"block",marginBottom:3}}>Montant TTC (€) *</label>
-            <Inp type="number" value={form.montant} onChange={e=>setForm(f=>({...f,montant:e.target.value,tva:(parseFloat(e.target.value)*0.2/1.2).toFixed(2)}))} placeholder="0.00"/>
-            {plafonds[form.categorie]&&parseFloat(form.montant)>plafonds[form.categorie]&&<div style={{fontSize:9,color:C.red,marginTop:2}}>⚠️ Plafond légal : {plafonds[form.categorie]}€</div>}
+            <label style={{fontSize:10,color:C.muted,display:"block",marginBottom:3}}>Montant TTC *</label>
+            <div style={{display:"flex",gap:6}}>
+              <Inp type="number" value={form.montant} onChange={e=>setForm(f=>({...f,montant:e.target.value,tva:(parseFloat(e.target.value)*tauxTvaPays/(1+tauxTvaPays)).toFixed(2)}))} placeholder="0.00"/>
+              <Sel value={form.devise||deviseEcran} onChange={e=>setForm(f=>({...f,devise:e.target.value}))} style={{width:96}}>{DEVISES.map(d=><option key={d.code} value={d.code}>{d.code}</option>)}</Sel>
+            </div>
+            {plafonds[form.categorie]&&((form.devise||deviseEcran)!=="EUR"?conv(parseFloat(form.montant)||0,form.devise||deviseEcran,"EUR"):parseFloat(form.montant))>plafonds[form.categorie]&&<div style={{fontSize:9,color:C.red,marginTop:2}}>⚠️ Plafond légal : {plafonds[form.categorie]}€</div>}
           </div>
           <div>
             <label style={{fontSize:10,color:C.muted,display:"block",marginBottom:3}}>TVA (auto-calculée)</label>
@@ -359,7 +377,7 @@ const PageNoteFrais=({plan,modulesActifs,showToast,activeCompany,UpgradeWall})=>
             return <div key={i} style={{marginBottom:10}}>
               <div style={{display:"flex",justifyContent:"space-between",fontSize:11,marginBottom:3}}>
                 <span>{c}</span>
-                <span style={{color:pct>80?C.red:pct>60?C.orange:C.green,fontWeight:700}}>{dep.toFixed(0)}€ / {bud}€</span>
+                <span style={{color:pct>80?C.red:pct>60?C.orange:C.green,fontWeight:700}}>{dep.toFixed(0)}{sym(deviseEcran)} / {bud}{sym(deviseEcran)}</span>
               </div>
               <div style={{height:6,background:C.border,borderRadius:3,overflow:"hidden"}}>
                 <div style={{height:"100%",width:pct+"%",background:pct>80?C.red:pct>60?C.orange:C.green,borderRadius:3,transition:"width .5s"}}/>
@@ -399,8 +417,8 @@ const PageNoteFrais=({plan,modulesActifs,showToast,activeCompany,UpgradeWall})=>
               <Td style={{fontWeight:600,fontSize:11}}>{n.employe}</Td>
               <Td><Pill color={C.blue}>{n.categorie}</Pill></Td>
               <Td style={{fontSize:11}}>{n.marchand}</Td>
-              <Td style={{fontWeight:700,color:C.gold}}>{n.montant.toFixed(2)}€</Td>
-              <Td style={{color:C.teal,fontSize:10}}>{n.tva.toFixed(2)}€</Td>
+              <Td style={{fontWeight:700,color:C.gold}}>{n.montant.toFixed(2)}{sym(String(n.devise||"EUR").toUpperCase())}</Td>
+              <Td style={{color:C.teal,fontSize:10}}>{n.tva.toFixed(2)}{sym(String(n.devise||"EUR").toUpperCase())}</Td>
               <Td style={{fontFamily:"monospace",fontSize:10,color:C.muted}}>{n.compteCpt}</Td>
               <Td style={{fontSize:10,color:C.muted}}>{n.projet||"—"}</Td>
               <Td style={{textAlign:"center"}}>{n.justificatif_chemin
@@ -431,8 +449,8 @@ const PageNoteFrais=({plan,modulesActifs,showToast,activeCompany,UpgradeWall})=>
               <div style={{fontSize:10,color:C.muted}}>{n.date} · {n.marchand}</div>
             </div>
             <div style={{textAlign:"right"}}>
-              <div style={{fontSize:18,fontWeight:700,color:C.gold}}>{n.montant.toFixed(2)}€</div>
-              <div style={{fontSize:10,color:C.teal}}>TVA : {n.tva.toFixed(2)}€</div>
+              <div style={{fontSize:18,fontWeight:700,color:C.gold}}>{n.montant.toFixed(2)}{sym(String(n.devise||"EUR").toUpperCase())}</div>
+              <div style={{fontSize:10,color:C.teal}}>TVA : {n.tva.toFixed(2)}{sym(String(n.devise||"EUR").toUpperCase())}</div>
             </div>
           </div>
           <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:8,marginBottom:12}}>
@@ -444,7 +462,7 @@ const PageNoteFrais=({plan,modulesActifs,showToast,activeCompany,UpgradeWall})=>
             ))}
           </div>
           {!n.justificatif&&<div style={{background:`${C.orange}11`,border:`1px solid ${C.orange}33`,borderRadius:6,padding:8,marginBottom:10,fontSize:11,color:C.orange}}>⚠️ Pas de justificatif joint</div>}
-          {plafonds[n.categorie]&&n.montant>plafonds[n.categorie]&&<div style={{background:`${C.red}11`,border:`1px solid ${C.red}33`,borderRadius:6,padding:8,marginBottom:10,fontSize:11,color:C.red}}>⚠️ Plafond légal dépassé ({plafonds[n.categorie]}€ max)</div>}
+          {plafonds[n.categorie]&&enEur(n)>plafonds[n.categorie]&&<div style={{background:`${C.red}11`,border:`1px solid ${C.red}33`,borderRadius:6,padding:8,marginBottom:10,fontSize:11,color:C.red}}>⚠️ Plafond légal dépassé ({plafonds[n.categorie]}€ max)</div>}
           <div style={{display:"flex",gap:8}}>
             <Btn onClick={()=>{valider(n.id);}} style={{flex:1,background:C.green,justifyContent:"center"}}>✅ Valider et créer écriture comptable</Btn>
             <BtnGhost onClick={()=>{refuser(n.id);}} style={{flex:1,justifyContent:"center",borderColor:C.red,color:C.red}}>❌ Refuser</BtnGhost>
@@ -465,7 +483,7 @@ const PageNoteFrais=({plan,modulesActifs,showToast,activeCompany,UpgradeWall})=>
             return <div key={i} style={{marginBottom:10}}>
               <div style={{display:"flex",justifyContent:"space-between",fontSize:11,marginBottom:3}}>
                 <span>{c}</span>
-                <span style={{fontWeight:700,color:C.gold}}>{dep.toFixed(2)}€ <span style={{color:C.muted,fontWeight:400}}>({pct}%)</span></span>
+                <span style={{fontWeight:700,color:C.gold}}>{dep.toFixed(2)}{sym(deviseEcran)} <span style={{color:C.muted,fontWeight:400}}>({pct}%)</span></span>
               </div>
               <SM val={dep} max={totalMois||1} color={C.gold}/>
             </div>;
@@ -478,7 +496,7 @@ const PageNoteFrais=({plan,modulesActifs,showToast,activeCompany,UpgradeWall})=>
             return <div key={i} style={{marginBottom:10}}>
               <div style={{display:"flex",justifyContent:"space-between",fontSize:11,marginBottom:3}}>
                 <span>{emp}</span>
-                <span style={{fontWeight:700,color:C.blue}}>{dep.toFixed(2)}€</span>
+                <span style={{fontWeight:700,color:C.blue}}>{dep.toFixed(2)}{sym(deviseEcran)}</span>
               </div>
               <SM val={dep} max={totalMois||1} color={C.blue}/>
             </div>;
@@ -486,7 +504,7 @@ const PageNoteFrais=({plan,modulesActifs,showToast,activeCompany,UpgradeWall})=>
         </Card>
       </div>
       <div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:10,marginBottom:12}}>
-        {[[totalMois.toFixed(2)+"€","Total dépenses",C.blue],[totalValidé.toFixed(2)+"€","Validé",C.green],[totalTVA.toFixed(2)+"€","TVA récupérable",C.teal],[(totalMois-totalValidé).toFixed(2)+"€","En attente",C.gold]].map(([v,l,c],i)=>(
+        {[[totalMois.toFixed(2)+sym(deviseEcran),"Total dépenses",C.blue],[totalValidé.toFixed(2)+sym(deviseEcran),"Validé",C.green],[totalTVA.toFixed(2)+sym(deviseEcran),"TVA récupérable",C.teal],[(totalMois-totalValidé).toFixed(2)+sym(deviseEcran),"En attente",C.gold]].map(([v,l,c],i)=>(
           <CT key={i} style={{textAlign:"center",borderColor:`${c}33`}}>
             <div style={{fontSize:18,fontWeight:700,color:c}}>{v}</div>
             <div style={{fontSize:9,color:C.muted}}>{l}</div>
@@ -499,7 +517,7 @@ const PageNoteFrais=({plan,modulesActifs,showToast,activeCompany,UpgradeWall})=>
           {totalMois===0?"Aucune donnée — soumettez vos premières notes de frais.":
           depCat["Repas"]>200?"⚠️ Les frais de repas sont élevés ce mois-ci. Rappel : plafond légal 20.70€ par repas.":
           notes.filter(n=>!n.justificatif).length>0?`⚠️ ${notes.filter(n=>!n.justificatif).length} note(s) sans justificatif — risque fiscal en cas de contrôle.`:
-          "✅ Vos notes de frais sont conformes. TVA récupérable : "+totalTVA.toFixed(2)+"€."}
+          "✅ Vos notes de frais sont conformes. TVA récupérable : "+totalTVA.toFixed(2)+sym(deviseEcran)+"."}
         </div>
       </Card>
     </div>}
@@ -548,7 +566,7 @@ const PageNoteFrais=({plan,modulesActifs,showToast,activeCompany,UpgradeWall})=>
           <div key={i} style={{display:"flex",alignItems:"center",gap:10,marginBottom:10}}>
             <span style={{fontSize:11,flex:1}}>{c}</span>
             <Inp type="number" value={budget[c]} onChange={e=>setBudget(b=>({...b,[c]:parseFloat(e.target.value)||0}))} style={{width:80,textAlign:"right"}}/>
-            <span style={{fontSize:11,color:C.muted}}>€/mois</span>
+            <span style={{fontSize:11,color:C.muted}}>{deviseEcran==="EUR"?"€":deviseEcran}/mois</span>
           </div>
         ))}
         <Btn onClick={enregistrerBudgets} style={{width:"100%",justifyContent:"center",marginTop:8}}>💾 Sauvegarder</Btn>

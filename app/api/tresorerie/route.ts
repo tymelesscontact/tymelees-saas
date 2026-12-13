@@ -136,7 +136,8 @@ export async function GET(req: NextRequest) {
   const moyEntrees = dernieres4.reduce((a, s) => a + s.entrees, 0) / Math.max(1, dernieres4.length);
   const moySorties = dernieres4.reduce((a, s) => a + s.sorties, 0) / Math.max(1, dernieres4.length);
   // Charges annuelles ramenees au mois (/12), ponctuelles exclues (avant : toutes comptees en entier chaque mois)
-  const chargesMensuelles = chargesFixesMensuelles(charges);
+  // Trésorerie en euros : chaque charge ramenee en euros depuis sa devise (taux lus seulement si besoin)
+  const chargesMensuelles = chargesFixesMensuelles(charges, { vers: 'EUR', conv: await conversionPourDevises(charges.map((c: { devise?: string | null }) => c.devise)) });
   // CA mensuel estime a partir des 4 dernieres semaines (sert a comparer au cout mensuel de l'equipe)
   const caMensuelEstime = Math.round(moyEntrees * 52 / 12);
   const chargesHebdo = chargesMensuelles / 4.33;

@@ -1,6 +1,7 @@
 "use client";
 import { useState, useEffect } from "react";
-import { C, fmt, Card, CT, Btn, BtnGhost, TH, Td, KPI, STitle, Pill, Inp, SM, Tabs } from "../lib/ui";
+import { C, fmt, Card, CT, Btn, BtnGhost, TH, Td, KPI, STitle, Pill, Inp, Sel, SM, Tabs, conv, DEVISES } from "../lib/ui";
+import { reglesPays } from "../lib/pays";
 import { hasAccess } from "../lib/plans";
 
 const RISQUE_COULEUR={Faible:"green",Moyen:"orange",Élevé:"red"};
@@ -113,10 +114,14 @@ const PageInvestissement=({plan, modulesActifs,showToast,UpgradeWall,activeCompa
 
 // ─── TAB CHARGES ──────────────────────────────────────────────
 export const TabCharges=({showToast,activeCompany})=>{
+  // Devise de l'ecran : celle de la societe active (EUR en vue globale)
+  const deviseEcran=String(activeCompany?.devise||reglesPays(activeCompany?.pays).devise||"EUR").toUpperCase();
+  const formVide={categorie:"",libelle:"",montant:"",frequence:"mensuelle",devise:deviseEcran};
+  const enEcran=(c)=>{const v=Number(c?.montant||0),d=String(c?.devise||"EUR").toUpperCase();return d===deviseEcran?v:conv(v,d,deviseEcran);};
   const[charges,setCharges]=useState([]);
   const[loading,setLoading]=useState(true);
   const[showForm,setShowForm]=useState(false);
-  const[form,setForm]=useState({categorie:"",libelle:"",montant:"",frequence:"mensuelle"});
+  const[form,setForm]=useState(formVide);
   const[editId,setEditId]=useState(null);
 
   const load=async()=>{
@@ -130,16 +135,17 @@ export const TabCharges=({showToast,activeCompany})=>{
   };
   useEffect(()=>{load();},[activeCompany?.id]);
 
-  const total=charges.reduce((a,c)=>a+Number(c.montant||0),0);
+  // Total dans la devise de l'ecran : chaque charge convertie depuis sa devise
+  const total=charges.reduce((a,c)=>a+enEcran(c),0);
 
   const sauvegarder=async()=>{
     if(!form.categorie||!form.montant)return showToast("⚠️ Catégorie et montant requis");
     try{
-      const res=await fetch('/api/charges',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:editId?'modifier':'creer',id:editId,...form})});
+      const res=await fetch('/api/charges',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:editId?'modifier':'creer',id:editId,...form,company_id:activeCompany?.id||null})});
       const data=await res.json();
       if(data.success){
         showToast(editId?"✅ Charge modifiée":"✅ Charge ajoutée");
-        setForm({categorie:"",libelle:"",montant:"",frequence:"mensuelle"});setEditId(null);setShowForm(false);
+        setForm(formVide);setEditId(null);setShowForm(false);
         load();
       }else showToast("❌ Erreur");
     }catch(e){showToast("❌ Erreur de connexion");}
@@ -156,14 +162,17 @@ export const TabCharges=({showToast,activeCompany})=>{
     <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12}}>
       <STitle>📊 Charges mensuelles</STitle>
       <div style={{display:"flex",gap:8,alignItems:"center"}}>
-        <Pill color={C.red}>{fmt(total)} / mois</Pill>
-        <Btn onClick={()=>{setShowForm(s=>!s);setEditId(null);setForm({categorie:"",libelle:"",montant:"",frequence:"mensuelle"});}} style={{fontSize:11,padding:"5px 12px"}}>+ Ajouter</Btn>
+        <Pill color={C.red}>{fmt(total,deviseEcran)} / mois</Pill>
+        <Btn onClick={()=>{setShowForm(s=>!s);setEditId(null);setForm(formVide);}} style={{fontSize:11,padding:"5px 12px"}}>+ Ajouter</Btn>
       </div>
     </div>
     {showForm&&<div style={{background:C.card2,borderRadius:8,padding:12,marginBottom:12,border:`1px solid ${C.gold}33`}}>
       <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8,marginBottom:8}}>
         <Inp value={form.categorie} onChange={e=>setForm(f=>({...f,categorie:e.target.value}))} placeholder="Catégorie (ex: Loyer, Assurance)"/>
-        <Inp value={form.montant} onChange={e=>setForm(f=>({...f,montant:e.target.value}))} placeholder="Montant (€)"/>
+        <div style={{display:"flex",gap:6}}>
+          <Inp value={form.montant} onChange={e=>setForm(f=>({...f,montant:e.target.value}))} placeholder="Montant"/>
+          <Sel value={form.devise||deviseEcran} onChange={e=>setForm(f=>({...f,devise:e.target.value}))} style={{width:96}}>{DEVISES.map(d=><option key={d.code} value={d.code}>{d.code}</option>)}</Sel>
+        </div>
         <Inp value={form.libelle} onChange={e=>setForm(f=>({...f,libelle:e.target.value}))} placeholder="Détail (optionnel)" style={{gridColumn:"span 2"}}/>
       </div>
       <div style={{display:"flex",gap:8}}><Btn onClick={sauvegarder}>✅ Enregistrer</Btn><BtnGhost onClick={()=>setShowForm(false)}>Annuler</BtnGhost></div>
@@ -174,10 +183,10 @@ export const TabCharges=({showToast,activeCompany})=>{
       <thead><tr><TH>Catégorie</TH><TH>Montant/mois</TH><TH>% du total</TH><TH>Action</TH></tr></thead>
       <tbody>{charges.map((c,i)=><tr key={c.id}>
         <Td style={{fontWeight:600}}>{c.categorie}{c.libelle?` — ${c.libelle}`:""}</Td>
-        <Td style={{color:C.red,fontWeight:700}}>{fmt(c.montant)}</Td>
-        <Td><div style={{display:"flex",alignItems:"center",gap:6}}><SM val={c.montant} max={total} color={C.red}/><span style={{fontSize:10,color:C.muted}}>{total>0?Math.round(c.montant/total*100):0}%</span></div></Td>
+        <Td style={{color:C.red,fontWeight:700}}>{fmt(c.montant,String(c.devise||"EUR").toUpperCase())}</Td>
+        <Td><div style={{display:"flex",alignItems:"center",gap:6}}><SM val={enEcran(c)} max={total} color={C.red}/><span style={{fontSize:10,color:C.muted}}>{total>0?Math.round(enEcran(c)/total*100):0}%</span></div></Td>
         <Td><div style={{display:"flex",gap:4}}>
-          <BtnGhost onClick={()=>{setEditId(c.id);setForm({categorie:c.categorie,libelle:c.libelle||"",montant:c.montant,frequence:c.frequence});setShowForm(true);}} style={{fontSize:10,padding:"3px 8px"}}>✏️</BtnGhost>
+          <BtnGhost onClick={()=>{setEditId(c.id);setForm({categorie:c.categorie,libelle:c.libelle||"",montant:c.montant,frequence:c.frequence,devise:String(c.devise||"EUR").toUpperCase()});setShowForm(true);}} style={{fontSize:10,padding:"3px 8px"}}>✏️</BtnGhost>
           <BtnGhost onClick={()=>supprimer(c.id)} style={{fontSize:10,padding:"3px 8px",color:C.red}}>✕</BtnGhost>
         </div></Td>
       </tr>)}</tbody>

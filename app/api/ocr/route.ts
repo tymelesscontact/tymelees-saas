@@ -110,8 +110,9 @@ export async function POST(req: NextRequest) {
 {
   "marchand": "nom du commerce ou fournisseur",
   "date": "date au format YYYY-MM-DD",
-  "montant_ttc": nombre en euros,
-  "tva": montant TVA en euros,
+  "montant_ttc": nombre, montant total TTC tel qu'ecrit sur le ticket (sans conversion),
+  "tva": nombre, montant de TVA tel qu'ecrit sur le ticket (sans conversion),
+  "devise": code ISO a 3 lettres de la monnaie du ticket ("EUR" pour €, "XOF" pour FCFA / F CFA, "MAD" pour DH / dirham, "USD" pour $...),
   "categorie": "Transport" ou "Repas" ou "Hebergement" ou "Fournitures" ou "Telecom" ou "Formation" ou "Autre",
   "confiance": nombre entre 0 et 100 representant la qualite de lecture du ticket
 }

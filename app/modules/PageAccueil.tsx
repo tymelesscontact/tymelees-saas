@@ -62,7 +62,7 @@ const PageAccueil=({notifs,setNotifs,profil,setPage,activeCompany,vueGlobale})=>
         setCaReel(caM);setCaMoisDernier(caMp);
         setTendance(caM>caMp?"hausse":caM<caMp?"baisse":"stable");
         const charges=(chRes.charges||[]);
-        const totalCh=Math.round(chargesFixesMensuelles(charges));
+        const totalCh=Math.round(chargesFixesMensuelles(charges,{vers:"EUR",conv})); // en euros, comme le CA
         setTotalCharges(totalCh);
         const marge=caM>0?Math.round(((caM-totalCh)/caM)*100):0;
         setMargeNette(Math.max(0,Math.min(100,marge)));

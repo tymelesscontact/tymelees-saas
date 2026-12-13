@@ -28,12 +28,20 @@ export async function POST(req: NextRequest) {
 
   if (action === 'creer' || action === 'modifier') {
     const { id, categorie, libelle, montant, frequence } = body;
+    // Devise de la charge (code a 3 lettres, ex. EUR, XOF) ; absente = EUR
+    const devise = typeof body.devise === 'string' && /^[A-Za-z]{3}$/.test(body.devise) ? body.devise.toUpperCase() : null;
     if (action === 'modifier' && id) {
-      const { error } = await sb.from('charges').update({ categorie, libelle, montant: Number(montant), frequence }).eq('id', id).eq('tenant_id', tenantId);
+      const { error } = await sb.from('charges').update({ categorie, libelle, montant: Number(montant), frequence, ...(devise ? { devise } : {}) }).eq('id', id).eq('tenant_id', tenantId);
       if (error) return NextResponse.json({ error: error.message }, { status: 500 });
       return NextResponse.json({ success: true });
     }
-    const { data, error } = await sb.from('charges').insert({ categorie, libelle, montant: Number(montant), frequence: frequence || 'mensuelle', tenant_id: tenantId }).select().single();
+    // Rattachee a la societe active (avant : jamais rattachee, comptee pour toutes les societes)
+    let companyId = typeof body.company_id === 'string' && UUID_RE.test(body.company_id) ? body.company_id : null;
+    if (companyId) {
+      const { data: soc } = await sb.from('companies').select('id').eq('id', companyId).eq('tenant_id', tenantId).maybeSingle();
+      if (!soc) companyId = null; // societe d'un autre compte : jamais rattachee
+    }
+    const { data, error } = await sb.from('charges').insert({ categorie, libelle, montant: Number(montant), frequence: frequence || 'mensuelle', devise: devise || 'EUR', company_id: companyId, tenant_id: tenantId }).select().single();
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
     return NextResponse.json({ success: true, charge: data });
   }
