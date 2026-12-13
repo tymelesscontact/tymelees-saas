@@ -19,6 +19,7 @@ const PageMultiSocietes=({plan,planReel,showToast,UpgradeWall})=>{
   const[seuils,setSeuils]=useState({critique:2000,bas:5000});
   const[infoTaux,setInfoTaux]=useState(null);
   const[quota,setQuota]=useState(null);
+  const[transfertEnCours,setTransfertEnCours]=useState(false);
 
   const load=async()=>{
     setLoading(true);
@@ -95,12 +96,15 @@ const PageMultiSocietes=({plan,planReel,showToast,UpgradeWall})=>{
   const effectuerTransfert=async()=>{
     if(!newTransfer.from_company_id||!newTransfer.to_company_id||!newTransfer.montant)return showToast("⚠️ Remplis tous les champs");
     if(newTransfer.from_company_id===newTransfer.to_company_id)return showToast("⚠️ Même société source et destination");
+    if(transfertEnCours)return; // pas de double envoi (double-clic)
+    setTransfertEnCours(true);
     try{
       const res=await fetch('/api/multi-societes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'intercompany_transfer',...newTransfer})});
       const d=await res.json();
       if(d.success){showToast(`✅ Transfert effectué — ${fmt(Number(d.montant_recu),d.devise_recue)} reçus`);setShowTransferForm(false);setNewTransfer({from_company_id:"",to_company_id:"",montant:"",devise:"EUR",libelle:""});load();}
       else showToast("❌ "+d.error);
     }catch(e){showToast("❌ Erreur");}
+    setTransfertEnCours(false);
   };
 
   const tabs=[
@@ -192,7 +196,7 @@ const PageMultiSocietes=({plan,planReel,showToast,UpgradeWall})=>{
         <div style={{gridColumn:"1/-1"}}><label style={{fontSize:11,color:C.muted,display:"block",marginBottom:4}}>Libellé</label><Inp value={newTransfer.libelle} onChange={e=>setNewTransfer(t=>({...t,libelle:e.target.value}))} placeholder="Ex: Avance de trésorerie"/></div>
       </div>
       <div style={{display:"flex",gap:8}}>
-        <Btn onClick={effectuerTransfert} style={{background:C.blue}}>✅ Effectuer le transfert</Btn>
+        <Btn onClick={effectuerTransfert} style={{background:C.blue,opacity:transfertEnCours?0.6:1}}>{transfertEnCours?"⏳ Transfert en cours…":"✅ Effectuer le transfert"}</Btn>
         <BtnGhost onClick={()=>setShowTransferForm(false)}>Annuler</BtnGhost>
       </div>
     </Card>}

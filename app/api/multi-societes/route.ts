@@ -147,6 +147,8 @@ export async function POST(req: NextRequest) {
     const authHeader = req.headers.get('authorization') || '';
     const token = authHeader.replace('Bearer ', '');
     const { data: { user: authUser } } = await sb.auth.getUser(token);
+    // Sans proprietaire, la societe serait invisible dans le selecteur : on refuse
+    if (!authUser?.id) return NextResponse.json({ error: 'Session expirée : rechargez la page puis réessayez' }, { status: 401 });
     const { data, error } = await sb.from('companies').insert({ nom, pays, metier, devise: devise || 'EUR', couleur: couleur || '#C9A84C', siret: siret || null, owner_id: authUser?.id, tenant_id: tenantId }).select().single();
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
     return NextResponse.json({ success: true, company: data });
