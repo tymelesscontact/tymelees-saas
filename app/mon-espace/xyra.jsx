@@ -179,6 +179,7 @@ export default function Xyra() {
   const[mesSocietes,setMesSocietes]=useState([]);
   const[societeActiveId,setSocieteActiveId]=useState(null);
   const[showAjoutSociete,setShowAjoutSociete]=useState(false);
+  const[listeSocietesOuverte,setListeSocietesOuverte]=useState(false);
   const[showAutreMetier,setShowAutreMetier]=useState(false);
   const[metierLibre,setMetierLibre]=useState("");
   const[genererLoading,setGenererLoading]=useState(false);
@@ -214,7 +215,7 @@ export default function Xyra() {
       const data=await res.json();
       if(data.tenants){
         setMesSocietes(data.tenants);
-        if(data.tenants.length>0&&!societeActiveId)setSocieteActiveId(data.tenants[0].id);
+        if(data.tenants.length>0)setSocieteActiveId(data.active_id&&data.tenants.some(t=>t.id===data.active_id)?data.active_id:data.tenants[0].id);
       }
     }catch(e){}
   };
@@ -224,7 +225,8 @@ export default function Xyra() {
       const res=await fetch("/api/changer-societe",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({tenant_id:id})});
       const data=await res.json();
       if(data.success){setSocieteActiveId(id);window.location.reload();}
-    }catch(e){}
+      else showToast("❌ "+(data.error||"Changement de société impossible"));
+    }catch(e){showToast("❌ Erreur de connexion");}
   };
   const ajouterSociete=async()=>{
     setErreurQuota("");
@@ -399,9 +401,16 @@ export default function Xyra() {
           </select>
           <button onClick={()=>setShowAutreMetier(true)} style={{marginTop:4,width:"100%",background:"transparent",border:`1px dashed ${C.gold}44`,borderRadius:5,padding:"3px 6px",color:C.gold,fontSize:9,cursor:"pointer",fontFamily:"inherit"}}>Mon metier n'est pas liste</button>
           {mesSocietes.length>0&&<div style={{marginTop:8}}>
-            <select value={societeActiveId||""} onChange={e=>changerSociete(e.target.value)} style={{background:C.card2,border:`1px solid ${C.border}`,borderRadius:5,padding:"4px 6px",color:C.text,fontSize:10,width:"100%",fontFamily:"inherit"}}>
-              {mesSocietes.map(s=><option key={s.id} value={s.id}>🏢 {s.societe}</option>)}
-            </select>
+            {/* Liste integree (le menu natif du navigateur s'ouvrait decale) */}
+            <button onClick={()=>setListeSocietesOuverte(o=>!o)} style={{background:C.card2,border:`1px solid ${C.border}`,borderRadius:5,padding:"4px 6px",color:C.text,fontSize:10,width:"100%",fontFamily:"inherit",cursor:"pointer",display:"flex",justifyContent:"space-between",alignItems:"center",textAlign:"left"}}>
+              <span style={{overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>🏢 {(mesSocietes.find(s=>s.id===societeActiveId)||mesSocietes[0])?.societe}</span>
+              <span style={{color:"#9090B8"}}>{listeSocietesOuverte?"▴":"▾"}</span>
+            </button>
+            {listeSocietesOuverte&&<div style={{marginTop:2,background:C.card2,border:`1px solid ${C.border}`,borderRadius:5,overflow:"hidden"}}>
+              {mesSocietes.map(s=><div key={s.id} onClick={()=>{setListeSocietesOuverte(false);if(s.id!==societeActiveId)changerSociete(s.id);}} style={{padding:"5px 6px",fontSize:10,cursor:"pointer",color:s.id===societeActiveId?C.gold:C.text,background:s.id===societeActiveId?`${C.gold}15`:"transparent",display:"flex",gap:4}}>
+                <span>{s.id===societeActiveId?"✓":"🏢"}</span><span style={{overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{s.societe}</span>
+              </div>)}
+            </div>}
             {mesSocietes.length>1&&<div style={{fontSize:8,color:"#9090B8",marginTop:3}}>{mesSocietes.length} societes</div>}
             <button onClick={()=>setShowAjoutSociete(true)} style={{marginTop:4,width:"100%",background:"transparent",border:`1px dashed ${C.gold}44`,borderRadius:5,padding:"4px 6px",color:C.gold,fontSize:9,cursor:"pointer",fontFamily:"inherit"}}>+ Ajouter une societe</button>
           </div>}
