@@ -213,8 +213,9 @@ export async function POST(req: NextRequest) {
     if (typeof nom !== 'string' || !nom.trim()) return NextResponse.json({ error: 'Nom requis' }, { status: 400 });
     const limite = await limiteAtteinte(tenantId, acces.plan);
     if (limite) return NextResponse.json({ error: limite, code: 'quota_societes' }, { status: 403 });
+    // Jeton de l'en-tete, sinon celui du cookie de session (bouton "Ajouter une societe" de Mon espace)
     const authHeader = req.headers.get('authorization') || '';
-    const token = authHeader.replace('Bearer ', '');
+    const token = authHeader.replace('Bearer ', '').trim() || req.cookies.get('sb-access-token')?.value || '';
     const { data: { user: authUser } } = await sb.auth.getUser(token);
     // Sans proprietaire, la societe serait invisible dans le selecteur : on refuse
     if (!authUser?.id) return NextResponse.json({ error: 'Session expirée : rechargez la page puis réessayez' }, { status: 401 });

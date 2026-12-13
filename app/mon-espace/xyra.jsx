@@ -209,6 +209,8 @@ export default function Xyra() {
   };
   const[nouvelleSocieteForm,setNouvelleSocieteForm]=useState({societe:"",metier:"",pays:""});
   const[erreurQuota,setErreurQuota]=useState("");
+  const[quotaGroupeAtteint,setQuotaGroupeAtteint]=useState(false);
+  const[compteSepare,setCompteSepare]=useState(false); // forfait Multi : creer quand meme un compte Xyra separe
   const chargerSocietes=async()=>{
     try{
       const res=await fetch("/api/mes-societes");
@@ -229,8 +231,25 @@ export default function Xyra() {
     }catch(e){showToast("❌ Erreur de connexion");}
   };
   const ajouterSociete=async()=>{
-    setErreurQuota("");
+    setErreurQuota("");setQuotaGroupeAtteint(false);
     if(!nouvelleSocieteForm.societe)return;
+    // Forfait Multi-Societes : la societe est creee dans le groupe (comptee dans le quota du forfait)
+    if(estForfaitMulti&&!compteSepare){
+      try{
+        const res=await fetch("/api/multi-societes",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"create_company",nom:nouvelleSocieteForm.societe,metier:nouvelleSocieteForm.metier,pays:nouvelleSocieteForm.pays||"France",devise:nouvelleSocieteForm.devise||"EUR"})});
+        const data=await res.json();
+        if(data.success){
+          setShowAjoutSociete(false);
+          setNouvelleSocieteForm({societe:"",metier:"",pays:""});
+          window.dispatchEvent(new Event("xyra:societes-maj"));
+          showToast(`✅ ${data.company?.nom||"Société"} ajoutée à votre groupe — choisissez-la dans le sélecteur de société pour y travailler`);
+        }else{
+          if(data.code==="quota_societes")setQuotaGroupeAtteint(true);
+          setErreurQuota(data.error||"Erreur");
+        }
+      }catch(e){setErreurQuota("Erreur de connexion");}
+      return;
+    }
     try{
       const res=await fetch("/api/ajouter-societe",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(nouvelleSocieteForm)});
       const data=await res.json();
@@ -243,6 +262,8 @@ export default function Xyra() {
       }
     }catch(e){setErreurQuota("Erreur de connexion");}
   };
+  const MULTI_PLANS_GROUPE=["multi_societes","multi_pro","multi_societes_pro","holding","owner"];
+  const estForfaitMulti=MULTI_PLANS_GROUPE.includes(plan)||MULTI_PLANS_GROUPE.includes(planReel);
   const demarrerPaiement=async()=>{
     setPaiementLoading(true);
     try{
@@ -521,20 +542,24 @@ export default function Xyra() {
       </div>}
       {showAjoutSociete&&<div style={{position:"fixed",inset:0,background:"#000000CC",display:"flex",alignItems:"center",justifyContent:"center",zIndex:99998}}>
         <div style={{background:C.card,border:`1px solid ${C.border}`,borderRadius:16,padding:28,maxWidth:400,width:"90%"}}>
-          <div style={{fontSize:16,fontWeight:700,color:C.gold,marginBottom:16,fontFamily:"Georgia,serif"}}>+ Nouvelle societe</div>
+          <div style={{fontSize:16,fontWeight:700,color:C.gold,marginBottom:estForfaitMulti?6:16,fontFamily:"Georgia,serif"}}>+ Nouvelle societe</div>
+          {estForfaitMulti&&<div style={{fontSize:11,color:C.muted,marginBottom:14,lineHeight:1.5}}>{compteSepare?"Compte Xyra séparé : données, abonnement et équipe à part, hors de votre groupe.":"La société rejoint votre groupe Multi-Sociétés (comptée dans les sociétés incluses dans votre forfait)."}{" "}<span onClick={()=>{setCompteSepare(v=>!v);setErreurQuota("");setQuotaGroupeAtteint(false);}} style={{color:C.gold,cursor:"pointer",textDecoration:"underline"}}>{compteSepare?"Ajouter plutôt à mon groupe":"Créer plutôt un compte Xyra séparé"}</span></div>}
           <div style={{display:"flex",flexDirection:"column",gap:10}}>
             <input value={nouvelleSocieteForm.societe} onChange={e=>setNouvelleSocieteForm(f=>({...f,societe:e.target.value}))} placeholder="Nom de la societe" style={{background:C.card2,border:`1px solid ${C.border}`,borderRadius:6,padding:"10px",color:C.text,fontSize:13,fontFamily:"inherit"}}/>
             <input value={nouvelleSocieteForm.metier} onChange={e=>setNouvelleSocieteForm(f=>({...f,metier:e.target.value}))} placeholder="Metier / Secteur" style={{background:C.card2,border:`1px solid ${C.border}`,borderRadius:6,padding:"10px",color:C.text,fontSize:13,fontFamily:"inherit"}}/>
             <input value={nouvelleSocieteForm.pays} onChange={e=>setNouvelleSocieteForm(f=>({...f,pays:e.target.value}))} placeholder="Pays" style={{background:C.card2,border:`1px solid ${C.border}`,borderRadius:6,padding:"10px",color:C.text,fontSize:13,fontFamily:"inherit"}}/>
+            {estForfaitMulti&&!compteSepare&&<select value={nouvelleSocieteForm.devise||"EUR"} onChange={e=>setNouvelleSocieteForm(f=>({...f,devise:e.target.value}))} style={{background:C.card2,border:`1px solid ${C.border}`,borderRadius:6,padding:"10px",color:C.text,fontSize:13,fontFamily:"inherit"}}>
+              {DEVISES.map(d=><option key={d.code} value={d.code}>{d.flag} {d.code} — devise de la société</option>)}
+            </select>}
           </div>
           {erreurQuota&&<div style={{marginTop:10,fontSize:12,color:C.red,background:`${C.red}11`,padding:"8px 10px",borderRadius:6}}>{erreurQuota}</div>}
           <div style={{display:"flex",gap:8,marginTop:20}}>
-            {erreurQuota&&erreurQuota.includes("limite")?(
+            {erreurQuota&&(erreurQuota.includes("limite")||quotaGroupeAtteint)?(
               <a href={`/pricing?upgrade_from=${plan}`} style={{flex:1,background:C.gold,color:"#000",border:"none",borderRadius:8,padding:"10px",fontWeight:700,fontSize:13,textAlign:"center",textDecoration:"none",display:"block"}}>Changer de forfait</a>
             ):(
               <button onClick={ajouterSociete} style={{flex:1,background:C.gold,color:"#000",border:"none",borderRadius:8,padding:"10px",fontWeight:700,fontSize:13,cursor:"pointer"}}>Creer</button>
             )}
-            <button onClick={()=>{setShowAjoutSociete(false);setErreurQuota("");}} style={{flex:1,background:"transparent",color:C.muted,border:`1px solid ${C.border}`,borderRadius:8,padding:"10px",fontSize:13,cursor:"pointer"}}>Fermer</button>
+            <button onClick={()=>{setShowAjoutSociete(false);setErreurQuota("");setQuotaGroupeAtteint(false);setCompteSepare(false);}} style={{flex:1,background:"transparent",color:C.muted,border:`1px solid ${C.border}`,borderRadius:8,padding:"10px",fontSize:13,cursor:"pointer"}}>Fermer</button>
           </div>
         </div>
       </div>}
