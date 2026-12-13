@@ -88,7 +88,7 @@ export async function GET(req: NextRequest) {
 
   // Conversion au taux du jour (memes taux que Tresorerie et Multi-Societes) ; les taux ne sont
   // lus que si une entree n'est pas deja dans la devise demandee. Arrondi a l'unite comme avant.
-  const versDevise = await conversionPourDevises(entrees.map(e => e.devise), devise);
+  const versDevise = await conversionPourDevises([...entrees.map(e => e.devise), ...charges.map((c: { devise?: string | null }) => c.devise)], devise);
   const conv = (amount: number, from: string, to: string) => Math.round(versDevise(amount, from, to));
 
   // CA par période (12 derniers mois)
@@ -134,7 +134,7 @@ export async function GET(req: NextRequest) {
   // Marge sur UN mois : CA mensuel moyen (3 derniers mois complets, sinon le mois en cours)
   // face aux charges fixes du mois et au cout employeur mensuel de l'equipe.
   // Avant : le CA de toute l'historique etait compare a un seul mois de couts.
-  const chargesTotales = Math.round(chargesFixesMensuelles(charges));
+  const chargesTotales = Math.round(chargesFixesMensuelles(charges, { vers: devise, conv: versDevise })); // chaque charge convertie depuis sa devise
   const coutEquipe = coutEquipeMensuel(equipe);
   const moisComplets = Object.values(caParMois).slice(-4, -1);
   const caMoyen3Mois = moisComplets.reduce((a, v) => a + v, 0) / Math.max(1, moisComplets.length);

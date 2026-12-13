@@ -121,7 +121,7 @@ export async function GET(req: NextRequest) {
       const [walletRes, facturesRes, chargesRes, solde, equipeRes] = await Promise.all([
         sb.from('wallet_transactions').select('montant,type,statut,methode,libelle,ref,created_at,devise').eq('company_id', c.id).eq('tenant_id', tenantId),
         sb.from('factures').select('montant_ttc,statut,numero,date_emission,date_echeance,created_at,type_document,tenant_snapshot').eq('company_id', c.id).eq('tenant_id', tenantId),
-        sb.from('charges').select('montant,frequence').eq('company_id', c.id).eq('tenant_id', tenantId),
+        sb.from('charges').select('montant,frequence,devise').eq('company_id', c.id).eq('tenant_id', tenantId),
         calculerSolde(sb, tenantId, c.id),
         sb.from('equipe').select('salaire,salaire_brut').eq('company_id', c.id).eq('tenant_id', tenantId),
       ]);
@@ -131,7 +131,7 @@ export async function GET(req: NextRequest) {
       const local = (m: number, d: string) => (d === String(devise).toUpperCase() ? m : convertir(m, d, devise, taux));
       // CA des 12 derniers mois, regle commune ; les transferts entre societes n'en font jamais partie
       const ca = totalCA(walletRes.data || [], (facturesRes.data || []).filter((f: { type_document?: string | null }) => f.type_document !== 'avoir'), il_y_a_12_mois, undefined, { vers: String(devise).toUpperCase(), conv: (m, d) => local(m, d) });
-      const charges = chargesFixesMensuelles(chargesRes.data || []);
+      const charges = chargesFixesMensuelles(chargesRes.data || [], { vers: String(devise).toUpperCase(), conv: (m, d) => local(m, d) }); // dans la devise de la societe
       // ── Comparaison entre societes ──
       const equipe = (equipeRes.data || []).reduce((a: number, m: { salaire?: number | null; salaire_brut?: number | null }) => a + coutEmployeurMembre(m), 0);
       // Factures intragroupe reglees sur 12 mois : CA propre de la societe qui facture, achat de celle qui paie.

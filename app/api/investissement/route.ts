@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { totalCA, deviseTx } from '../../lib/chiffreAffaires';
+import { chargesFixesMensuelles } from '../../lib/coutEquipe';
 import { deviseFacture } from '../../lib/pays';
 import { conversionPourDevises } from '../../lib/tauxChange';
 import { getAdminClient, getTenantIdFromRequest, verifierAccesModule } from '../../lib/supabaseServer';
@@ -19,7 +20,7 @@ async function askClaude(prompt: string, maxTokens = 900) {
 async function calculerFinancesReelles(tenantId: string) {
   const [facturesRes, chargesRes, walletRes] = await Promise.all([
     sb.from('factures').select('montant_ttc, statut, numero, date_emission, created_at, tenant_snapshot').eq('tenant_id', tenantId),
-    sb.from('charges').select('montant, frequence').eq('tenant_id', tenantId),
+    sb.from('charges').select('montant, frequence, devise').eq('tenant_id', tenantId),
     sb.from('wallet_transactions').select('montant, type, statut, methode, libelle, ref, created_at, devise').eq('tenant_id', tenantId),
   ]);
   const factures = facturesRes.data || [];
@@ -29,15 +30,11 @@ async function calculerFinancesReelles(tenantId: string) {
   // dans le Wallet sans facture, chaque encaissement compté une seule fois.
   // Toutes les societes du compte : chaque encaissement ramene en euros depuis sa devise.
   const wallet = walletRes.data || [];
-  const versEur = await conversionPourDevises([...wallet.map(t => deviseTx(t)), ...factures.map(f => deviseFacture(f))], 'EUR');
+  const versEur = await conversionPourDevises([...wallet.map(t => deviseTx(t)), ...factures.map(f => deviseFacture(f)), ...charges.map(c => deviseTx(c))], 'EUR');
   const caTotal = totalCA(wallet, factures, undefined, undefined, { vers: 'EUR', conv: versEur });
 
-  const chargesMensuelles = charges.reduce((a, c) => {
-    const m = Number(c.montant || 0);
-    if (c.frequence === 'annuelle') return a + m / 12;
-    if (c.frequence === 'ponctuelle') return a;
-    return a + m; // mensuelle par défaut
-  }, 0);
+  // Meme regle que partout (coutEquipe.ts), chaque charge ramenee en euros depuis sa devise
+  const chargesMensuelles = chargesFixesMensuelles(charges, { vers: 'EUR', conv: versEur });
 
   const chargesAnnuelles = chargesMensuelles * 12;
   const marge = caTotal > 0 ? Math.round(((caTotal - chargesAnnuelles) / caTotal) * 100) : 0;

@@ -238,6 +238,12 @@ export async function POST(req: NextRequest) {
 
   // ── GESTION IMAGES (tickets de caisse) ──────────────────────
   if (message.type === 'image' && userPhone !== OWNER_PHONE) {
+    // Une note de frais appartient au compte Xyra dont le numero WhatsApp a recu le ticket.
+    // Sans compte identifie (numero principal de Xyra), aucune note n'est creee (avant : note sans compte, invisible).
+    if (!tenantRecepteur) {
+      await envoyerWhatsApp(userPhone, '⚠️ Envoyez vos tickets au numéro WhatsApp de votre entreprise, ou ajoutez-les dans Xyra > Notes de frais.')
+      return NextResponse.json({ status: 'ok' })
+    }
     const mediaId = message.image?.id
     if (mediaId) {
       try {
@@ -269,7 +275,7 @@ export async function POST(req: NextRequest) {
               role: 'user',
               content: [
                 { type: 'image', source: { type: 'base64', media_type: mediaType, data: base64 } },
-                { type: 'text', text: 'Analyse ce ticket de caisse ou facture. Réponds UNIQUEMENT en JSON sans texte avant ou après : {"marchand":"...","date":"YYYY-MM-DD","montant_ttc":0,"tva":0,"categorie":"Transport ou Repas ou Hébergement ou Fournitures ou Télécom ou Formation ou Autre"}' }
+                { type: 'text', text: 'Analyse ce ticket de caisse ou facture. Réponds UNIQUEMENT en JSON sans texte avant ou après : {"marchand":"...","date":"YYYY-MM-DD","montant_ttc":0,"tva":0,"devise":"code ISO a 3 lettres de la monnaie du ticket (EUR, XOF pour FCFA, MAD pour dirham...)","categorie":"Transport ou Repas ou Hébergement ou Fournitures ou Télécom ou Formation ou Autre"}' }
               ]
             }]
           })
@@ -279,6 +285,7 @@ export async function POST(req: NextRequest) {
         const text = claudeData.content?.[0]?.text || '{}'
         const ticket = JSON.parse(text.replace(/```json|```/g, '').trim())
 
+        const deviseTicket = /^[A-Za-z]{3}$/.test(String(ticket.devise || '')) ? (String(ticket.devise).toUpperCase() === 'EUR' ? '€' : String(ticket.devise).toUpperCase()) : '€'
         if (ticket.montant_ttc) {
           const comptes: Record<string, string> = {
             Transport: '625100', Repas: '625700', Hébergement: '625600',
@@ -291,6 +298,8 @@ export async function POST(req: NextRequest) {
             marchand: ticket.marchand || '—',
             montant: ticket.montant_ttc,
             tva: ticket.tva || 0,
+            devise: /^[A-Za-z]{3}$/.test(String(ticket.devise || '')) ? String(ticket.devise).toUpperCase() : 'EUR',
+            tenant_id: tenantRecepteur,
             statut: 'en_attente',
             justificatif: true,
             compte_cpt: comptes[ticket.categorie] || '625800',
@@ -298,7 +307,7 @@ export async function POST(req: NextRequest) {
           await envoyerWhatsApp(userPhone,
             `✅ Ticket analysé par Lea !\n\n` +
             `📋 ${ticket.marchand || '—'}\n` +
-            `💰 ${ticket.montant_ttc}€ (TVA : ${ticket.tva || 0}€)\n` +
+            `💰 ${ticket.montant_ttc} ${deviseTicket} (TVA : ${ticket.tva || 0} ${deviseTicket})\n` +
             `🗂 ${ticket.categorie}\n\n` +
             `Note de frais créée dans Xyra — en attente de validation. 🙏`
           )

@@ -3,6 +3,8 @@
 // pointee ce jour-la, absences validees, acomptes valides, notes de frais validees.
 // Le calcul de la paie (majorations, cotisations) reste au cabinet : on lui livre des variables propres.
 
+import { conversionPourDevises } from './tauxChange';
+
 type Ligne = { type: 'mission' | 'pointage'; libelle: string; arrivee: string | null; fin: string | null; minutes: number };
 export type FeuilleHeures = {
   mois: string;
@@ -51,9 +53,10 @@ export async function calculerFeuilleHeures(sb: any, tenantId: string, employeId
     sb.from('pointages').select('date,heure_arrivee,heure_depart,heures_travaillees').eq('employe_id', employeId).eq('tenant_id', tenantId).gte('date', debut).lte('date', fin),
     sb.from('absences').select('type,debut,fin,jours,statut').eq('employe_id', employeId).eq('tenant_id', tenantId).eq('statut', 'validee').lte('debut', fin).gte('fin', debut),
     sb.from('acomptes').select('montant,statut,created_at').eq('employe_id', employeId).eq('tenant_id', tenantId).in('statut', ['validé', 'valide']).gte('created_at', debut).lte('created_at', fin + 'T23:59:59'),
-    sb.from('notes_frais').select('montant,statut,employe,date').eq('tenant_id', tenantId).in('statut', ['validé', 'remboursé']).gte('date', debut).lte('date', fin),
+    sb.from('notes_frais').select('montant,statut,employe,date,devise').eq('tenant_id', tenantId).in('statut', ['validé', 'remboursé']).gte('date', debut).lte('date', fin),
   ]);
 
+  const versEurFrais = await conversionPourDevises((frais || []).map((x: { devise?: string | null }) => x.devise));
   const parJour: Record<string, Ligne[]> = {};
   for (const l of (liens || [])) {
     const mi = (l as any).missions;
@@ -92,7 +95,8 @@ export async function calculerFeuilleHeures(sb: any, tenantId: string, employeId
     heures_contrat_mois: Math.round(heuresSemaine * 52 / 12 * 100) / 100,
     absences: (absences || []).map((x: any) => ({ type: x.type, debut: x.debut, fin: x.fin, jours: Number(x.jours || 0) })),
     acomptes_total: Math.round((acomptes || []).reduce((s: number, x: any) => s + Number(x.montant || 0), 0) * 100) / 100,
-    frais_total: Math.round((frais || []).filter((x: any) => String(x.employe || '').trim().toLowerCase() === nomMin).reduce((s: number, x: any) => s + Number(x.montant || 0), 0) * 100) / 100,
+    // Frais rembourses en euros : chaque note ramenee en euros depuis sa devise (EUR si absente)
+    frais_total: Math.round((frais || []).filter((x: any) => String(x.employe || '').trim().toLowerCase() === nomMin).reduce((s: number, x: any) => { const d = String(x.devise || 'EUR').toUpperCase(); return s + (d === 'EUR' ? Number(x.montant || 0) : versEurFrais(Number(x.montant || 0), d, 'EUR')); }, 0) * 100) / 100,
   };
 }
 

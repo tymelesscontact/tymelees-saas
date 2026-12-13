@@ -94,6 +94,8 @@ export async function POST(req: NextRequest) {
         sous_type: body.sous_type || null,
         tva_deductible: calc.tva_deductible,
         projet,
+        // Devise du ticket (code a 3 lettres) ; absente = EUR
+        devise: typeof body.devise === 'string' && /^[A-Za-z]{3}$/.test(body.devise) ? body.devise.toUpperCase() : 'EUR',
         tenant_id: tenantId,
         company_id: (typeof company_id === 'string'
           && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(company_id))
@@ -151,16 +153,19 @@ export async function POST(req: NextRequest) {
     if (!t?.email_comptable) return NextResponse.json({ success: false, error: "email_comptable_manquant" }, { status: 400 })
     const [an, m] = mois.split("-").map(Number)
     const fin = new Date(Date.UTC(an, m, 1)).toISOString().slice(0, 10)
-    let qn = sb.from("notes_frais").select("date,employe,categorie,marchand,montant,tva,tva_deductible,statut,projet,compte_cpt").eq("tenant_id", tenantId).gte("date", `${mois}-01`).lt("date", fin).order("date")
+    let qn = sb.from("notes_frais").select("date,employe,categorie,marchand,montant,tva,tva_deductible,statut,projet,compte_cpt,devise").eq("tenant_id", tenantId).gte("date", `${mois}-01`).lt("date", fin).order("date")
     const UUIDc = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
     if (body.company_id && UUIDc.test(body.company_id)) qn = qn.eq("company_id", body.company_id)
     const { data: notesMois } = await qn
     if (!notesMois?.length) return NextResponse.json({ success: false, error: "Aucune note de frais ce mois-ci" }, { status: 400 })
     const cel = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`
     const num = (v: unknown) => Number(v || 0).toFixed(2).replace(".", ",")
-    const csv = "\uFEFF" + [["Date", "Salarié", "Catégorie", "Marchand", "Montant TTC", "TVA", "Statut", "Projet", "Compte"].join(";"),
-      ...notesMois.map((n) => [cel(n.date), cel(n.employe), cel(n.categorie), cel(n.marchand), num(n.montant), num(n.tva_deductible ?? n.tva), cel(n.statut), cel(n.projet), cel(n.compte_cpt)].join(";"))].join("\r\n")
-    const total = notesMois.reduce((a: number, n) => a + Number(n.montant || 0), 0)
+    const csv = "\uFEFF" + [["Date", "Salarié", "Catégorie", "Marchand", "Montant TTC", "TVA", "Devise", "Statut", "Projet", "Compte"].join(";"),
+      ...notesMois.map((n) => [cel(n.date), cel(n.employe), cel(n.categorie), cel(n.marchand), num(n.montant), num(n.tva_deductible ?? n.tva), cel(String(n.devise || "EUR").toUpperCase()), cel(n.statut), cel(n.projet), cel(n.compte_cpt)].join(";"))].join("\r\n")
+    // Total par devise (jamais d'addition d'euros et de francs CFA) : « 150,00 € » ou « 150,00 € + 65000,00 XOF »
+    const parDevise: Record<string, number> = {}
+    for (const n of notesMois) { const d = String(n.devise || "EUR").toUpperCase(); parDevise[d] = (parDevise[d] || 0) + Number(n.montant || 0) }
+    const totalTexte = Object.entries(parDevise).map(([d, m]) => `${m.toFixed(2).replace(".", ",")} ${d === "EUR" ? "€" : d}`).join(" + ")
     const ENTITES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }
     const echap = (x: string) => x.replace(/[&<>"]/g, (c) => ENTITES[c])
     const libelleMois = new Date(`${mois}-15`).toLocaleDateString("fr-FR", { month: "long", year: "numeric" })
@@ -170,7 +175,7 @@ export async function POST(req: NextRequest) {
       const { error: errEnvoi } = await resend.emails.send({
         from: "Xyra <notifications@xyraio.fr>", to: t.email_comptable,
         subject: `Notes de frais — ${t.societe || "Xyra"} — ${libelleMois}`,
-        html: `<div style="font-family:sans-serif;max-width:640px"><p>Bonjour,</p><p>Veuillez trouver ci-joint les notes de frais de <strong>${echap(t.societe || "notre entreprise")}</strong> pour <strong>${libelleMois}</strong> : ${notesMois.length} note(s), ${total.toFixed(2).replace(".", ",")} € TTC.</p><p>Les justificatifs sont consultables dans Xyra.</p><p>Cordialement</p></div>`,
+        html: `<div style="font-family:sans-serif;max-width:640px"><p>Bonjour,</p><p>Veuillez trouver ci-joint les notes de frais de <strong>${echap(t.societe || "notre entreprise")}</strong> pour <strong>${libelleMois}</strong> : ${notesMois.length} note(s), ${totalTexte} TTC.</p><p>Les justificatifs sont consultables dans Xyra.</p><p>Cordialement</p></div>`,
         attachments: [{ filename: `notes-de-frais-${mois}.csv`, content: Buffer.from(csv, "utf-8").toString("base64") }],
       })
       if (errEnvoi) return NextResponse.json({ success: false, error: "Envoi refusé : " + errEnvoi.message }, { status: 502 })
@@ -221,7 +226,7 @@ export async function POST(req: NextRequest) {
         type: "note_frais",
         libelle: `Note de frais ${note.employe || ""} — ${note.marchand || ""}`.trim(),
         montant: Number(note.montant || 0),
-        devise: "EUR",
+        devise: String(note.devise || "EUR").toUpperCase(), // remboursement dans la devise de la note
         methode: "sepa",
         statut: "à_virer",
         ref: `NDF-${note.id}`,

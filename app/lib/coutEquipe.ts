@@ -6,6 +6,8 @@
 // (anciennes fiches), on retrouve le brut a partir du net.
 // Taux moyens d'une TPE/PME francaise, a affiner par un expert-comptable selon la convention.
 
+import { deviseTx, versCible, type CibleDevise } from './chiffreAffaires';
+
 export const TAUX_CHARGES_SALARIALES = 0.22;
 export const TAUX_CHARGES_PATRONALES = 0.42;
 
@@ -46,10 +48,11 @@ export function coutEquipeMensuel(equipe: MembreCout[]): number {
   return (equipe || []).reduce((a, m) => a + coutEmployeurMembre(m), 0);
 }
 
-/** Charges fixes ramenees au mois : annuelle / 12, ponctuelle exclue, sinon mensuelle. */
-export function chargesFixesMensuelles(charges: { montant?: number | string | null; frequence?: string | null }[]): number {
+/** Charges fixes ramenees au mois : annuelle / 12, ponctuelle exclue, sinon mensuelle.
+ *  Avec une cible { vers, conv }, chaque charge est convertie depuis sa devise (EUR si absente). */
+export function chargesFixesMensuelles(charges: { montant?: number | string | null; frequence?: string | null; devise?: string | null }[], cible?: CibleDevise): number {
   return (charges || []).reduce((a, c) => {
-    const m = Number(c.montant || 0);
+    const m = versCible(Number(c.montant || 0), deviseTx(c), cible);
     if (c.frequence === 'annuelle') return a + m / 12;
     if (c.frequence === 'ponctuelle') return a;
     return a + m;
