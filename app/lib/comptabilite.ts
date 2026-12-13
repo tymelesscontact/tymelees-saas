@@ -79,6 +79,8 @@ export type LigneJournal = { date: string; libelle: string; montant: number; typ
 const n = (v: unknown) => Number(v || 0);
 const arrondi = (v: number) => Math.round(v * 100) / 100;
 const STATUTS_SORTIE_PAYEE = ['viré', 'confirmé'];
+// Une note remboursee reste une depense de l'entreprise : comptee comme une note validee
+const noteComptee = (nf: NoteFraisCompta) => nf.statut === 'validé' || nf.statut === 'remboursé';
 
 function factureEmise(f: FactureCompta) {
   return f.statut !== 'brouillon' && !!f.numero;
@@ -106,12 +108,15 @@ export function journalCompta(wallet: TxCompta[], factures: FactureCompta[], not
     } else if (t.type === 'transfert_entrant' || t.type === 'transfert_sortant') {
       // Transfert entre societes du groupe : mouvement de tresorerie, ni recette ni depense
       continue;
+    } else if (t.type === 'note_frais') {
+      // Remboursement d'une note de frais : la depense est deja comptee par la note elle-meme
+      continue;
     } else if (STATUTS_SORTIE_PAYEE.includes(String(t.statut))) {
       lignes.push({ date, libelle: String(t.libelle || t.destinataire_nom || t.type || 'Paiement'), montant: n(t.montant), type: 'depense' });
     }
   }
   for (const nf of notes) {
-    if (nf.statut !== 'validé') continue;
+    if (!noteComptee(nf)) continue;
     lignes.push({ date: String(nf.date || nf.created_at || ''), libelle: `Note de frais — ${nf.marchand || nf.categorie || ''}${nf.employe ? ' (' + nf.employe + ')' : ''}`, montant: arrondi(n(nf.montant) - tvaNoteFrais(nf)), type: 'depense' });
   }
   return lignes.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
@@ -124,7 +129,7 @@ export function tvaCollecteeEncaissee(factures: FactureCompta[]): number {
 
 /** TVA deductible des notes de frais validees. */
 export function tvaDeductibleNotes(notes: NoteFraisCompta[]): number {
-  return arrondi(notes.filter(nf => nf.statut === 'validé').reduce((a, nf) => a + tvaNoteFrais(nf), 0));
+  return arrondi(notes.filter(noteComptee).reduce((a, nf) => a + tvaNoteFrais(nf), 0));
 }
 
 // ── FEC ─────────────────────────────────────────────────────────────────────
@@ -135,7 +140,7 @@ type Ecriture = { journal: 'VT' | 'BQ' | 'AC' | 'OD'; libJournal: string; date: 
 
 const JOURNAUX = { VT: 'Ventes', BQ: 'Banque', AC: 'Achats', OD: 'Operations diverses' } as const;
 // Comptes du paiement sortant, selon le plan comptable (PCG par defaut)
-const cleSortie: Record<string, CleCompte> = { commission: 'commissions', fournisseur: 'achats', remboursement: 'rabais', transfert_sortant: 'groupe' };
+const cleSortie: Record<string, CleCompte> = { commission: 'commissions', fournisseur: 'achats', remboursement: 'rabais', transfert_sortant: 'groupe', note_frais: 'personnel' };
 
 function codeClient(nom: string) {
   const base = nom.normalize('NFD').replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 8);
@@ -211,15 +216,17 @@ function ecrituresFEC(wallet: TxCompta[], factures: FactureCompta[], notes: Note
     }
     const [compte, libCompte] = K[cleSortie[String(t.type)] || 'chargesDiverses'];
     const m = n(t.montant), mO = src(t) ? ab(n(src(t).montant)) : undefined;
+    // Remboursement d'une note de frais : solde la dette envers le salarie (meme compte auxiliaire que la note)
+    const aux = t.type === 'note_frais' ? { aux: codeClient(t.destinataire_nom || 'SALARIE').replace(/^C/, 'S'), libAux: t.destinataire_nom || 'Salarie' } : {};
     ecritures.push({ journal: 'BQ', libJournal: JOURNAUX.BQ, date: new Date(t.created_at || 0), piece: String(t.ref || t.type || 'PAI').slice(0, 30), libelle: String(t.libelle || t.destinataire_nom || t.type || 'Paiement'), lignes: [
-      { compte, libCompte, debit: m, credit: 0, o: mO },
+      { compte, libCompte, ...aux, debit: m, credit: 0, o: mO },
       { ...cp('banque'), debit: 0, credit: m, o: mO },
     ], origine: t as Origine });
   }
 
-  // Achats : notes de frais validees (dues au salarie si avancees par lui).
+  // Achats : notes de frais validees ou remboursees (dues au salarie si avancees par lui).
   for (const nf of notes) {
-    if (nf.statut !== 'validé') continue;
+    if (!noteComptee(nf)) continue;
     const ttc = n(nf.montant), tva = tvaNoteFrais(nf), ht = arrondi(ttc - tva);
     // Le compte choisi sur la note de frais est un compte du PCG : repris seulement pour le PCG
     const compteCharge = plan === 'PCG' && /^6\d{2,}/.test(String(nf.compte_cpt || '')) ? String(nf.compte_cpt).padEnd(6, '0').slice(0, 8) : K.fraisDefaut[0];
