@@ -20,6 +20,7 @@ const PageMultiSocietes=({plan,planReel,showToast,UpgradeWall})=>{
   const[infoTaux,setInfoTaux]=useState(null);
   const[quota,setQuota]=useState(null);
   const[transfertEnCours,setTransfertEnCours]=useState(false);
+  const[critere,setCritere]=useState("marge");
 
   const load=async()=>{
     setLoading(true);
@@ -111,8 +112,24 @@ const PageMultiSocietes=({plan,planReel,showToast,UpgradeWall})=>{
     {id:"consolidee",label:"📊 Vue consolidée"},
     {id:"societes",label:"🏢 Mes sociétés"},
     {id:"intercompany",label:"🔄 Transferts inter-sociétés"},
+    {id:"comparaison",label:"🏆 Comparaison"},
     {id:"alertes",label:"🔔 Alertes croisées"},
   ];
+
+  // Comparaison : sens = 1 si "plus grand = mieux", -1 si "plus petit = mieux"
+  const CRITERES=[
+    {id:"marge",label:"Marge (12 mois)",sens:1,val:c=>c.marge,aff:c=>fmt(c.marge,devise)},
+    {id:"taux_marge",label:"Taux de marge",sens:1,val:c=>c.taux_marge,aff:c=>c.taux_marge===null?"—":c.taux_marge+" %"},
+    {id:"ca",label:"CA (12 mois)",sens:1,val:c=>c.ca,aff:c=>fmt(c.ca,devise)},
+    {id:"delai",label:"Délai de paiement client",sens:-1,val:c=>c.delai_paiement_jours,aff:c=>c.delai_paiement_jours===null?"—":c.delai_paiement_jours+" j"},
+    {id:"retards",label:"Factures en retard",sens:-1,val:c=>c.retards_montant,aff:c=>c.retards_nb?`${c.retards_nb} · ${fmt(c.retards_montant,devise)}`:"0"},
+    {id:"equipe",label:"Coût d'équipe / mois",sens:-1,val:c=>c.equipe,aff:c=>fmt(c.equipe,devise)},
+    {id:"solde",label:"Trésorerie",sens:1,val:c=>c.solde,aff:c=>fmt(c.solde,devise)},
+  ];
+  const critereActif=CRITERES.find(k=>k.id===critere)||CRITERES[0];
+  // Les societes sans donnee pour ce critere (ex. aucun paiement mesure) passent en fin de classement
+  const classement=[...consolidee].sort((a,b)=>{const va=critereActif.val(a),vb=critereActif.val(b);if(va===null||va===undefined)return 1;if(vb===null||vb===undefined)return -1;return critereActif.sens*(vb-va);});
+  const avecValeur=classement.filter(c=>critereActif.val(c)!==null&&critereActif.val(c)!==undefined);
 
   const scoreColor=(solde)=>solde>=seuils.bas?C.green:solde>=seuils.critique?C.gold:C.red;
 
@@ -325,6 +342,28 @@ const PageMultiSocietes=({plan,planReel,showToast,UpgradeWall})=>{
     </div>}
 
     {/* ── ALERTES CROISÉES ── */}
+    {!loading&&onglet==="comparaison"&&<div>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12,gap:10,flexWrap:"wrap"}}>
+        <div style={{fontSize:11,color:C.muted}}>Classement de vos sociétés sur les 12 derniers mois, montants convertis en {devise} au taux du jour. On voit tout de suite quelle activité tire le groupe et laquelle le freine.</div>
+        <Sel value={critere} onChange={e=>setCritere(e.target.value)}>{CRITERES.map(k=><option key={k.id} value={k.id}>Classer par : {k.label}</option>)}</Sel>
+      </div>
+      {consolidee.length<2?<Card style={{textAlign:"center",padding:30}}><div style={{fontSize:11,color:C.muted}}>Ajoutez au moins deux sociétés pour les comparer.</div></Card>:<Card style={{padding:0,overflow:"hidden"}}>
+        <table style={{width:"100%",borderCollapse:"collapse"}}>
+          <thead><tr><TH>Rang</TH><TH>Société</TH>{CRITERES.map(k=><TH key={k.id}><span style={{color:k.id===critere?C.gold:undefined}}>{k.label}</span></TH>)}</tr></thead>
+          <tbody>{classement.map((c,i)=>{
+            const aValeur=critereActif.val(c)!==null&&critereActif.val(c)!==undefined;
+            const premier=aValeur&&avecValeur.length>1&&c.id===avecValeur[0].id;
+            const dernier=aValeur&&avecValeur.length>1&&c.id===avecValeur[avecValeur.length-1].id;
+            return <tr key={c.id} style={{background:premier?`${C.green}0D`:dernier?`${C.red}0D`:"transparent"}}>
+              <Td style={{fontWeight:700}}>{aValeur?(i===0?"🥇":i===1?"🥈":i===2?"🥉":i+1):"—"}</Td>
+              <Td style={{fontWeight:600,color:C.text}}>{c.nom}<div style={{fontSize:9,color:C.muted}}>{c.devise||"EUR"}{premier?" · tire le groupe":dernier?" · à surveiller":""}</div></Td>
+              {CRITERES.map(k=><Td key={k.id} style={{fontWeight:k.id===critere?700:400,color:k.id===critere?(premier?C.green:dernier?C.red:C.text):C.muted}}>{k.aff(c)}</Td>)}
+            </tr>;})}</tbody>
+        </table>
+      </Card>}
+      <div style={{fontSize:10,color:C.muted,marginTop:8}}>{"Marge = CA des 12 derniers mois − charges fixes − coût employeur de l'équipe rattachée à la société. Délai de paiement = jours réels entre la facture et son encaissement dans le Wallet (« — » tant qu'aucune facture n'a été encaissée). Les transferts entre sociétés ne comptent ni en CA ni en charges."}</div>
+    </div>}
+
     {!loading&&onglet==="alertes"&&<div>
       <div style={{fontSize:11,color:C.muted,marginBottom:12}}>Alertes générées automatiquement sur toutes vos sociétés.</div>
       {consolidee.length===0?<Card style={{textAlign:"center",padding:30}}>
