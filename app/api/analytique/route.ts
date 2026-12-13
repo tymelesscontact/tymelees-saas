@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { encaissementsCA } from '../../lib/chiffreAffaires';
+import { conversionPourDevises } from '../../lib/tauxChange';
 import { createClient } from '@supabase/supabase-js';
 import { getTenantIdFromRequest, verifierAccesModule } from '../../lib/supabaseServer';
 import { alerterEntreprise } from '../../lib/rappels';
@@ -11,13 +12,6 @@ const sb = createClient(
   process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
 );
 
-const RATES: Record<string, number> = {
-  EUR: 1, XOF: 655.957, MAD: 10.8, AED: 3.97, USD: 1.08, GBP: 0.86,
-};
-
-function conv(amount: number, from: string, to: string) {
-  return Math.round(amount / (RATES[from] || 1) * (RATES[to] || 1));
-}
 
 function getSourceFromLibelle(libelle: string) {
   const l = (libelle || '').toLowerCase();
@@ -83,14 +77,19 @@ export async function GET(req: NextRequest) {
       montant: e.montant,
       client: e.facture.client_nom || 'Inconnu',
       source: getSourceFromLibelle(e.facture.objet || e.facture.description || ''),
-      devise: 'EUR',
+      devise: e.devise, // devise de la facture (convertie plus bas dans la devise demandee)
     } : {
       date: e.date,
       montant: e.montant,
       client: e.tx.client_nom || e.tx.libelle || 'Inconnu',
       source: getSourceFromLibelle(e.tx.libelle || ''),
-      devise: 'EUR',
+      devise: e.devise, // devise de la ligne Wallet
     });
+
+  // Conversion au taux du jour (memes taux que Tresorerie et Multi-Societes) ; les taux ne sont
+  // lus que si une entree n'est pas deja dans la devise demandee. Arrondi a l'unite comme avant.
+  const versDevise = await conversionPourDevises(entrees.map(e => e.devise), devise);
+  const conv = (amount: number, from: string, to: string) => Math.round(versDevise(amount, from, to));
 
   // CA par période (12 derniers mois)
   const caParMois: Record<string, number> = {};

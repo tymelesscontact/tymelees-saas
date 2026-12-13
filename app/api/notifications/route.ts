@@ -3,6 +3,8 @@ import { getTenantIdFromRequest, verifierAccesModule } from '../../lib/supabaseS
 import { createClient } from '@supabase/supabase-js';
 import { envoyerWhatsApp } from '../../lib/whatsapp';
 import { alerterEntreprise } from '../../lib/rappels';
+import { sommeFactures } from '../../lib/pays';
+import { conversionPourFactures } from '../../lib/tauxChange';
 
 const sb = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -47,7 +49,8 @@ async function genererNotificationsAuto(tenantId: string) {
 
   const { data: factures } = await sb.from('factures').select('*').eq('tenant_id', tenantId).eq('statut', 'en_retard');
   if (factures?.length) {
-    const total = factures.reduce((a: number, f: any) => a + Number(f.montant_ttc || 0), 0);
+    // Total en euros : chaque facture est convertie depuis sa devise
+    const total = Math.round(sommeFactures(factures, 'montant_ttc', 'EUR', await conversionPourFactures(factures)) * 100) / 100;
     notifs.push({ type: 'facture', icon: '🧾', urgence: 'haute', titre: `${factures.length} facture(s) en retard`, message: `Total : ${total}€`, action_type: 'facture', lu: false });
   }
 

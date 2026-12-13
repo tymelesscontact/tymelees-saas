@@ -8,8 +8,14 @@
 // - TVA collectee sur les encaissements (prestations de services) : factures payees seulement.
 // - FEC (art. A47 A-1 du LPF) : 18 colonnes, separateur tabulation, montants avec virgule,
 //   ecritures equilibrees et numerotees sans trou, nom de fichier SIRENFECAAAAMMJJ.txt.
+// - Multi-devises : donneesEnDevise() ramene factures, Wallet et notes de frais dans la devise
+//   de l'ecran / du fichier avant tout calcul. Une ecriture convertie garde son montant et sa
+//   devise d'origine dans les colonnes Montantdevise / Idevise du FEC. Sans conversion (tout est
+//   deja dans la bonne devise), les donnees sont rendues telles quelles : rien ne change.
 
 import { refsFacturesDansWallet, type TxCA, type FactureCA } from './chiffreAffaires';
+import { deviseTx, type CibleDevise } from './chiffreAffaires';
+import { comptesDuPlan, deviseFacture, type CleCompte, type PlanComptable } from './pays';
 
 export type TxCompta = TxCA & { commission?: number | string | null; destinataire_nom?: string | null };
 export type FactureCompta = FactureCA & {
@@ -31,6 +37,40 @@ export type NoteFraisCompta = {
   employe?: string | null;
   payeur?: string | null;
 };
+
+/** Devise d'origine d'une donnee convertie, et la donnee d'origine (montants exacts avant conversion). */
+type Origine = { _devise?: string; _src?: any }; // eslint-disable-line @typescript-eslint/no-explicit-any
+
+/**
+ * Factures, lignes Wallet et notes de frais ramenees dans cible.vers, avant tout calcul.
+ * Une donnee deja dans la bonne devise est rendue telle quelle (meme objet).
+ * Les notes de frais n'ont pas de devise : elles sont en euros.
+ * Facture : TTC et TVA convertis, HT = TTC - TVA (ecriture toujours equilibree).
+ */
+export function donneesEnDevise<W extends TxCompta, F extends FactureCompta, N extends NoteFraisCompta>(
+  wallet: W[], factures: F[], notes: N[], cible: CibleDevise,
+): { wallet: W[]; factures: F[]; notes: N[] } {
+  const vers = String(cible.vers || 'EUR').toUpperCase();
+  const cv = (v: unknown, de: string) => arrondi(cible.conv(n(v), de, vers));
+  return {
+    wallet: (wallet || []).map(t => {
+      const d = deviseTx(t);
+      if (d === vers) return t;
+      return { ...t, montant: cv(t.montant, d), commission: t.commission == null ? t.commission : cv(t.commission, d), devise: vers, _devise: d, _src: t };
+    }),
+    factures: (factures || []).map(f => {
+      const d = deviseFacture(f);
+      if (d === vers) return f;
+      const ttc = cv(f.montant_ttc, d), tva = cv(f.montant_tva, d);
+      return { ...f, montant_ttc: ttc, montant_tva: tva, montant_ht: arrondi(ttc - tva), tenant_snapshot: { ...(f.tenant_snapshot || {}), devise: vers }, _devise: d, _src: f };
+    }),
+    notes: (notes || []).map(nf => {
+      if (vers === 'EUR') return nf;
+      const tva = nf.tva_deductible != null ? 'tva_deductible' : 'tva';
+      return { ...nf, montant: cv(nf.montant, 'EUR'), [tva]: cv(tvaNoteFrais(nf), 'EUR'), _devise: 'EUR', _src: nf };
+    }),
+  };
+}
 
 export type LigneJournal = { date: string; libelle: string; montant: number; type: 'recette' | 'depense' };
 
@@ -87,26 +127,28 @@ export function tvaDeductibleNotes(notes: NoteFraisCompta[]): number {
 
 // ── FEC ─────────────────────────────────────────────────────────────────────
 
-type Ligne = { compte: string; libCompte: string; aux?: string; libAux?: string; debit: number; credit: number };
-type Ecriture = { journal: 'VT' | 'BQ' | 'AC' | 'OD'; libJournal: string; date: Date; piece: string; libelle: string; lignes: Ligne[] };
+// o = montant de la ligne dans la devise d'origine (seulement pour une donnee convertie)
+type Ligne = { compte: string; libCompte: string; aux?: string; libAux?: string; debit: number; credit: number; o?: number };
+type Ecriture = { journal: 'VT' | 'BQ' | 'AC' | 'OD'; libJournal: string; date: Date; piece: string; libelle: string; lignes: Ligne[]; origine?: Origine };
 
 const JOURNAUX = { VT: 'Ventes', BQ: 'Banque', AC: 'Achats', OD: 'Operations diverses' } as const;
-const COMPTES_SORTIE: Record<string, [string, string]> = {
-  commission: ['622200', 'Commissions et courtages'],
-  fournisseur: ['604000', 'Achats de prestations de services'],
-  remboursement: ['709000', 'Rabais remises ristournes accordes'],
-  transfert_sortant: ['451000', 'Groupe - comptes courants'],
-};
+// Comptes du paiement sortant, selon le plan comptable (PCG par defaut)
+const cleSortie: Record<string, CleCompte> = { commission: 'commissions', fournisseur: 'achats', remboursement: 'rabais', transfert_sortant: 'groupe' };
 
 function codeClient(nom: string) {
   const base = nom.normalize('NFD').replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 8);
   return 'C' + (base || 'DIVERS');
 }
 
-function ecrituresFEC(wallet: TxCompta[], factures: FactureCompta[], notes: NoteFraisCompta[]): Ecriture[] {
+function ecrituresFEC(wallet: TxCompta[], factures: FactureCompta[], notes: NoteFraisCompta[], plan: PlanComptable = 'PCG'): Ecriture[] {
+  const K = comptesDuPlan(plan);
+  const cp = (cle: CleCompte) => ({ compte: K[cle][0], libCompte: K[cle][1] });
   const ecritures: Ecriture[] = [];
   const parNumero = new Map(factures.filter(f => f.numero).map(f => [String(f.numero), f]));
   const refs = refsFacturesDansWallet(wallet);
+  // Donnee convertie : memes calculs sur la donnee d'origine, pour Montantdevise (montant exact, jamais recalcule)
+  const src = (r: unknown) => (r as Origine)._src;
+  const ab = (v: number | undefined) => (v === undefined ? undefined : Math.abs(v));
 
   // Ventes : chaque facture emise (et chaque avoir) a sa date d'emission.
   for (const f of factures) {
@@ -114,12 +156,14 @@ function ecrituresFEC(wallet: TxCompta[], factures: FactureCompta[], notes: Note
     const ttc = n(f.montant_ttc), tva = n(f.montant_tva), ht = f.montant_ht != null ? n(f.montant_ht) : arrondi(ttc - tva);
     const client = f.client_nom || 'Client';
     const avoir = ttc < 0;
+    const s = src(f), ttcO = s ? n(s.montant_ttc) : undefined, tvaO = s ? n(s.montant_tva) : undefined;
+    const htO = s ? (s.montant_ht != null ? n(s.montant_ht) : arrondi((ttcO as number) - (tvaO as number))) : undefined;
     const lignes: Ligne[] = [
-      { compte: '411000', libCompte: 'Clients', aux: codeClient(client), libAux: client, debit: avoir ? 0 : ttc, credit: avoir ? -ttc : 0 },
-      { compte: '706000', libCompte: 'Prestations de services', debit: avoir ? -ht : 0, credit: avoir ? 0 : ht },
+      { ...cp('clients'), aux: codeClient(client), libAux: client, debit: avoir ? 0 : ttc, credit: avoir ? -ttc : 0, o: ab(ttcO) },
+      { ...cp('ventes'), debit: avoir ? -ht : 0, credit: avoir ? 0 : ht, o: ab(htO) },
     ];
-    if (tva !== 0) lignes.push({ compte: '445710', libCompte: 'TVA collectee', debit: avoir ? -tva : 0, credit: avoir ? 0 : tva });
-    ecritures.push({ journal: 'VT', libJournal: JOURNAUX.VT, date: new Date(f.date_emission || f.created_at || 0), piece: String(f.numero), libelle: `${avoir ? 'Avoir' : 'Facture'} ${f.numero} ${client}`, lignes });
+    if (tva !== 0) lignes.push({ ...cp('tvaCollectee'), debit: avoir ? -tva : 0, credit: avoir ? 0 : tva, o: ab(tvaO) });
+    ecritures.push({ journal: 'VT', libJournal: JOURNAUX.VT, date: new Date(f.date_emission || f.created_at || 0), piece: String(f.numero), libelle: `${avoir ? 'Avoir' : 'Facture'} ${f.numero} ${client}`, lignes, origine: f as Origine });
   }
 
   // Banque : encaissements du Wallet.
@@ -127,25 +171,28 @@ function ecrituresFEC(wallet: TxCompta[], factures: FactureCompta[], notes: Note
     if (t.type !== 'entree' || t.statut !== 'confirmé') continue;
     const brut = n(t.montant), commission = n(t.commission), net = arrondi(brut - commission);
     const facture = t.ref && refs.has(String(t.ref)) ? parNumero.get(String(t.ref)) : undefined;
-    const lignes: Ligne[] = [{ compte: '512000', libCompte: 'Banque', debit: net, credit: 0 }];
-    if (commission > 0) lignes.push({ compte: '627800', libCompte: 'Frais sur encaissements', debit: commission, credit: 0 });
+    const s = src(t), brutO = s ? n(s.montant) : undefined, commO = s ? n(s.commission) : undefined;
+    const netO = s ? arrondi((brutO as number) - (commO as number)) : undefined;
+    const lignes: Ligne[] = [{ ...cp('banque'), debit: net, credit: 0, o: ab(netO) }];
+    if (commission > 0) lignes.push({ ...cp('fraisEncaissement'), debit: commission, credit: 0, o: ab(commO) });
     if (facture) {
       const client = facture.client_nom || 'Client';
-      lignes.push({ compte: '411000', libCompte: 'Clients', aux: codeClient(client), libAux: client, debit: 0, credit: brut });
+      lignes.push({ ...cp('clients'), aux: codeClient(client), libAux: client, debit: 0, credit: brut, o: ab(brutO) });
     } else {
-      lignes.push({ compte: '706000', libCompte: 'Prestations de services', debit: 0, credit: brut });
+      lignes.push({ ...cp('ventes'), debit: 0, credit: brut, o: ab(brutO) });
     }
-    ecritures.push({ journal: 'BQ', libJournal: JOURNAUX.BQ, date: new Date(t.created_at || 0), piece: String(t.ref || t.libelle || 'ENC').slice(0, 30), libelle: String(t.libelle || 'Encaissement'), lignes });
+    ecritures.push({ journal: 'BQ', libJournal: JOURNAUX.BQ, date: new Date(t.created_at || 0), piece: String(t.ref || t.libelle || 'ENC').slice(0, 30), libelle: String(t.libelle || 'Encaissement'), lignes, origine: t as Origine });
   }
 
   // Banque : factures payees hors Wallet (virement recu, passees "payee" a la main).
   for (const f of factures) {
     if (f.statut !== 'payée' || !f.numero || refs.has(String(f.numero))) continue;
     const ttc = n(f.montant_ttc), client = f.client_nom || 'Client';
+    const ttcO = src(f) ? ab(n(src(f).montant_ttc)) : undefined;
     ecritures.push({ journal: 'BQ', libJournal: JOURNAUX.BQ, date: new Date(f.date_emission || f.created_at || 0), piece: String(f.numero), libelle: `Reglement ${f.numero} ${client}`, lignes: [
-      { compte: '512000', libCompte: 'Banque', debit: ttc, credit: 0 },
-      { compte: '411000', libCompte: 'Clients', aux: codeClient(client), libAux: client, debit: 0, credit: ttc },
-    ] });
+      { ...cp('banque'), debit: ttc, credit: 0, o: ttcO },
+      { ...cp('clients'), aux: codeClient(client), libAux: client, debit: 0, credit: ttc, o: ttcO },
+    ], origine: f as Origine });
   }
 
   // Banque : paiements sortants executes.
@@ -153,33 +200,36 @@ function ecrituresFEC(wallet: TxCompta[], factures: FactureCompta[], notes: Note
     if (t.type === 'entree' || !STATUTS_SORTIE_PAYEE.includes(String(t.statut))) continue;
     if (t.type === 'transfert_entrant') {
       // Argent recu d'une societe du groupe : banque au debit, compte courant groupe au credit
-      const mt = n(t.montant);
+      const mt = n(t.montant), mtO = src(t) ? ab(n(src(t).montant)) : undefined;
       ecritures.push({ journal: 'BQ', libJournal: JOURNAUX.BQ, date: new Date(t.created_at || 0), piece: String(t.ref || 'INTERCO').slice(0, 30), libelle: String(t.libelle || 'Transfert groupe recu'), lignes: [
-        { compte: '512000', libCompte: 'Banque', debit: mt, credit: 0 },
-        { compte: '451000', libCompte: 'Groupe - comptes courants', debit: 0, credit: mt },
-      ] });
+        { ...cp('banque'), debit: mt, credit: 0, o: mtO },
+        { ...cp('groupe'), debit: 0, credit: mt, o: mtO },
+      ], origine: t as Origine });
       continue;
     }
-    const [compte, libCompte] = COMPTES_SORTIE[String(t.type)] || ['628000', 'Charges diverses'];
-    const m = n(t.montant);
+    const [compte, libCompte] = K[cleSortie[String(t.type)] || 'chargesDiverses'];
+    const m = n(t.montant), mO = src(t) ? ab(n(src(t).montant)) : undefined;
     ecritures.push({ journal: 'BQ', libJournal: JOURNAUX.BQ, date: new Date(t.created_at || 0), piece: String(t.ref || t.type || 'PAI').slice(0, 30), libelle: String(t.libelle || t.destinataire_nom || t.type || 'Paiement'), lignes: [
-      { compte, libCompte, debit: m, credit: 0 },
-      { compte: '512000', libCompte: 'Banque', debit: 0, credit: m },
-    ] });
+      { compte, libCompte, debit: m, credit: 0, o: mO },
+      { ...cp('banque'), debit: 0, credit: m, o: mO },
+    ], origine: t as Origine });
   }
 
   // Achats : notes de frais validees (dues au salarie si avancees par lui).
   for (const nf of notes) {
     if (nf.statut !== 'validé') continue;
     const ttc = n(nf.montant), tva = tvaNoteFrais(nf), ht = arrondi(ttc - tva);
-    const compteCharge = /^6\d{2,}/.test(String(nf.compte_cpt || '')) ? String(nf.compte_cpt).padEnd(6, '0').slice(0, 8) : '625100';
+    // Le compte choisi sur la note de frais est un compte du PCG : repris seulement pour le PCG
+    const compteCharge = plan === 'PCG' && /^6\d{2,}/.test(String(nf.compte_cpt || '')) ? String(nf.compte_cpt).padEnd(6, '0').slice(0, 8) : K.fraisDefaut[0];
     const parSalarie = (nf.payeur || 'salarie') === 'salarie';
-    const lignes: Ligne[] = [{ compte: compteCharge, libCompte: nf.categorie || 'Frais', debit: ht, credit: 0 }];
-    if (tva > 0) lignes.push({ compte: '445660', libCompte: 'TVA deductible sur biens et services', debit: tva, credit: 0 });
+    const s = src(nf), ttcO = s ? n(s.montant) : undefined, tvaO = s ? tvaNoteFrais(s) : undefined;
+    const htO = s ? arrondi((ttcO as number) - (tvaO as number)) : undefined;
+    const lignes: Ligne[] = [{ compte: compteCharge, libCompte: nf.categorie || 'Frais', debit: ht, credit: 0, o: ab(htO) }];
+    if (tva > 0) lignes.push({ ...cp('tvaDeductible'), debit: tva, credit: 0, o: ab(tvaO) });
     lignes.push(parSalarie
-      ? { compte: '421000', libCompte: 'Personnel remunerations dues', aux: codeClient(nf.employe || 'SALARIE').replace(/^C/, 'S'), libAux: nf.employe || 'Salarie', debit: 0, credit: ttc }
-      : { compte: '512000', libCompte: 'Banque', debit: 0, credit: ttc });
-    ecritures.push({ journal: 'AC', libJournal: JOURNAUX.AC, date: new Date(nf.date || nf.created_at || 0), piece: `NDF-${String(nf.date || '').slice(0, 10)}`, libelle: `Note de frais ${nf.marchand || nf.categorie || ''}`.trim(), lignes });
+      ? { ...cp('personnel'), aux: codeClient(nf.employe || 'SALARIE').replace(/^C/, 'S'), libAux: nf.employe || 'Salarie', debit: 0, credit: ttc, o: ab(ttcO) }
+      : { ...cp('banque'), debit: 0, credit: ttc, o: ab(ttcO) });
+    ecritures.push({ journal: 'AC', libJournal: JOURNAUX.AC, date: new Date(nf.date || nf.created_at || 0), piece: `NDF-${String(nf.date || '').slice(0, 10)}`, libelle: `Note de frais ${nf.marchand || nf.categorie || ''}`.trim(), lignes, origine: nf as Origine });
   }
   return ecritures;
 }
@@ -191,9 +241,9 @@ const dateFEC = (d: Date) => `${d.getFullYear()}${String(d.getMonth() + 1).padSt
 export const ENTETE_FEC = ['JournalCode', 'JournalLib', 'EcritureNum', 'EcritureDate', 'CompteNum', 'CompteLib', 'CompAuxNum', 'CompAuxLib', 'PieceRef', 'PieceDate', 'EcritureLib', 'Debit', 'Credit', 'EcritureLet', 'DateLet', 'ValidDate', 'Montantdevise', 'Idevise'];
 
 /** Contenu du FEC d'une annee civile + nom de fichier reglementaire. */
-export function genererFEC(wallet: TxCompta[], factures: FactureCompta[], notes: NoteFraisCompta[], annee: number, siren?: string | null) {
+export function genererFEC(wallet: TxCompta[], factures: FactureCompta[], notes: NoteFraisCompta[], annee: number, siren?: string | null, plan: PlanComptable = 'PCG', nomSociete?: string | null) {
   const debut = new Date(annee, 0, 1), fin = new Date(annee + 1, 0, 1);
-  const ecritures = ecrituresFEC(wallet, factures, notes)
+  const ecritures = ecrituresFEC(wallet, factures, notes, plan)
     .filter(e => !isNaN(e.date.getTime()) && e.date >= debut && e.date < fin)
     .map(e => ({ ...e, lignes: e.lignes.filter(l => arrondi(l.debit) !== 0 || arrondi(l.credit) !== 0) }))
     .filter(e => e.lignes.length >= 2)
@@ -207,16 +257,22 @@ export function genererFEC(wallet: TxCompta[], factures: FactureCompta[], notes:
     const totalD = arrondi(e.lignes.reduce((a, l) => a + l.debit, 0));
     const totalC = arrondi(e.lignes.reduce((a, l) => a + l.credit, 0));
     if (totalD !== totalC) desequilibres++;
+    // Ecriture convertie : montant et devise d'origine de chaque ligne (vides sinon, comme avant)
+    const devOrigine = e.origine?._devise && e.origine._src ? e.origine._devise : null;
     for (const l of e.lignes) {
-      lignes.push([e.journal, e.libJournal, num, d, l.compte, l.libCompte, l.aux || '', l.libAux || '', e.piece, d, e.libelle, montantFEC(l.debit), montantFEC(l.credit), '', '', d, '', ''].map(champ).join('\t'));
+      const conv = devOrigine && l.o !== undefined;
+      lignes.push([e.journal, e.libJournal, num, d, l.compte, l.libCompte, l.aux || '', l.libAux || '', e.piece, d, e.libelle, montantFEC(l.debit), montantFEC(l.credit), '', '', d, conv ? montantFEC(l.o as number) : '', conv ? devOrigine : ''].map(champ).join('\t'));
     }
   });
   const sirenPropre = String(siren || '').replace(/\D/g, '').slice(0, 9);
   return {
     contenu: lignes.join('\r\n') + '\r\n',
-    nomFichier: `${sirenPropre.length === 9 ? sirenPropre : '000000000'}FEC${annee}1231.txt`,
+    // France : nom reglementaire du FEC. Autres pays : journal au meme format, nomme par plan et par societe
+    nomFichier: plan === 'PCG'
+      ? `${sirenPropre.length === 9 ? sirenPropre : '000000000'}FEC${annee}1231.txt`
+      : `Journal-${plan}-${String(nomSociete || 'societe').normalize('NFD').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'societe'}-${annee}.txt`,
     nbEcritures: ecritures.length,
     desequilibres,
-    sirenManquant: sirenPropre.length !== 9,
+    sirenManquant: plan === 'PCG' && sirenPropre.length !== 9,
   };
 }

@@ -1,4 +1,5 @@
 import { DEVISES } from './ui';
+import { deviseFacture, type Conversion } from './pays';
 
 // Taux de change du jour (base EUR), mis a jour au plus toutes les 12 h.
 // Source gratuite sans cle : open.er-api.com. Si elle ne repond pas, on garde
@@ -36,4 +37,30 @@ export async function tauxDuJour(): Promise<{ taux: Taux; source: 'jour' | 'seco
 export function convertir(montant: number, de: string, vers: string, taux: Taux): number {
   const enEur = montant / (taux[de] || 1);
   return Math.round(enEur * (taux[vers] || 1) * 100) / 100;
+}
+
+/**
+ * Conversion au taux du jour pour additionner des factures de plusieurs devises.
+ * Les taux ne sont lus que si une facture n'est pas deja dans la devise visee :
+ * un compte tout en euros n'appelle jamais le service de taux.
+ */
+export async function conversionPourFactures(factures: any[], vers = 'EUR'): Promise<Conversion> { // eslint-disable-line @typescript-eslint/no-explicit-any
+  return conversionPourDevises((factures || []).map(f => deviseFacture(f)), vers);
+}
+
+/** Meme principe pour une liste de devises (ex. lignes du Wallet) : taux lus seulement si l'une differe. */
+export async function conversionPourDevises(devises: (string | null | undefined)[], vers = 'EUR'): Promise<Conversion> {
+  const v = String(vers || 'EUR').toUpperCase();
+  if ((devises || []).every(d => String(d || 'EUR').toUpperCase() === v)) return (m) => m;
+  const { taux } = await tauxDuJour();
+  return (m, de, ve) => convertir(m, de, ve, taux);
+}
+
+/** Lignes du Wallet ramenees en euros (montant et commission), chacune depuis sa devise. */
+export function lignesWalletEnEur<T extends { montant?: unknown; commission?: unknown; devise?: string | null }>(lignes: T[], versEur: Conversion): T[] {
+  return (lignes || []).map(t => {
+    const d = String(t.devise || 'EUR').toUpperCase();
+    if (d === 'EUR') return t;
+    return { ...t, montant: versEur(Number(t.montant || 0), d, 'EUR'), commission: versEur(Number(t.commission || 0), d, 'EUR'), devise: 'EUR' };
+  });
 }

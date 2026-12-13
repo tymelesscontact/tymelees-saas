@@ -4,6 +4,7 @@ import { C, fmt, Card, CT, BtnGhost, STitle, Pill, Sel, SM, conv, DEVISES } from
 import { hasAccess } from "../lib/plans";
 import { totalCA } from "../lib/chiffreAffaires";
 import { libelleScore } from "../lib/scoreSante";
+import { sommeFactures } from "../lib/pays";
 
 const PageOverview=({plan, modulesActifs,profil,setPage,showToast,UpgradeWall,activeCompany})=>{
   const[data,setData]=useState(null);
@@ -52,8 +53,8 @@ const PageOverview=({plan, modulesActifs,profil,setPage,showToast,UpgradeWall,ac
       const commissionsDues=wallet.filter(t=>t.type==="commission"&&t.statut==="à_virer").reduce((a,t)=>a+Number(t.montant||0),0);
 
       // Factures en attente
-      const facturesEnAttente=factures.filter(f=>f.statut!=="payée"&&f.statut!=="annulée");
-      const montantEnAttente=facturesEnAttente.reduce((a,f)=>a+Number(f.montant_ttc||0),0);
+      const facturesEnAttente=factures.filter(f=>f.type_document!=="avoir"&&f.statut!=="payée"&&f.statut!=="annulée"); // un avoir n'est pas de l'argent à recevoir
+      const montantEnAttente=sommeFactures(facturesEnAttente,"montant_ttc","EUR",conv); // en euros, converti ensuite vers la devise choisie
 
       // Devis en cours
       const devisEnCours=devis.filter(d=>d.statut==="envoyé"||d.statut==="en_cours");

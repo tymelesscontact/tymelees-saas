@@ -8,7 +8,12 @@
 // la reference (ref) est le numero de la facture : cette facture ne doit pas etre comptee une
 // seconde fois. Une facture passee "payee" a la main (virement recu hors Xyra) compte, elle.
 // Montants bruts (TTC, avant commission Xyra) : c'est du chiffre d'affaires, pas un solde.
-// Fichier sans dependance : utilisable cote navigateur et cote serveur.
+// Multi-devises : chaque entree garde sa devise (ligne Wallet : devise, facture : devise de son
+// snapshot, EUR par defaut). Avec une cible { vers, conv }, chaque montant est converti dans la
+// devise visee avant d'etre additionne ; sans cible, montants inchanges (comportement d'avant).
+// Utilisable cote navigateur et cote serveur.
+
+import { deviseFacture, type Conversion } from './pays';
 
 export type TxCA = {
   type?: string | null;
@@ -18,6 +23,7 @@ export type TxCA = {
   libelle?: string | null;
   ref?: string | null;
   created_at?: string | null;
+  devise?: string | null;
 };
 
 export type FactureCA = {
@@ -26,7 +32,23 @@ export type FactureCA = {
   montant_ttc?: number | string | null;
   date_emission?: string | null;
   created_at?: string | null;
+  tenant_snapshot?: { devise?: string | null } | null;
 };
+
+/** Devise d'arrivee et fonction de conversion (taux fixes a l'ecran, taux du jour cote serveur). */
+export type CibleDevise = { vers: string; conv: Conversion };
+
+/** Devise d'une ligne du Wallet (EUR si absente). */
+export function deviseTx(t: { devise?: string | null } | null | undefined): string {
+  return String(t?.devise || 'EUR').toUpperCase();
+}
+
+/** Montant ramene dans la devise cible ; inchange sans cible ou si la devise est deja la bonne. */
+export function versCible(montant: number, devise: string, cible?: CibleDevise): number {
+  if (!cible) return montant;
+  const v = String(cible.vers || 'EUR').toUpperCase();
+  return devise === v ? montant : cible.conv(montant, devise, v);
+}
 
 /** Numeros des factures dont le paiement Stripe est deja une entree du Wallet. */
 export function refsFacturesDansWallet(wallet: TxCA[]): Set<string> {
@@ -54,20 +76,21 @@ export function facturesPayeesHorsWallet<F extends FactureCA>(factures: F[], wal
 }
 
 export type EncaissementCA<T, F> =
-  | { source: 'wallet'; date: Date; montant: number; tx: T }
-  | { source: 'facture'; date: Date; montant: number; facture: F };
+  | { source: 'wallet'; date: Date; montant: number; devise: string; tx: T }
+  | { source: 'facture'; date: Date; montant: number; devise: string; facture: F };
 
-/** Tous les encaissements qui forment le CA, chacun compte une seule fois. */
-export function encaissementsCA<T extends TxCA, F extends FactureCA>(wallet: T[], factures: F[]): EncaissementCA<T, F>[] {
+/** Tous les encaissements qui forment le CA, chacun compte une seule fois.
+ *  devise = devise d'origine ; montant = converti dans cible.vers si une cible est donnee. */
+export function encaissementsCA<T extends TxCA, F extends FactureCA>(wallet: T[], factures: F[], cible?: CibleDevise): EncaissementCA<T, F>[] {
   return [
-    ...entreesWalletCA(wallet).map(tx => ({ source: 'wallet' as const, date: new Date(tx.created_at || 0), montant: Number(tx.montant || 0), tx })),
-    ...facturesPayeesHorsWallet(factures, wallet).map(facture => ({ source: 'facture' as const, date: new Date(facture.date_emission || facture.created_at || 0), montant: Number(facture.montant_ttc || 0), facture })),
+    ...entreesWalletCA(wallet).map(tx => { const devise = deviseTx(tx); return { source: 'wallet' as const, date: new Date(tx.created_at || 0), montant: versCible(Number(tx.montant || 0), devise, cible), devise, tx }; }),
+    ...facturesPayeesHorsWallet(factures, wallet).map(facture => { const devise = deviseFacture(facture); return { source: 'facture' as const, date: new Date(facture.date_emission || facture.created_at || 0), montant: versCible(Number(facture.montant_ttc || 0), devise, cible), devise, facture }; }),
   ];
 }
 
-/** CA total, ou sur une periode [debut, fin[ si elle est donnee. */
-export function totalCA(wallet: TxCA[], factures: FactureCA[], debut?: Date, fin?: Date): number {
-  return encaissementsCA(wallet, factures)
+/** CA total, ou sur une periode [debut, fin[ si elle est donnee (dans cible.vers si une cible est donnee). */
+export function totalCA(wallet: TxCA[], factures: FactureCA[], debut?: Date, fin?: Date, cible?: CibleDevise): number {
+  return encaissementsCA(wallet, factures, cible)
     .filter(e => (!debut || e.date >= debut) && (!fin || e.date < fin))
     .reduce((a, e) => a + e.montant, 0);
 }

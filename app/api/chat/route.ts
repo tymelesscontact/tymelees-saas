@@ -5,6 +5,8 @@ import { getTenantIdFromRequest } from '../../lib/supabaseServer';
 import { getAnthropicKey } from '../../lib/anthropicKey';
 import { envoyerWhatsApp } from '../../lib/whatsapp';
 import { alerterEntreprise } from '../../lib/rappels';
+import { sommeFactures } from '../../lib/pays';
+import { conversionPourFactures } from '../../lib/tauxChange';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 const sb = createClient(
@@ -475,7 +477,7 @@ export async function POST(req: NextRequest) {
 
     const [devisRes, facturesRes, commandesRes, dealsRes, partenaireRes, equipeRes] = await Promise.all([
       email ? filtreTenant(sb.from('devis').select('id,reference,montant,statut,created_at').eq('client_email', email)).order('created_at', { ascending: false }).limit(5) : { data: [] },
-      email ? filtreTenant(sb.from('factures').select('id,numero,montant_ttc,statut,date_emission').eq('client_email', email)).order('date_emission', { ascending: false }).limit(5) : { data: [] },
+      email ? filtreTenant(sb.from('factures').select('id,numero,montant_ttc,statut,date_emission,tenant_snapshot,type_document').eq('client_email', email)).order('date_emission', { ascending: false }).limit(5) : { data: [] },
       email ? filtreTenant(sb.from('commandes').select('id,reference,montant_total,statut,created_at').eq('client_email', email)).order('created_at', { ascending: false }).limit(5) : { data: [] },
       nom ? filtreTenant(sb.from('deals').select('id,nom,valeur,etape').eq('client_nom', nom)).limit(5) : { data: [] },
       email ? filtreTenant(sb.from('partenaires').select('id,nom,commission,statut').eq('email', email)).maybeSingle() : { data: null },
@@ -485,6 +487,7 @@ export async function POST(req: NextRequest) {
     const devis = devisRes.data || [];
     const factures = facturesRes.data || [];
     const commandes = commandesRes.data || [];
+    const versEur = await conversionPourFactures(factures);
 
     return NextResponse.json({
       success: true,
@@ -494,8 +497,8 @@ export async function POST(req: NextRequest) {
       partenaire: (partenaireRes as any)?.data || null,
       employe: (equipeRes as any)?.data || null,
       resume: {
-        ca_facture: factures.filter((f: any) => f.statut === 'payée').reduce((a: number, f: any) => a + Number(f.montant_ttc || 0), 0),
-        impaye: factures.filter((f: any) => f.statut !== 'payée' && f.statut !== 'annulée').reduce((a: number, f: any) => a + Number(f.montant_ttc || 0), 0),
+        ca_facture: sommeFactures(factures.filter((f: any) => f.statut === 'payée'), 'montant_ttc', 'EUR', versEur),
+        impaye: sommeFactures(factures.filter((f: any) => f.type_document !== 'avoir' && f.statut !== 'payée' && f.statut !== 'annulée'), 'montant_ttc', 'EUR', versEur),
         devis_en_attente: devis.filter((d: any) => d.statut === 'envoyé' || d.statut === 'brouillon').length,
         commandes_en_cours: commandes.filter((c: any) => c.statut !== 'livrée' && c.statut !== 'annulée').length,
       },

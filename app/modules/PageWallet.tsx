@@ -2,6 +2,7 @@
 import { useState, useEffect } from "react";
 import { C, fmt, Card, CT, Btn, BtnGhost, TH, Td, KPI, STitle, Pill, Inp, Sel, SM, Tabs, St, conv, DEVISES } from "../lib/ui";
 import { libelleScore, niveauScore } from "../lib/scoreSante";
+import { sommeFactures } from "../lib/pays";
 
 const PageWallet=({plan,showToast,profil,activeCompany,METHODES_PAY,Convertisseur,IbanMondial})=>{
   // Ouverture directe sur un onglet demandé depuis un autre module (ex. clic sur « À virer » dans Partenaires).
@@ -24,11 +25,11 @@ const PageWallet=({plan,showToast,profil,activeCompany,METHODES_PAY,Convertisseu
       ]);
       const factures=fRes.factures||[];
       const devis=dRes.devis||[];
-      const facturesEnAttente=factures.filter(f=>f.statut!=="payée"&&f.statut!=="annulée");
+      const facturesEnAttente=factures.filter(f=>f.type_document!=="avoir"&&f.statut!=="payée"&&f.statut!=="annulée"); // un avoir n'est pas de l'argent à recevoir
       const idsDevisFactures=new Set(factures.map(f=>f.devis_id).filter(Boolean));
       const devisSignesNonFactures=devis.filter(d=>d.statut==="signé"&&!idsDevisFactures.has(d.id));
       setPipeline({
-        montantFactures:facturesEnAttente.reduce((a,f)=>a+Number(f.montant_ttc||0),0),
+        montantFactures:sommeFactures(facturesEnAttente,"montant_ttc","EUR",conv),
         nbFactures:facturesEnAttente.length,
         montantDevis:devisSignesNonFactures.reduce((a,d)=>a+Number(d.montant||0),0),
         nbDevis:devisSignesNonFactures.length,

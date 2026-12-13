@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { totalCA } from '../../lib/chiffreAffaires';
+import { totalCA, deviseTx } from '../../lib/chiffreAffaires';
+import { deviseFacture } from '../../lib/pays';
+import { conversionPourDevises } from '../../lib/tauxChange';
 import { getAdminClient, getTenantIdFromRequest, verifierAccesModule } from '../../lib/supabaseServer';
 
 const sb = getAdminClient();
@@ -16,16 +18,19 @@ async function askClaude(prompt: string, maxTokens = 900) {
 
 async function calculerFinancesReelles(tenantId: string) {
   const [facturesRes, chargesRes, walletRes] = await Promise.all([
-    sb.from('factures').select('montant_ttc, statut, numero, date_emission, created_at').eq('tenant_id', tenantId),
+    sb.from('factures').select('montant_ttc, statut, numero, date_emission, created_at, tenant_snapshot').eq('tenant_id', tenantId),
     sb.from('charges').select('montant, frequence').eq('tenant_id', tenantId),
-    sb.from('wallet_transactions').select('montant, type, statut, methode, libelle, ref, created_at').eq('tenant_id', tenantId),
+    sb.from('wallet_transactions').select('montant, type, statut, methode, libelle, ref, created_at, devise').eq('tenant_id', tenantId),
   ]);
   const factures = facturesRes.data || [];
   const charges = chargesRes.data || [];
 
   // CA : règle commune (app/lib/chiffreAffaires.ts) — factures payées + argent encaissé
   // dans le Wallet sans facture, chaque encaissement compté une seule fois.
-  const caTotal = totalCA(walletRes.data || [], factures);
+  // Toutes les societes du compte : chaque encaissement ramene en euros depuis sa devise.
+  const wallet = walletRes.data || [];
+  const versEur = await conversionPourDevises([...wallet.map(t => deviseTx(t)), ...factures.map(f => deviseFacture(f))], 'EUR');
+  const caTotal = totalCA(wallet, factures, undefined, undefined, { vers: 'EUR', conv: versEur });
 
   const chargesMensuelles = charges.reduce((a, c) => {
     const m = Number(c.montant || 0);

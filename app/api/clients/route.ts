@@ -8,6 +8,8 @@ import { echapHtml } from '../../lib/walletValidation';
 import { urlRetourInvitation } from '../../lib/invitation';
 import { coutEmployeurMembre } from '../../lib/coutEquipe';
 import { rattachementValide } from '../../lib/societeGroupe';
+import { sommeFactures } from '../../lib/pays';
+import { conversionPourFactures } from '../../lib/tauxChange';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 const sb = createClient(
@@ -34,7 +36,7 @@ export async function GET(req: NextRequest) {
     const moisR = searchParams.get('mois') || new Date().toISOString().slice(0, 7);
     const [{ data: clientsR }, { data: facturesR }, { data: missionsR }, { data: equipeR }] = await Promise.all([
       sb.from('clients').select('id,nom,email').eq('tenant_id', tenantId),
-      sb.from('factures').select('client_email,client_nom,montant_ttc,statut,date_emission,created_at').eq('tenant_id', tenantId).eq('statut', 'payée'),
+      sb.from('factures').select('client_email,client_nom,montant_ttc,statut,date_emission,created_at,tenant_snapshot').eq('tenant_id', tenantId).eq('statut', 'payée'),
       sb.from('missions').select('client_id,employe_id,statut,date_mission').eq('tenant_id', tenantId).eq('statut', 'termine'),
       sb.from('equipe').select('id,salaire,salaire_brut').eq('tenant_id', tenantId),
     ]);
@@ -47,9 +49,10 @@ export async function GET(req: NextRequest) {
     const coutParEmploye: Record<string, number> = {};
     for (const e of equipeR || []) coutParEmploye[e.id] = coutEmployeurMembre(e);
 
+    const versEurR = await conversionPourFactures(facturesR || []);
     const lignes = (clientsR || []).map((c: any) => {
       const facturesClient = (facturesR || []).filter((f: any) => ((c.email && f.client_email === c.email) || f.client_nom === c.nom) && String(f.date_emission || f.created_at || '').slice(0, 7) === moisR);
-      const caEncaisse = facturesClient.reduce((a: number, f: any) => a + Number(f.montant_ttc || 0), 0);
+      const caEncaisse = sommeFactures(facturesClient, 'montant_ttc', 'EUR', versEurR);
       const missionsClient = (missionsR || []).filter((m: any) => m.client_id === c.id && String(m.date_mission || '').slice(0, 7) === moisR);
       const coutEngage = missionsClient.reduce((a: number, m: any) => {
         const cout = coutParEmploye[m.employe_id] || 0;
@@ -71,14 +74,15 @@ export async function GET(req: NextRequest) {
   const { data: clients, error } = await clientsQuery;
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
-  const { data: factures } = await sb.from('factures').select('client_email,client_nom,montant_ttc,statut').eq('tenant_id', tenantId);
+  const { data: factures } = await sb.from('factures').select('client_email,client_nom,montant_ttc,statut,tenant_snapshot').eq('tenant_id', tenantId);
+  const versEur = await conversionPourFactures(factures || []);
   const { data: echanges } = await sb.from('client_echanges').select('*').order('created_at', { ascending: false });
 
   const enriched = (clients || []).map((c: any) => {
     const facturesClient = (factures || []).filter(
       (f: any) => (c.email && f.client_email === c.email) || f.client_nom === c.nom
     );
-    const ca = facturesClient.filter((f: any) => f.statut === 'payée').reduce((a: number, f: any) => a + Number(f.montant_ttc || 0), 0);
+    const ca = sommeFactures(facturesClient.filter((f: any) => f.statut === 'payée'), 'montant_ttc', 'EUR', versEur);
     const payees = facturesClient.filter((f: any) => f.statut === 'payée').length;
     const enRetard = facturesClient.filter((f: any) => f.statut === 'en_retard').length;
     const score = Math.max(0, Math.min(100, 50 + payees * 8 - enRetard * 15));

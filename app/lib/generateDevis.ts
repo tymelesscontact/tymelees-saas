@@ -1,3 +1,5 @@
+import { mentionsEmetteur, conditionsDevis, montantDevise, reglesPays } from './pays'
+
 export interface DevisData {
   clientName: string
   clientPhone: string
@@ -28,6 +30,34 @@ export interface DevisData {
     capitalSocial?: string | null
     rcsVille?: string | null
     tvaIntracommunautaire?: string | null
+    /** Pays et devise de la societe emettrice (multi-pays) */
+    devise?: string | null
+    paysCode?: string | null
+    immatriculation?: string | null
+    numeroTva?: string | null
+  }
+}
+
+/** Fiche emetteur figee (colonnes snake_case) vers le format du gabarit. */
+export function tenantDevisDepuisSnapshot(ts: Record<string, unknown> | null | undefined): DevisData['tenant'] {
+  if (!ts) return undefined
+  const v = (k: string) => (ts[k] == null || ts[k] === '' ? null : String(ts[k]))
+  return {
+    societe: v('societe'), logoUrl: v('logo_url'), email: v('email'), siteWeb: v('site_web'),
+    adresse: v('adresse'), ville: v('ville'), codePostal: v('code_postal'), pays: v('pays'),
+    telephone: v('telephone_entreprise'), siret: v('siret'), siren: v('siren'),
+    formeJuridique: v('forme_juridique'), capitalSocial: v('capital_social'), rcsVille: v('rcs_ville'),
+    tvaIntracommunautaire: v('tva_intracommunautaire'),
+    devise: v('devise'), paysCode: v('pays_code'), immatriculation: v('immatriculation'), numeroTva: v('numero_tva'),
+  }
+}
+
+/** Format gabarit vers fiche figee, pour reutiliser les regles par pays. */
+function versFiche(t: DevisData['tenant']): Record<string, unknown> {
+  return {
+    forme_juridique: t?.formeJuridique, capital_social: t?.capitalSocial, siret: t?.siret, siren: t?.siren,
+    rcs_ville: t?.rcsVille, tva_intracommunautaire: t?.tvaIntracommunautaire, pays: t?.pays,
+    devise: t?.devise, pays_code: t?.paysCode, immatriculation: t?.immatriculation, numero_tva: t?.numeroTva,
   }
 }
 
@@ -51,13 +81,11 @@ export function generateDevisHTML(data: DevisData): string {
 
   // Mentions legales de l'emetteur : SIRET/SIREN/forme juridique/capital
   // social/RCS/TVA intracommunautaire, quand elles sont renseignees.
-  const mentionsLegales = [
-    data.tenant?.formeJuridique,
-    data.tenant?.capitalSocial ? `Capital social ${data.tenant.capitalSocial}` : null,
-    data.tenant?.siret ? `SIRET ${data.tenant.siret}` : (data.tenant?.siren ? `SIREN ${data.tenant.siren}` : null),
-    data.tenant?.rcsVille ? `RCS ${data.tenant.rcsVille}` : null,
-    data.tenant?.tvaIntracommunautaire ? `TVA intracom. ${data.tenant.tvaIntracommunautaire}` : null,
-  ].filter(Boolean).join(' — ')
+  const fiche = versFiche(data.tenant)
+  const mentionsLegales = mentionsEmetteur(fiche).join(' — ')
+  // Montants dans la devise de la societe emettrice (euro par defaut)
+  const devise = data.tenant?.devise || reglesPays(String(data.tenant?.paysCode || data.tenant?.pays || '')).devise
+  const m = (v: number) => montantDevise(v, devise)
 
   // Detail des lignes : on utilise le detail reel (quantite/prix unitaire/TVA
   // par ligne) quand il existe. A defaut (anciens devis sans detail), on
@@ -79,9 +107,9 @@ export function generateDevisHTML(data: DevisData): string {
     return `<tr>
         <td>${echap(l.desc || 'Prestation')}</td>
         <td style="text-align:center;">${qte}</td>
-        <td style="text-align:right;">${pu.toFixed(2)} €</td>
+        <td style="text-align:right;">${m(pu)}</td>
         <td style="text-align:right;">${tva}%</td>
-        <td style="text-align:right;">${totalLigneHT.toFixed(2)} €</td>
+        <td style="text-align:right;">${m(totalLigneHT)}</td>
       </tr>`
   }).join('')
   // Meme formule que le recapitulatif du formulaire de creation : la remise
@@ -156,10 +184,10 @@ export function generateDevisHTML(data: DevisData): string {
   </table>
 
   <div class="totaux">
-    <div><span>Total HT</span><span>${totalHT.toFixed(2)} €</span></div>
-    <div><span>TVA</span><span>${totalTVA.toFixed(2)} €</span></div>
-    ${remise > 0 ? `<div><span>Remise (${remise}%)</span><span>-${montantRemise.toFixed(2)} €</span></div>` : ''}
-    <div class="ttc"><span>Total TTC</span><span>${totalTTC.toFixed(2)} €</span></div>
+    <div><span>Total HT</span><span>${m(totalHT)}</span></div>
+    <div><span>TVA</span><span>${m(totalTVA)}</span></div>
+    ${remise > 0 ? `<div><span>Remise (${remise}%)</span><span>-${m(montantRemise)}</span></div>` : ''}
+    <div class="ttc"><span>Total TTC</span><span>${m(totalTTC)}</span></div>
   </div>
 
   <div class="validity">
@@ -167,7 +195,7 @@ export function generateDevisHTML(data: DevisData): string {
   </div>
 
   <div class="cgv">
-    Conditions générales : règlement intégral à réception de facture, selon les moyens de paiement indiqués sur celle-ci. Tout retard de paiement entraîne de plein droit l'application de pénalités calculées au taux d'intérêt légal en vigueur, ainsi qu'une indemnité forfaitaire de 40 € pour frais de recouvrement (article L441-10 du Code de commerce). Aucun escompte n'est accordé pour paiement anticipé.
+    ${echap(conditionsDevis(fiche))}
   </div>
 
   <div class="footer">

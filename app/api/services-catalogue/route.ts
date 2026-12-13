@@ -29,7 +29,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ packages: data || [] });
   }
   if (action === 'stats') {
-    const { data: devisData } = await scoped(sb.from('devis').select('service_id,montant,statut').not('service_id', 'is', null));
+    const { data: devisData } = await scoped(sb.from('devis').select('service_id,montant,statut,devise').not('service_id', 'is', null));
     return NextResponse.json({ devis: devisData || [] });
   }
   return NextResponse.json({ error: 'Action inconnue' }, { status: 400 });

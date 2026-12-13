@@ -8,6 +8,8 @@ import { fuseauDuTenant } from '../../lib/fuseauHoraire';
 import { createClient } from '@supabase/supabase-js';
 import { alerterEntreprise } from '../../lib/rappels';
 import { calculerPaie, salaireBrutMembre, netDepuisBrut } from '../../lib/coutEquipe';
+import { sommeFactures } from '../../lib/pays';
+import { conversionPourFactures } from '../../lib/tauxChange';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 const sb = createClient(
@@ -176,7 +178,8 @@ export async function GET(req: NextRequest) {
     const { data: membresR } = await sb.from('equipe').select('id,nom,prenom,salaire,salaire_brut').eq('tenant_id', tenantId);
     const { data: missionsR } = await sb.from('missions').select('id,employe_id,montant,statut,date_mission,service,devis_id').eq('tenant_id', tenantId).eq('statut', 'termine');
     const { data: devisR } = await sb.from('devis').select('id,montant').eq('tenant_id', tenantId);
-    const { data: facturesR } = await sb.from('factures').select('devis_id,montant_ttc,statut').eq('tenant_id', tenantId).not('devis_id', 'is', null);
+    const { data: facturesR } = await sb.from('factures').select('devis_id,montant_ttc,statut,tenant_snapshot').eq('tenant_id', tenantId).not('devis_id', 'is', null);
+    const versEur = await conversionPourFactures(facturesR || []);
 
     const alertesDevis: any[] = [];
     const lignes = (membresR || []).map((m: any) => {
@@ -192,7 +195,7 @@ export async function GET(req: NextRequest) {
           alertesDevis.push({ mission_id: ms.id, employe: `${m.prenom || ''} ${m.nom}`.trim(), montantMission: Number(ms.montant || 0), montantDevis: Number(devis.montant || 0) });
         }
         const facturesLiees = (facturesR || []).filter((f: any) => f.devis_id === ms.devis_id && f.statut === 'payée');
-        if (facturesLiees.length > 0) { caEncaisse += facturesLiees.reduce((a: number, f: any) => a + Number(f.montant_ttc || 0), 0); missionsFacturees++; }
+        if (facturesLiees.length > 0) { caEncaisse += sommeFactures(facturesLiees, 'montant_ttc', 'EUR', versEur); missionsFacturees++; }
       }
 
       const paie = calculerPaie(salaireBrutMembre(m));

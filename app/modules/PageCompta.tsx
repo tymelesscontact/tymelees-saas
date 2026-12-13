@@ -1,9 +1,10 @@
 "use client";
 import { useState, useEffect } from "react";
-import { C, fmt, Card, CT, BtnGhost, TH, Td, KPI, STitle, Pill, Tabs } from "../lib/ui";
+import { C, fmt, Card, CT, BtnGhost, TH, Td, KPI, STitle, Pill, Tabs, conv } from "../lib/ui";
 import { hasAccess } from "../lib/plans";
-import { journalCompta, tvaCollecteeEncaissee, tvaDeductibleNotes, genererFEC } from "../lib/comptabilite";
+import { journalCompta, tvaCollecteeEncaissee, tvaDeductibleNotes, genererFEC, donneesEnDevise } from "../lib/comptabilite";
 import { TabCharges, TabFournisseurs } from "./PageInvestissement";
+import { reglesPays, aIdentiteLegale, sommeFactures } from "../lib/pays";
 
 const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
   const[onglet,setOnglet]=useState("journal");
@@ -43,33 +44,43 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
 
   // Journal hors taxes, chaque mouvement une seule fois : factures payées (HT), encaissements sans
   // facture, paiements sortants, commission Xyra, notes de frais validées (app/lib/comptabilite.ts)
-  const journal=journalCompta(wallet,factures,notesFrais);
+  // Tout est ramene dans la devise de l'ecran avant calcul : euros en vue globale, devise de la
+  // societe sinon (ex. francs CFA). Un compte tout en euros garde exactement ses donnees.
+  const deviseCompta=String(activeCompany?.devise||reglesPays(activeCompany?.pays).devise||"EUR").toUpperCase();
+  const cd=donneesEnDevise(wallet,factures,notesFrais,{vers:deviseCompta,conv});
+  const journal=journalCompta(cd.wallet,cd.factures,cd.notes);
 
   const recettes=journal.filter(j=>j.type==="recette").reduce((a,j)=>a+j.montant,0);
   const depenses=journal.filter(j=>j.type==="depense").reduce((a,j)=>a+j.montant,0);
   const resultatNet=recettes-depenses;
   const marge=recettes>0?Math.round((resultatNet/recettes)*100):0;
 
-  const creancesClients=factures.filter(f=>f.statut!=="payée"&&f.statut!=="annulée").reduce((a,f)=>a+Number(f.montant_ttc),0);
-  const dettesFournisseurs=wallet.filter(w=>w.type==="fournisseur"&&w.statut==="à_virer").reduce((a,w)=>a+Number(w.montant),0);
-  const commissionsDues=wallet.filter(w=>w.type==="commission"&&w.statut==="à_virer").reduce((a,w)=>a+Number(w.montant),0);
+  // Bilan dans la devise de l'ecran : chaque facture et chaque ligne Wallet convertie depuis sa devise
+  const creancesClients=sommeFactures(factures.filter(f=>f.type_document!=="avoir"&&f.statut!=="payée"&&f.statut!=="annulée"),"montant_ttc",deviseCompta,conv);
+  const dettesFournisseurs=cd.wallet.filter(w=>w.type==="fournisseur"&&w.statut==="à_virer").reduce((a,w)=>a+Number(w.montant),0);
+  const commissionsDues=cd.wallet.filter(w=>w.type==="commission"&&w.statut==="à_virer").reduce((a,w)=>a+Number(w.montant),0);
 
   // TVA sur les encaissements (prestations de services) : factures payées seulement
-  const tvaCollectee=tvaCollecteeEncaissee(factures);
-  const tvaDeductible=tvaDeductibleNotes(notesFrais);
+  const tvaCollectee=tvaCollecteeEncaissee(cd.factures);
+  const tvaDeductible=tvaDeductibleNotes(cd.notes);
   const tvaAReverser=Math.max(0,tvaCollectee-tvaDeductible);
 
+  // Plan comptable du pays de la societe active (PCG = FEC francais) ; SIREN de la societe si elle a sa propre identite
+  const reglesCompta=reglesPays(activeCompany?.pays);
+  const planCompta=reglesCompta.planComptable==="LIBRE"?"PCG":reglesCompta.planComptable;
+  const sirenExport=activeCompany&&aIdentiteLegale(activeCompany)?String(activeCompany.immatriculation||activeCompany.siret||""):siren;
   const exportFEC=()=>{
-    const fec=genererFEC(wallet,factures,notesFrais,Number(anneeFEC),siren);
+    const fec=genererFEC(cd.wallet,cd.factures,cd.notes,Number(anneeFEC),sirenExport,planCompta,activeCompany?.nom);
     if(fec.nbEcritures===0)return showToast(`⚠️ Aucune écriture en ${anneeFEC}`);
     if(fec.desequilibres>0)return showToast(`❌ ${fec.desequilibres} écriture(s) déséquilibrée(s) : export bloqué, contactez le support`);
     const blob=new Blob([fec.contenu],{type:"text/plain;charset=utf-8"});
     const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=fec.nomFichier;a.click();
+    if(planCompta!=="PCG")return showToast(`✅ Journal ${planCompta} ${anneeFEC} téléchargé (${fec.nbEcritures} écritures)`);
     showToast(fec.sirenManquant?`✅ FEC ${anneeFEC} téléchargé — ajoutez votre SIREN dans Paramètres pour un nom de fichier conforme`:`✅ FEC ${anneeFEC} téléchargé (${fec.nbEcritures} écritures)`);
   };
 
   const exportCSV=()=>{
-    const lignes=["Date,Libellé,Type,Montant"];
+    const lignes=[`Date,Libellé,Type,Montant (${deviseCompta})`];
     journal.forEach(j=>{lignes.push(`${j.date},"${j.libelle}",${j.type},${j.montant.toFixed(2)}`);});
     const blob=new Blob([lignes.join("\n")],{type:"text/csv;charset=utf-8"});
     const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=`Journal_Xyra_${new Date().getFullYear()}.csv`;a.click();
@@ -82,9 +93,9 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
     win.document.write(`<!DOCTYPE html><html><head><title>Bilan</title><style>body{font-family:sans-serif;padding:40px;max-width:700px;margin:0 auto;}h1{color:#C9A84C;font-family:Georgia,serif;}table{width:100%;border-collapse:collapse;margin-top:16px;}td{padding:8px 0;border-bottom:1px solid #eee;}.btn{background:#C9A84C;color:#000;border:none;padding:10px 24px;border-radius:6px;font-weight:700;cursor:pointer;margin-top:30px;}@media print{.btn{display:none;}}</style></head><body>
       <h1>XYRA — Bilan</h1>
       <h3>ACTIF</h3>
-      <table><tr><td>Trésorerie</td><td style="text-align:right;">${soldeReel.toFixed(2)}€</td></tr><tr><td>Créances clients</td><td style="text-align:right;">${creancesClients.toFixed(2)}€</td></tr><tr><td><b>TOTAL ACTIF</b></td><td style="text-align:right;"><b>${(soldeReel+creancesClients).toFixed(2)}€</b></td></tr></table>
+      <table><tr><td>Trésorerie</td><td style="text-align:right;">${fmt(soldeReel,deviseCompta)}</td></tr><tr><td>Créances clients</td><td style="text-align:right;">${fmt(creancesClients,deviseCompta)}</td></tr><tr><td><b>TOTAL ACTIF</b></td><td style="text-align:right;"><b>${fmt((soldeReel+creancesClients),deviseCompta)}</b></td></tr></table>
       <h3>PASSIF</h3>
-      <table><tr><td>Résultat net</td><td style="text-align:right;">${resultatNet.toFixed(2)}€</td></tr><tr><td>Dettes fournisseurs</td><td style="text-align:right;">${dettesFournisseurs.toFixed(2)}€</td></tr><tr><td>Commissions partenaires à virer</td><td style="text-align:right;">${commissionsDues.toFixed(2)}€</td></tr><tr><td><b>TOTAL PASSIF</b></td><td style="text-align:right;"><b>${(resultatNet+dettesFournisseurs+commissionsDues).toFixed(2)}€</b></td></tr></table>
+      <table><tr><td>Résultat net</td><td style="text-align:right;">${fmt(resultatNet,deviseCompta)}</td></tr><tr><td>Dettes fournisseurs</td><td style="text-align:right;">${fmt(dettesFournisseurs,deviseCompta)}</td></tr><tr><td>Commissions partenaires à virer</td><td style="text-align:right;">${fmt(commissionsDues,deviseCompta)}</td></tr><tr><td><b>TOTAL PASSIF</b></td><td style="text-align:right;"><b>${fmt((resultatNet+dettesFournisseurs+commissionsDues),deviseCompta)}</b></td></tr></table>
       <button class="btn" onclick="window.print()">🖨 Imprimer / Enregistrer en PDF</button>
     </body></html>`);
     win.document.close();
@@ -97,9 +108,9 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
     {loadingCompta&&<div style={{fontSize:11,color:C.muted,marginBottom:12}}>Chargement des données réelles...</div>}
     {onglet==="journal"&&<Card>
       <div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:10,marginBottom:16}}>
-        <KPI label="Recettes" val={fmt(recettes)} color={C.green}/>
-        <KPI label="Dépenses" val={fmt(depenses)} color={C.red}/>
-        <KPI label="Résultat net" val={fmt(resultatNet)} color={C.gold}/>
+        <KPI label="Recettes" val={fmt(recettes,deviseCompta)} color={C.green}/>
+        <KPI label="Dépenses" val={fmt(depenses,deviseCompta)} color={C.red}/>
+        <KPI label="Résultat net" val={fmt(resultatNet,deviseCompta)} color={C.gold}/>
         <KPI label="Marge" val={marge+"%"} color={C.teal}/>
       </div>
       {!loadingCompta&&journal.length===0&&<div style={{fontSize:12,color:C.muted,textAlign:"center",padding:16}}>Aucune écriture pour le moment — les paiements confirmés et factures payées apparaîtront ici automatiquement.</div>}
@@ -108,28 +119,28 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
         <tbody>{journal.slice(0,15).map((h,i)=><tr key={i}>
           <Td style={{color:C.muted,fontSize:10}}>{new Date(h.date).toLocaleDateString("fr")}</Td>
           <Td style={{fontWeight:600}}>{h.libelle}</Td>
-          <Td style={{color:C.red}}>{h.type==="depense"?fmt(h.montant):"—"}</Td>
-          <Td style={{color:C.green}}>{h.type==="recette"?fmt(h.montant):"—"}</Td>
+          <Td style={{color:C.red}}>{h.type==="depense"?fmt(h.montant,deviseCompta):"—"}</Td>
+          <Td style={{color:C.green}}>{h.type==="recette"?fmt(h.montant,deviseCompta):"—"}</Td>
           <Td><Pill color={h.type==="recette"?C.green:C.red}>{h.type==="recette"?"Recette":"Dépense"}</Pill></Td>
         </tr>)}</tbody>
       </table>
     </Card>}
     {onglet==="bilan"&&<div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
       <Card><STitle>📈 ACTIF</STitle>
-        {[["Trésorerie",soldeReel,C.green],["Créances clients",creancesClients,C.blue]].map(([n,v,c],i)=><div key={i} style={{display:"flex",justifyContent:"space-between",padding:"7px 0",borderBottom:`1px solid ${C.border}22`,fontSize:12}}><span>{n}</span><span style={{color:c,fontWeight:700}}>{fmt(v)}</span></div>)}
-        <div style={{marginTop:8,display:"flex",justifyContent:"space-between",fontWeight:700}}><span style={{color:C.gold}}>TOTAL ACTIF</span><span style={{color:C.gold}}>{fmt(soldeReel+creancesClients)}</span></div>
+        {[["Trésorerie",soldeReel,C.green],["Créances clients",creancesClients,C.blue]].map(([n,v,c],i)=><div key={i} style={{display:"flex",justifyContent:"space-between",padding:"7px 0",borderBottom:`1px solid ${C.border}22`,fontSize:12}}><span>{n}</span><span style={{color:c,fontWeight:700}}>{fmt(v,deviseCompta)}</span></div>)}
+        <div style={{marginTop:8,display:"flex",justifyContent:"space-between",fontWeight:700}}><span style={{color:C.gold}}>TOTAL ACTIF</span><span style={{color:C.gold}}>{fmt(soldeReel+creancesClients,deviseCompta)}</span></div>
       </Card>
       <Card><STitle>📉 PASSIF</STitle>
-        {[["Résultat net",resultatNet,C.green],["Dettes fournisseurs",dettesFournisseurs,C.red],["Commissions partenaires à virer",commissionsDues,C.orange]].map(([n,v,c],i)=><div key={i} style={{display:"flex",justifyContent:"space-between",padding:"7px 0",borderBottom:`1px solid ${C.border}22`,fontSize:12}}><span>{n}</span><span style={{color:c,fontWeight:700}}>{fmt(v)}</span></div>)}
-        <div style={{marginTop:8,display:"flex",justifyContent:"space-between",fontWeight:700}}><span style={{color:C.gold}}>TOTAL PASSIF</span><span style={{color:C.gold}}>{fmt(resultatNet+dettesFournisseurs+commissionsDues)}</span></div>
+        {[["Résultat net",resultatNet,C.green],["Dettes fournisseurs",dettesFournisseurs,C.red],["Commissions partenaires à virer",commissionsDues,C.orange]].map(([n,v,c],i)=><div key={i} style={{display:"flex",justifyContent:"space-between",padding:"7px 0",borderBottom:`1px solid ${C.border}22`,fontSize:12}}><span>{n}</span><span style={{color:c,fontWeight:700}}>{fmt(v,deviseCompta)}</span></div>)}
+        <div style={{marginTop:8,display:"flex",justifyContent:"space-between",fontWeight:700}}><span style={{color:C.gold}}>TOTAL PASSIF</span><span style={{color:C.gold}}>{fmt(resultatNet+dettesFournisseurs+commissionsDues,deviseCompta)}</span></div>
       </Card>
       <div style={{gridColumn:"span 2"}}><BtnGhost onClick={apercuBilanPDF}>👁 Aperçu / Imprimer le bilan</BtnGhost></div>
     </div>}
     {onglet==="tva"&&<Card><STitle>💶 TVA collectée / déductible</STitle>
       <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:10}}>
-        <KPI label="TVA collectée" val={fmt(tvaCollectee)} color={C.red}/>
-        <KPI label="TVA déductible" val={fmt(tvaDeductible)} color={C.green}/>
-        <KPI label="TVA à reverser" val={fmt(tvaAReverser)} color={C.orange}/>
+        <KPI label="TVA collectée" val={fmt(tvaCollectee,deviseCompta)} color={C.red}/>
+        <KPI label="TVA déductible" val={fmt(tvaDeductible,deviseCompta)} color={C.green}/>
+        <KPI label="TVA à reverser" val={fmt(tvaAReverser,deviseCompta)} color={C.orange}/>
       </div>
       <div style={{marginTop:12,fontSize:11,color:C.muted}}>TVA collectée sur tes factures payées (TVA sur les encaissements, règle des prestations de services ; avoirs déduits). TVA déductible : notes de frais validées.</div>
     </Card>}
@@ -137,7 +148,7 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
     {onglet==="fournisseurs"&&<TabFournisseurs showToast={showToast} activeCompany={activeCompany}/>}
     {onglet==="ia"&&<Card><STitle>🤖 Conseils IA Fiscale — Claude</STitle>
       <div style={{display:"flex",flexDirection:"column",gap:10}}>
-        {[{t:"Marge actuelle",c:`Ta marge nette est de ${marge}% sur la période. ${marge<20?"C'est en dessous de la moyenne du secteur services (25-35%) — vérifie tes charges fixes.":"C'est une bonne marge pour ton secteur."}`,col:marge<20?C.orange:C.green},{t:"TVA à anticiper",c:`Tu as ${fmt(tvaAReverser)} de TVA à reverser sur la période. Mets cette somme de côté pour ta prochaine déclaration.`,col:C.gold},{t:"Créances en attente",c:creancesClients>0?`Tu as ${fmt(creancesClients)} de factures non encore payées. Pense à relancer les clients en retard depuis le module Facturation.`:"Aucune créance en attente, bien joué.",col:C.blue}].map((a,i)=><div key={i} style={{background:`${a.col}11`,border:`1px solid ${a.col}33`,borderRadius:8,padding:12}}>
+        {[{t:"Marge actuelle",c:`Ta marge nette est de ${marge}% sur la période. ${marge<20?"C'est en dessous de la moyenne du secteur services (25-35%) — vérifie tes charges fixes.":"C'est une bonne marge pour ton secteur."}`,col:marge<20?C.orange:C.green},{t:"TVA à anticiper",c:`Tu as ${fmt(tvaAReverser,deviseCompta)} de TVA à reverser sur la période. Mets cette somme de côté pour ta prochaine déclaration.`,col:C.gold},{t:"Créances en attente",c:creancesClients>0?`Tu as ${fmt(creancesClients,deviseCompta)} de factures non encore payées. Pense à relancer les clients en retard depuis le module Facturation.`:"Aucune créance en attente, bien joué.",col:C.blue}].map((a,i)=><div key={i} style={{background:`${a.col}11`,border:`1px solid ${a.col}33`,borderRadius:8,padding:12}}>
           <div style={{fontSize:11,fontWeight:700,color:a.col,marginBottom:4}}>💡 {a.t}</div>
           <div style={{fontSize:12,color:C.text,lineHeight:1.7}}>{a.c}</div>
         </div>)}
@@ -147,8 +158,8 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
       <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:10}}>
         <CT>
           <div onClick={exportFEC} style={{cursor:"pointer"}}>
-            <div style={{fontSize:11,fontWeight:700,color:C.gold,marginBottom:2}}>FEC <Pill color={C.blue}>.txt</Pill></div>
-            <div style={{fontSize:10,color:C.muted}}>Fichier des Écritures Comptables — format légal</div>
+            <div style={{fontSize:11,fontWeight:700,color:C.gold,marginBottom:2}}>{planCompta==="PCG"?"FEC":`Journal ${planCompta}`} <Pill color={C.blue}>.txt</Pill></div>
+            <div style={{fontSize:10,color:C.muted}}>{planCompta==="PCG"?"Fichier des Écritures Comptables — format légal":`Écritures au plan ${planCompta==="SYSCOHADA"?"SYSCOHADA révisé (OHADA)":"comptable marocain (CGNC)"}, ${reglesCompta.nom}`}{reglesCompta.code==="AUTRE"||reglesCompta.planComptable==="LIBRE"?" — comptes du plan français, à faire transposer par votre comptable":""}</div>
           </div>
           <select value={anneeFEC} onChange={e=>setAnneeFEC(Number(e.target.value))} style={{marginTop:6,background:C.card2,color:C.text,border:`1px solid ${C.border}`,borderRadius:6,padding:"3px 6px",fontSize:10}}>
             {[0,1,2].map(k=>new Date().getFullYear()-k).map(y=><option key={y} value={y}>Exercice {y}</option>)}

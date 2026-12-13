@@ -5,6 +5,8 @@ import { getTenantIdFromRequest, verifierAccesModule } from '../../lib/supabaseS
 import { alerterEntreprise } from '../../lib/rappels';
 import { sommeSolde } from '../../lib/walletValidation';
 import { coutEmployeurMembre, chargesFixesMensuelles } from '../../lib/coutEquipe';
+import { sommeFactures, type Conversion } from '../../lib/pays';
+import { conversionPourFactures, conversionPourDevises, lignesWalletEnEur } from '../../lib/tauxChange';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 // Service role : le tenant_id est deja verifie et impose dans chaque requete
@@ -33,14 +35,14 @@ function startOfWeek(d: Date) {
 //   etait comptee deux fois. Une facture passee "payee" a la main (virement recu hors Xyra) compte.
 const STATUTS_SOLDE = ['confirmé', 'viré', 'à_virer'];
 type TxSolde = { type: string; montant: number | string; commission?: number | string | null; statut?: string; methode?: string | null; libelle?: string | null; ref?: string | null };
-type FactureSolde = { numero?: string | null; statut?: string; montant_ttc?: number | string | null };
-function calculerSoldesTresorerie(wallet: TxSolde[], factures: FactureSolde[]) {
+type FactureSolde = { numero?: string | null; statut?: string; montant_ttc?: number | string | null; tenant_snapshot?: { devise?: string | null } | null };
+// versEur : les factures sont ramenees en euros depuis leur propre devise avant d'etre ajoutees
+function calculerSoldesTresorerie(wallet: TxSolde[], factures: FactureSolde[], versEur: Conversion) {
   const soldeWallet = sommeSolde(wallet.filter(t => STATUTS_SOLDE.includes(String(t.statut))));
   const engage = wallet.filter(t => t.type !== 'entree' && t.statut === 'à_virer').reduce((a, t) => a + Number(t.montant || 0), 0);
   const refs = refsFacturesDansWallet(wallet);
-  const facturesHorsWallet = factures
-    .filter(f => f.statut === 'payée' && !(f.numero && refs.has(String(f.numero))))
-    .reduce((a, f) => a + Number(f.montant_ttc || 0), 0);
+  const facturesHorsWallet = sommeFactures(factures
+    .filter(f => f.statut === 'payée' && !(f.numero && refs.has(String(f.numero)))), 'montant_ttc', 'EUR', versEur);
   const soldeActuel = soldeWallet + facturesHorsWallet; // disponible (engagements deduits)
   return { soldeActuel, soldeBanque: soldeActuel + engage, engage };
 }
@@ -81,7 +83,10 @@ export async function GET(req: NextRequest) {
     scoped(sb.from('tresorerie_lignes_manuelles').select('*')),
   ]);
 
-  const wallet = walletRes.data || [];
+  // La page affiche tout en euros : chaque ligne du Wallet est convertie depuis sa devise
+  // (sinon, en vue globale, des FCFA etaient additionnes comme des euros)
+  const walletBrut = walletRes.data || [];
+  const wallet: any[] = lignesWalletEnEur(walletBrut as any[], await conversionPourDevises(walletBrut.map((t: any) => t.devise))); // eslint-disable-line @typescript-eslint/no-explicit-any
   const factures = facturesRes.data || [];
   const charges = chargesRes.data || [];
   const param = paramRes.data || { seuil_alerte_bas: 5000, seuil_alerte_critique: 2000, seuil_sortie_importante: 3000, placement_seuil: 20000 };
@@ -98,7 +103,8 @@ export async function GET(req: NextRequest) {
   const montantDevisSignesNonFactures = devisSignesNonFactures.reduce((a: number, d: any) => a + Number(d.montant || 0), 0);
 
   // ── SOLDE ACTUEL ─────────────────────────────────────────
-  const { soldeActuel, soldeBanque, engage } = calculerSoldesTresorerie(wallet, factures);
+  const versEur = await conversionPourFactures(factures);
+  const { soldeActuel, soldeBanque, engage } = calculerSoldesTresorerie(wallet, factures, versEur);
   const refsFacturesWallet = refsFacturesDansWallet(wallet);
 
   // ── HISTORIQUE 8 SEMAINES ─────────────────────────────────
@@ -148,7 +154,7 @@ export async function GET(req: NextRequest) {
   // depuis la moyenne des 4 dernieres semaines. Le connu ne varie pas
   // selon le scenario (ce sont des faits, pas des projections) ; seule
   // la partie estimee est ajustee par les facteurs optimiste/pessimiste.
-  const facturesDues = factures.filter((f: any) => f.statut !== 'payée' && f.statut !== 'annulée' && f.date_echeance);
+  const facturesDues = factures.filter((f: any) => f.type_document !== 'avoir' && f.statut !== 'payée' && f.statut !== 'annulée' && f.date_echeance);
   const genererPrevisions = (facteurEntrees: number, facteurSorties: number) => {
     const prevs: any[] = [];
     let solde = soldeActuel;
@@ -157,9 +163,8 @@ export async function GET(req: NextRequest) {
       const finSemaine = new Date(debutSemaine.getTime() + 7 * 24 * 60 * 60 * 1000);
       const debut = debutSemaine.toISOString().slice(0, 10);
 
-      const connuEntreesFactures = facturesDues
-        .filter((f: any) => { const d = new Date(f.date_echeance); return d >= debutSemaine && d < finSemaine; })
-        .reduce((a: number, f: any) => a + Number(f.montant_ttc || 0), 0);
+      const connuEntreesFactures = sommeFactures(facturesDues
+        .filter((f: any) => { const d = new Date(f.date_echeance); return d >= debutSemaine && d < finSemaine; }), 'montant_ttc', 'EUR', versEur);
       const connuEntreesManuel = lignesManuelles
         .filter((l: any) => l.sens === 'entree' && (() => { const d = new Date(l.semaine); return d >= debutSemaine && d < finSemaine; })())
         .reduce((a: number, l: any) => a + Number(l.montant || 0), 0);
@@ -261,7 +266,7 @@ export async function GET(req: NextRequest) {
     manqueSeuilBas,
     sources,
     commissionsDues,
-    facturesEnAttente: factures.filter((f: any) => f.statut !== 'payée' && f.statut !== 'annulée').reduce((a: number, f: any) => a + Number(f.montant_ttc || 0), 0),
+    facturesEnAttente: sommeFactures(factures.filter((f: any) => f.type_document !== 'avoir' && f.statut !== 'payée' && f.statut !== 'annulée'), 'montant_ttc', 'EUR', versEur),
     chargesMensuelles,
     clientsEnRetard,
     suggestionsPlacement,
@@ -367,12 +372,13 @@ Inclus : 1 chiffre clé, 1 risque, 1 priorité cette semaine. Commence par "Bonj
     // baisse depuis la derniere alerte -- avant, chaque ouverture de la page renvoyait le meme email.
     try {
       const [walletR, facturesR, paramR] = await Promise.all([
-        sb.from('wallet_transactions').select('type,montant,commission,statut,methode,libelle,ref').eq('tenant_id', tenantId),
-        sb.from('factures').select('numero,statut,montant_ttc').eq('tenant_id', tenantId),
+        sb.from('wallet_transactions').select('type,montant,commission,statut,methode,libelle,ref,devise').eq('tenant_id', tenantId),
+        sb.from('factures').select('numero,statut,montant_ttc,tenant_snapshot').eq('tenant_id', tenantId),
         sb.from('tresorerie_parametres').select('*').eq('tenant_id', tenantId).limit(1).maybeSingle(),
       ]);
       if (walletR.error || facturesR.error) return NextResponse.json({ error: 'lecture_impossible' }, { status: 500 });
-      const soldeActuel = Math.round(calculerSoldesTresorerie(walletR.data || [], facturesR.data || []).soldeActuel);
+      const walletEur = lignesWalletEnEur(walletR.data || [], await conversionPourDevises((walletR.data || []).map(t => t.devise)));
+      const soldeActuel = Math.round(calculerSoldesTresorerie(walletEur, facturesR.data || [], await conversionPourFactures(facturesR.data || [])).soldeActuel);
       const p = paramR.data as { id?: string; seuil_alerte_critique?: number | null; derniere_alerte_le?: string | null; derniere_alerte_solde?: number | null } | null;
       const seuil = Number(p?.seuil_alerte_critique ?? 2000);
       if (soldeActuel >= seuil) return NextResponse.json({ success: true, envoye: false, raison: 'au_dessus_du_seuil' });

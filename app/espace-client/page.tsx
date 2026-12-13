@@ -1,5 +1,7 @@
 "use client";
 import { useState, useEffect, useCallback } from "react";
+import { montantDevise, sommeFactures } from "../lib/pays";
+import { conv } from "../lib/ui";
 
 // Espace client : toutes les donnees viennent de /api/espace-client (lues cote serveur et
 // filtrees sur l'email verifie du compte connecte). Les signatures passent par les vraies
@@ -40,7 +42,17 @@ const statutColor: Record<string, string> = {
   propose: C.blue, confirme: C.green, confirmé: C.green, en_cours: C.gold, terminé: C.green, termine: C.green, annulé: C.muted,
 };
 const dateFr = (d: any) => { if (!d) return "—"; const x = new Date(d); return isNaN(x.getTime()) ? String(d) : x.toLocaleDateString("fr-FR"); };
-const euros = (n: any) => (Number(n) || 0).toLocaleString("fr-FR", { minimumFractionDigits: 0, maximumFractionDigits: 2 }) + " €";
+// Montant dans la devise du document (euros par defaut, comme avant)
+const euros = (n: number | string | null | undefined, devise?: string | null) => {
+  const d = String(devise || "EUR").toUpperCase();
+  return d === "EUR" ? (Number(n) || 0).toLocaleString("fr-FR", { minimumFractionDigits: 0, maximumFractionDigits: 2 }) + " €" : montantDevise(n, d);
+};
+// Total par devise, sans conversion : "1 200 € + 177 000 FCFA"
+const totalParDevise = (lignes: { montant: number | string | null | undefined; devise?: string | null }[]) => {
+  const parDevise = new Map<string, number>();
+  for (const l of lignes) { const d = String(l.devise || "EUR").toUpperCase(); parDevise.set(d, (parDevise.get(d) || 0) + (Number(l.montant) || 0)); }
+  return parDevise.size === 0 ? euros(0) : [...parDevise].map(([d, m]) => euros(m, d)).join(" + ");
+};
 const chiffresTel = (t: string | null | undefined) => (t || "").replace(/[^0-9]/g, "").replace(/^00/, "");
 
 export default function EspaceClient() {
@@ -96,7 +108,10 @@ export default function EspaceClient() {
     { id: "profil", icon: "👤", label: "Mon profil" },
   ];
 
-  const totalCA = factures.filter(f => f.statut === "payée" && f.type_document !== "avoir").reduce((a, f) => a + (Number(f.montant_ttc) || 0), 0);
+  const facturesReglees = factures.filter(f => f.statut === "payée" && f.type_document !== "avoir");
+  // Niveau du client calcule en euros (chaque facture convertie depuis sa devise) ; affichage par devise
+  const totalCA = sommeFactures(facturesReglees.map(f => ({ montant_ttc: f.montant_ttc, tenant_snapshot: { devise: f.devise } })), "montant_ttc", "EUR", conv);
+  const totalCATexte = totalParDevise(facturesReglees.map(f => ({ montant: f.montant_ttc, devise: f.devise })));
   const devisEnAttente = devis.filter(d => d.signable);
   const contratsASigner = contrats.filter(c => c.lien_signature);
 
@@ -202,7 +217,7 @@ export default function EspaceClient() {
               {[
                 ["Devis à signer", devisEnAttente.length, C.orange],
                 ["Missions", missions.length, C.blue],
-                ["Total réglé", euros(totalCA), C.gold],
+                ["Total réglé", totalCATexte, C.gold],
                 ["Contrats", contrats.length, C.green],
               ].map(([l, v, c]: any, i) => (
                 <div key={i} style={{ borderLeft: `2px solid ${c}`, paddingLeft: 12 }}>
@@ -222,7 +237,7 @@ export default function EspaceClient() {
                 <div key={d.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "8px 0", borderBottom: `1px solid ${C.orange}22` }}>
                   <div>
                     <div style={{ fontSize: 12, fontWeight: 600 }}>{d.service || "Devis"}</div>
-                    <div style={{ fontSize: 10, color: C.muted }}>{ligneEntreprise(d.tenant_id)}{d.reference} · {euros(d.montant)}</div>
+                    <div style={{ fontSize: 10, color: C.muted }}>{ligneEntreprise(d.tenant_id)}{d.reference} · {euros(d.montant, d.devise)}</div>
                   </div>
                   <Btn onClick={() => d.lien && ouvrir(d.lien)} style={{ fontSize: 11 }}>✒ Consulter et signer</Btn>
                 </div>
@@ -324,7 +339,7 @@ export default function EspaceClient() {
                     <div style={{ fontSize: 10, color: C.muted }}>{ligneEntreprise(d.tenant_id)}{d.reference} · {dateFr(d.created_at)}{d.expire ? " · expiré" : ""}</div>
                   </div>
                   <div style={{ textAlign: "right" }}>
-                    <div style={{ fontSize: 16, fontWeight: 700, color: C.gold }}>{euros(d.montant)}</div>
+                    <div style={{ fontSize: 16, fontWeight: 700, color: C.gold }}>{euros(d.montant, d.devise)}</div>
                     <Pill color={d.expire && d.statut !== "signé" && d.statut !== "payé" ? C.muted : (statutColor[d.statut] || C.muted)}>{d.expire && d.statut !== "signé" && d.statut !== "payé" ? "Expiré" : (STATUT_LIBELLE[d.statut] || d.statut)}</Pill>
                   </div>
                 </div>
@@ -345,7 +360,7 @@ export default function EspaceClient() {
           <div style={{ fontSize: 18, fontWeight: 700, fontFamily: "Georgia, serif", marginBottom: 16 }}>🧾 Mes factures</div>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 10, marginBottom: 16 }}>
             {[
-              ["Total réglé", euros(totalCA), C.gold],
+              ["Total réglé", totalCATexte, C.gold],
               ["Factures", factures.length, C.blue],
               ["Dernière", factures[0] ? dateFr(factures[0].date_emission || factures[0].created_at) : "—", C.green],
             ].map(([l, v, c]: any, i) => (
@@ -365,7 +380,7 @@ export default function EspaceClient() {
                   <div style={{ fontSize: 10, color: C.muted }}>{ligneEntreprise(f.tenant_id)}{dateFr(f.date_emission || f.created_at)}{f.description ? " · " + f.description : ""}</div>
                 </div>
                 <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                  <div style={{ fontSize: 14, fontWeight: 700, color: C.gold }}>{euros(f.montant_ttc)}</div>
+                  <div style={{ fontSize: 14, fontWeight: 700, color: C.gold }}>{euros(f.montant_ttc, f.devise)}</div>
                   <Pill color={statutColor[f.statut] || C.muted}>{STATUT_LIBELLE[f.statut] || f.statut}</Pill>
                   <BtnGhost onClick={() => ouvrir(`/api/espace-client?action=facture_pdf&id=${f.id}`)} style={{ fontSize: 11 }}>📥 PDF</BtnGhost>
                 </div>
@@ -458,7 +473,7 @@ export default function EspaceClient() {
             <div style={{ fontSize: 36, marginBottom: 8 }}>
               {totalCA >= 10000 ? "💎 VIP" : totalCA >= 5000 ? "🥇 Gold" : totalCA >= 1000 ? "🥈 Silver" : "🥉 Bronze"}
             </div>
-            <div style={{ fontSize: 11, color: C.muted }}>{euros(totalCA)} de factures réglées</div>
+            <div style={{ fontSize: 11, color: C.muted }}>{totalCATexte} de factures réglées</div>
           </Card>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 16 }}>
             <Card>
@@ -476,7 +491,7 @@ export default function EspaceClient() {
             <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 12 }}>📊 Mon historique</div>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 10 }}>
               {[
-                ["Total réglé", euros(totalCA), C.gold],
+                ["Total réglé", totalCATexte, C.gold],
                 ["Missions", missions.length, C.blue],
                 ["Devis signés", devis.filter((d: any) => d.statut === "signé" || d.statut === "payé").length, C.green],
               ].map(([l, v, c]: any, i) => (

@@ -4,6 +4,7 @@ import { PLAN_PRIX, PLAN_LABELS, MODULE_PRICES } from '../../lib/plans';
 import { allouerObjectifs } from '../../lib/walletObjectifs';
 import { finaliserAdhesionClub } from '../../lib/clubAdhesion';
 import { enregistrerPaiementAbonnement, type FactureStripe } from '../../lib/abonnementsStripe';
+import { deviseFacture } from '../../lib/pays';
 
 export const dynamic = 'force-dynamic';
 
@@ -107,7 +108,7 @@ export async function POST(req: NextRequest) {
                 type: 'entree',
                 libelle: `Facture ${facture.numero || ''}${facture.client_nom ? ' — ' + facture.client_nom : ''}`.trim(),
                 montant: facture.montant_ttc,
-                devise: 'EUR',
+                devise: deviseFacture(facture), // l'argent arrive dans la devise de la facture
                 methode: 'stripe',
                 statut: 'confirmé',
                 ref: facture.numero || session.id,
@@ -119,7 +120,7 @@ export async function POST(req: NextRequest) {
                 try { await allouerObjectifs(sb, facture.tenant_id, txFacture.id, Number(facture.montant_ttc)); }
                 catch (e) { console.error('Objectifs (facture payee) error:', e); }
                 // Webhooks de l'entreprise (une seule fois : Stripe peut renvoyer le meme evenement)
-                const infos = { facture_id: facture.id, numero: facture.numero, client_nom: facture.client_nom, montant_ttc: Number(facture.montant_ttc), devise: 'EUR', methode: 'stripe' };
+                const infos = { facture_id: facture.id, numero: facture.numero, client_nom: facture.client_nom, montant_ttc: Number(facture.montant_ttc), devise: deviseFacture(facture), methode: 'stripe' };
                 await declencherWebhooks(facture.tenant_id, 'facture.payee', infos, facture.company_id || null);
                 await declencherWebhooks(facture.tenant_id, 'paiement.recu', infos, facture.company_id || null);
               }
