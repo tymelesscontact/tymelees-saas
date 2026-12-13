@@ -86,6 +86,29 @@ export function montantDevise(v: number | string | null | undefined, devise: str
   return `${texte} ${symbole}`;
 }
 
+// ── Totaux de factures de plusieurs devises ─────────────────────────────────
+// La devise d'une facture est figee a l'emission dans tenant_snapshot.devise ;
+// sans elle (factures d'avant le multi-devise), c'est l'euro.
+export function deviseFacture(f: { tenant_snapshot?: { devise?: string | null } | null } | null | undefined): string {
+  return String(f?.tenant_snapshot?.devise || 'EUR').toUpperCase();
+}
+
+/** Convertit un montant d'une devise vers une autre. */
+export type Conversion = (montant: number, de: string, vers: string) => number;
+
+/** Valeur d'une facture ramenee dans la devise voulue (inchangee si c'est deja la sienne). */
+export function montantFactureEn(f: any, champ: 'montant_ht' | 'montant_ttc', vers: string, conv: Conversion): number { // eslint-disable-line @typescript-eslint/no-explicit-any
+  const m = Number(f?.[champ] || 0);
+  const de = deviseFacture(f);
+  const v = String(vers || 'EUR').toUpperCase();
+  return de === v ? m : conv(m, de, v);
+}
+
+/** Somme de factures dans la devise voulue : chaque facture est convertie depuis sa propre devise avant d'etre ajoutee. */
+export function sommeFactures(factures: any[], champ: 'montant_ht' | 'montant_ttc', vers: string, conv: Conversion): number { // eslint-disable-line @typescript-eslint/no-explicit-any
+  return (factures || []).reduce((a: number, f) => a + montantFactureEn(f, champ, vers, conv), 0);
+}
+
 // ── Plans comptables : numeros de comptes utilises par l'export ─────────────
 // PCG (France), SYSCOHADA revise (Cote d'Ivoire, Senegal et zone OHADA), CGNC (Maroc).
 export type CleCompte = 'clients' | 'ventes' | 'tvaCollectee' | 'tvaDeductible' | 'banque' | 'fraisEncaissement'

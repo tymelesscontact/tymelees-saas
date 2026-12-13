@@ -1,10 +1,10 @@
 "use client";
 import { useState, useEffect } from "react";
-import { C, fmt, Card, CT, BtnGhost, TH, Td, KPI, STitle, Pill, Tabs } from "../lib/ui";
+import { C, fmt, Card, CT, BtnGhost, TH, Td, KPI, STitle, Pill, Tabs, conv } from "../lib/ui";
 import { hasAccess } from "../lib/plans";
 import { journalCompta, tvaCollecteeEncaissee, tvaDeductibleNotes, genererFEC } from "../lib/comptabilite";
 import { TabCharges, TabFournisseurs } from "./PageInvestissement";
-import { reglesPays, aIdentiteLegale } from "../lib/pays";
+import { reglesPays, aIdentiteLegale, sommeFactures } from "../lib/pays";
 
 const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
   const[onglet,setOnglet]=useState("journal");
@@ -51,7 +51,8 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
   const resultatNet=recettes-depenses;
   const marge=recettes>0?Math.round((resultatNet/recettes)*100):0;
 
-  const creancesClients=factures.filter(f=>f.statut!=="payée"&&f.statut!=="annulée").reduce((a,f)=>a+Number(f.montant_ttc),0);
+  // Bilan affiché en euros : chaque facture est convertie depuis sa devise
+  const creancesClients=sommeFactures(factures.filter(f=>f.statut!=="payée"&&f.statut!=="annulée"),"montant_ttc","EUR",conv);
   const dettesFournisseurs=wallet.filter(w=>w.type==="fournisseur"&&w.statut==="à_virer").reduce((a,w)=>a+Number(w.montant),0);
   const commissionsDues=wallet.filter(w=>w.type==="commission"&&w.statut==="à_virer").reduce((a,w)=>a+Number(w.montant),0);
 

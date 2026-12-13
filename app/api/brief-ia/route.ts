@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminClient, getTenantIdFromRequest } from '../../lib/supabaseServer';
 import { coutEmployeurMembre } from '../../lib/coutEquipe';
+import { sommeFactures, montantFactureEn } from '../../lib/pays';
+import { conversionPourFactures } from '../../lib/tauxChange';
 
 const sb = getAdminClient();
 
@@ -56,9 +58,11 @@ async function calculerEmployesEnMargeNegative(tenantId: string) {
     sb.from('equipe').select('id,nom,prenom,salaire,salaire_brut').eq('tenant_id', tenantId),
     sb.from('missions').select('id,employe_id,montant,statut,date_mission,devis_id').eq('tenant_id', tenantId).eq('statut', 'termine'),
     sb.from('devis').select('id,montant').eq('tenant_id', tenantId),
-    sb.from('factures').select('devis_id,montant_ttc,statut').eq('tenant_id', tenantId).not('devis_id', 'is', null),
+    sb.from('factures').select('devis_id,montant_ttc,statut,tenant_snapshot').eq('tenant_id', tenantId).not('devis_id', 'is', null),
   ]);
   const enNegatif: { nom: string; marge: number }[] = [];
+  // Couts en euros : chaque facture est convertie depuis sa devise
+  const versEur = await conversionPourFactures(factures || []);
   for (const m of membres || []) {
     const mesMissions = (missions || []).filter((ms: any) => ms.employe_id === m.id && String(ms.date_mission || '').slice(0, 7) === moisCourant);
     if (mesMissions.length === 0) continue;
@@ -66,7 +70,7 @@ async function calculerEmployesEnMargeNegative(tenantId: string) {
     for (const ms of mesMissions) {
       if (!ms.devis_id) continue;
       const facturesLiees = (factures || []).filter((f: any) => f.devis_id === ms.devis_id && f.statut === 'payée');
-      caEncaisse += facturesLiees.reduce((a: number, f: any) => a + Number(f.montant_ttc || 0), 0);
+      caEncaisse += sommeFactures(facturesLiees, 'montant_ttc', 'EUR', versEur);
     }
     const coutTotal = coutEmployeurMembre(m);
     const marge = caEncaisse - coutTotal;
@@ -95,12 +99,12 @@ async function collecterSignaux(tenantId: string) {
     { data: leads },
   ] = await Promise.all([
     sb.from('devis').select('id,client_nom,montant,expire_le').eq('tenant_id', tenantId).eq('statut', 'envoyé').not('expire_le', 'is', null).lte('expire_le', dans3j).gte('expire_le', maintenant),
-    sb.from('factures').select('id,client_nom,montant_ttc').eq('tenant_id', tenantId).eq('statut', 'en_retard'),
+    sb.from('factures').select('id,client_nom,montant_ttc,tenant_snapshot').eq('tenant_id', tenantId).eq('statut', 'en_retard'),
     sb.from('stock').select('id,art,quantite,seuil_min,min').eq('tenant_id', tenantId),
     sb.from('signalements_mission').select('id,type,gravite,contenu').eq('tenant_id', tenantId).neq('statut', 'resolu'),
     sb.from('contrats').select('id,titre,nom_membre,lien_expire_le').eq('tenant_id', tenantId).eq('statut', 'envoye').gt('lien_expire_le', maintenant),
     sb.from('evenements').select('id,titre,date_evenement').eq('tenant_id', tenantId).gte('date_evenement', maintenant).lte('date_evenement', dans7j),
-    sb.from('factures').select('montant_ttc,date_emission,created_at').eq('tenant_id', tenantId).eq('statut', 'payée'),
+    sb.from('factures').select('montant_ttc,date_emission,created_at,tenant_snapshot').eq('tenant_id', tenantId).eq('statut', 'payée'),
     sb.from('charges').select('montant,frequence').eq('tenant_id', tenantId),
     sb.from('crm_leads').select('id').eq('tenant_id', tenantId).eq('etape', 'Nouveau'),
   ]);
@@ -112,9 +116,10 @@ async function collecterSignaux(tenantId: string) {
   });
 
   let caMois = 0, caMoisDernier = 0;
+  const versEur = await conversionPourFactures([...(facturesPayees || []), ...(facturesRetard || [])]);
   (facturesPayees || []).forEach((f: any) => {
     const d = new Date(f.date_emission || f.created_at);
-    const m = Number(f.montant_ttc || 0);
+    const m = montantFactureEn(f, 'montant_ttc', 'EUR', versEur);
     if (d.toISOString() >= debutMois) caMois += m;
     else if (d.toISOString() >= debutMoisDernier && d.toISOString() < finMoisDernier) caMoisDernier += m;
   });
@@ -128,6 +133,7 @@ async function collecterSignaux(tenantId: string) {
 
   return {
     devisExpirent: devisExpirent || [], facturesRetard: facturesRetard || [], stockBas,
+    totalFacturesRetard: sommeFactures(facturesRetard || [], 'montant_ttc', 'EUR', versEur),
     signalements: signalements || [], contratsEnAttente: contratsEnAttente || [], evenementsAVenir: evenementsAVenir || [],
     caMois, caMoisDernier, marge, leads: (leads || []).length,
     employesMargeNegative,
@@ -176,7 +182,7 @@ export async function POST(req: NextRequest) {
       `CA ce mois : ${Math.round(signaux.caMois)}€ (mois dernier : ${Math.round(signaux.caMoisDernier)}€)`,
       `Marge estimée : ${signaux.marge}%`,
       `Leads CRM nouveaux : ${signaux.leads}`,
-      signaux.facturesRetard.length > 0 ? `${signaux.facturesRetard.length} facture(s) en retard, total ${Math.round(signaux.facturesRetard.reduce((a: number, f: any) => a + Number(f.montant_ttc || 0), 0))}€` : null,
+      signaux.facturesRetard.length > 0 ? `${signaux.facturesRetard.length} facture(s) en retard, total ${Math.round(signaux.totalFacturesRetard)}€` : null,
       signaux.devisExpirent.length > 0 ? `${signaux.devisExpirent.length} devis expire(nt) sous 3 jours, total ${Math.round(signaux.devisExpirent.reduce((a: number, d: any) => a + Number(d.montant || 0), 0))}€` : null,
       signaux.stockBas.length > 0 ? `${signaux.stockBas.length} article(s) sous le seuil de stock : ${signaux.stockBas.slice(0, 3).map((a: any) => a.art).join(', ')}` : null,
       signaux.signalements.length > 0 ? `${signaux.signalements.length} signalement(s) d'équipe non traité(s)` : null,

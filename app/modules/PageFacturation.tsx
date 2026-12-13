@@ -1,9 +1,9 @@
 "use client";
 import { useState, useEffect } from "react";
-import { C, fmt, Card, CT, Btn, BtnGhost, TH, Td, STitle, Pill, Inp } from "../lib/ui";
+import { C, fmt, Card, CT, Btn, BtnGhost, TH, Td, STitle, Pill, Inp, conv } from "../lib/ui";
 import { FORMATION } from "../lib/seedData";
 import { hasAccess } from "../lib/plans";
-import { reglesPays } from "../lib/pays";
+import { reglesPays, sommeFactures } from "../lib/pays";
 
 const PageFacturation=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
   const[onglet,setOnglet]=useState("dashboard");
@@ -68,8 +68,9 @@ const PageFacturation=({plan, modulesActifs,showToast,UpgradeWall,activeCompany}
 
   const statutColor={payée:C.green,"émise":C.blue,en_retard:C.red,brouillon:C.muted,annulée:C.muted};
   const facturesEmises=factures.filter(f=>["émise","en_retard","payée"].includes(f.statut));
-  const caEncaisseHT=factures.filter(f=>f.statut==="payée").reduce((a,f)=>a+Number(f.montant_ht||0),0);
-  const aEncaisserHT=factures.filter(f=>["émise","en_retard"].includes(f.statut)).reduce((a,f)=>a+Number(f.montant_ht||0),0);
+  // Chaque facture est convertie depuis sa devise vers celle affichée avant d'être additionnée
+  const caEncaisseHT=sommeFactures(factures.filter(f=>f.statut==="payée"),"montant_ht",deviseFact,conv);
+  const aEncaisserHT=sommeFactures(factures.filter(f=>["émise","en_retard"].includes(f.statut)),"montant_ht",deviseFact,conv);
   const payées=factures.filter(f=>f.statut==="payée").length;
 
   // Apercu = le vrai PDF envoye au client (mentions legales comprises)
