@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { genererPdfFacture } from '../../lib/pdfFacture';
+import { origineAvoir } from '../../lib/facturx';
 import { echapHtml } from '../../lib/walletValidation';
 
 export const dynamic = 'force-dynamic';
@@ -99,7 +100,7 @@ export async function GET(req: NextRequest) {
     if (!UUID_RE.test(id)) return NextResponse.json({ error: 'Facture introuvable' }, { status: 404 });
     const { data: facture } = await sb.from('factures').select('*').eq('id', id).ilike('client_email', motif).maybeSingle();
     if (!facture) return NextResponse.json({ error: 'Facture introuvable' }, { status: 404 });
-    const pdf = await genererPdfFacture(facture);
+    const pdf = await genererPdfFacture(facture, await origineAvoir(sb, facture));
     return new NextResponse(new Uint8Array(pdf), { headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename="${facture.numero}.pdf"` } });
   }
 

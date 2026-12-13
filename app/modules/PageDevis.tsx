@@ -1,17 +1,23 @@
 "use client";
 import { useState, useEffect } from "react";
-import { C, fmt, Card, CT, Btn, BtnGhost, TH, Td, KPI, STitle, Pill, Inp, Sel, SM } from "../lib/ui";
+import { C, fmt as fmtBase, Card, CT, Btn, BtnGhost, TH, Td, KPI, STitle, Pill, Inp, Sel, SM } from "../lib/ui";
 import { hasAccess } from "../lib/plans";
-import { generateDevisHTML } from "../lib/generateDevis";
+import { generateDevisHTML, tenantDevisDepuisSnapshot } from "../lib/generateDevis";
+import { reglesPays, snapshotSociete } from "../lib/pays";
 
 const PageDevis=({plan, modulesActifs,showToast,profil,activeCompany,UpgradeWall})=>{
+  // Pays et devise de la societe active : montants et TVA proposee (France et euro par defaut)
+  const reglesDevis=reglesPays(activeCompany?.pays);
+  const deviseDevis=activeCompany?.devise||reglesDevis.devise;
+  const tvaPays=activeCompany?reglesDevis.tauxDefaut:20;
+  const fmt=(v,d?)=>fmtBase(v,d||deviseDevis);
   const MODELES=[
-    {id:"airbnb",label:"Nettoyage Airbnb",lignes:[{desc:"Nettoyage complet appartement",qte:1,pu:180,tva:20},{desc:"Blanchisserie linge de lit",qte:1,pu:45,tva:20},{desc:"Réassort produits accueil",qte:1,pu:25,tva:20}]},
-    {id:"bureau",label:"Nettoyage bureaux",lignes:[{desc:"Nettoyage bureaux (surface)",qte:1,pu:280,tva:20},{desc:"Nettoyage sanitaires",qte:1,pu:80,tva:20},{desc:"Vitrerie intérieure",qte:1,pu:120,tva:20}]},
-    {id:"jet",label:"Jet privé",lignes:[{desc:"Nettoyage cabine jet privé",qte:1,pu:1200,tva:20},{desc:"Désinfection complète",qte:1,pu:400,tva:20},{desc:"Réassort catering bord",qte:1,pu:800,tva:20}]},
-    {id:"yacht",label:"Yacht / Bateau",lignes:[{desc:"Nettoyage pont et coque",qte:1,pu:1800,tva:20},{desc:"Entretien intérieur yacht",qte:1,pu:1200,tva:20}]},
+    {id:"airbnb",label:"Nettoyage Airbnb",lignes:[{desc:"Nettoyage complet appartement",qte:1,pu:180,tva:tvaPays},{desc:"Blanchisserie linge de lit",qte:1,pu:45,tva:tvaPays},{desc:"Réassort produits accueil",qte:1,pu:25,tva:tvaPays}]},
+    {id:"bureau",label:"Nettoyage bureaux",lignes:[{desc:"Nettoyage bureaux (surface)",qte:1,pu:280,tva:tvaPays},{desc:"Nettoyage sanitaires",qte:1,pu:80,tva:tvaPays},{desc:"Vitrerie intérieure",qte:1,pu:120,tva:tvaPays}]},
+    {id:"jet",label:"Jet privé",lignes:[{desc:"Nettoyage cabine jet privé",qte:1,pu:1200,tva:tvaPays},{desc:"Désinfection complète",qte:1,pu:400,tva:tvaPays},{desc:"Réassort catering bord",qte:1,pu:800,tva:tvaPays}]},
+    {id:"yacht",label:"Yacht / Bateau",lignes:[{desc:"Nettoyage pont et coque",qte:1,pu:1800,tva:tvaPays},{desc:"Entretien intérieur yacht",qte:1,pu:1200,tva:tvaPays}]},
     {id:"rapatriement",label:"Rapatriement de corps",lignes:[{desc:"Prise en charge et transport",qte:1,pu:3200,tva:0},{desc:"Formalités administratives",qte:1,pu:800,tva:0},{desc:"Accompagnement famille",qte:1,pu:400,tva:0}]},
-    {id:"custom",label:"Personnalisé",lignes:[{desc:"",qte:1,pu:0,tva:20}]},
+    {id:"custom",label:"Personnalisé",lignes:[{desc:"",qte:1,pu:0,tva:tvaPays}]},
   ];
 
   const[devis,setDevis]=useState([]);
@@ -73,17 +79,17 @@ const PageDevis=({plan, modulesActifs,showToast,profil,activeCompany,UpgradeWall
     if(m) setLignes(m.lignes.map(l=>({...l})));
   };
 
-  const ajouterLigne=()=>setLignes(ls=>[...ls,{desc:"",qte:1,pu:0,tva:20}]);
+  const ajouterLigne=()=>setLignes(ls=>[...ls,{desc:"",qte:1,pu:0,tva:tvaPays}]);
   const ajouterLigneDepuisCatalogue=(cle)=>{
     const[type,id]=cle.split(":");
     if(type==="svc"){
       const service=catalogue.find(s=>s.id===id);
       if(!service)return;
-      setLignes(ls=>[...ls,{desc:service.nom,qte:1,pu:Number(service.prix_standard)||0,tva:20}]);
+      setLignes(ls=>[...ls,{desc:service.nom,qte:1,pu:Number(service.prix_standard)||0,tva:tvaPays}]);
     }else if(type==="prod"){
       const produit=produits.find(p=>p.id===id);
       if(!produit)return;
-      setLignes(ls=>[...ls,{desc:produit.nom,qte:1,pu:Number(produit.prix_vente)||0,tva:20}]);
+      setLignes(ls=>[...ls,{desc:produit.nom,qte:1,pu:Number(produit.prix_vente)||0,tva:tvaPays}]);
     }
   };
   const supprimerLigne=(i)=>setLignes(ls=>ls.filter((_,j)=>j!==i));
@@ -92,7 +98,7 @@ const PageDevis=({plan, modulesActifs,showToast,profil,activeCompany,UpgradeWall
   const creerDevis=async(statut="brouillon")=>{
     if(!form.client)return showToast("⚠️ Remplissez le nom du client");
     const serviceLabel=form.objet||MODELES.find(m=>m.id===modeleId)?.label||"Devis";
-    const descriptionResume=lignes.map(l=>`${l.desc||"Ligne"} x${l.qte} — ${l.pu}€`).join("; ");
+    const descriptionResume=lignes.map(l=>`${l.desc||"Ligne"} x${l.qte} — ${fmt(Number(l.pu)||0)}`).join("; ");
     try{
       const tauxTvaMoyen=totalHT>0?Math.round((totalTVA/totalHT)*100):20;
       const res=await fetch('/api/devis',{
@@ -103,6 +109,7 @@ const PageDevis=({plan, modulesActifs,showToast,profil,activeCompany,UpgradeWall
           service:serviceLabel,description:descriptionResume,
           montant:Math.round(totalTTC),lignes,notes:form.note,taux_tva:tauxTvaMoyen,statut,
           validite:Number(form.validite)||30,remise:Number(form.remise)||0,
+          company_id:activeCompany?.id||null,
         }),
       });
       const data=await res.json();
@@ -148,19 +155,14 @@ const PageDevis=({plan, modulesActifs,showToast,profil,activeCompany,UpgradeWall
     const html=generateDevisHTML({
       clientName:form.client,clientPhone:form.tel,clientEmail:form.email,clientAdresse:form.adresse,
       service:form.objet||MODELES.find(m=>m.id===modeleId)?.label||"Devis",
-      description:lignes.map(l=>`${l.desc||"Ligne"} x${l.qte} — ${l.pu}€`).join("; "),
+      description:lignes.map(l=>`${l.desc||"Ligne"} x${l.qte} — ${fmt(Number(l.pu)||0)}`).join("; "),
       montant:String(Math.round(totalTTC)),
       dateDevis:new Date().toLocaleDateString("fr-FR"),
       dateExpiration:new Date(Date.now()+(Number(form.validite)||30)*86400000).toLocaleDateString("fr-FR"),
       numeroDevis:"APERÇU (brouillon)",
       lignes,tauxTva:tauxTvaMoyen,remise:Number(form.remise)||0,
-      tenant:branding?{
-        societe:branding.societe,logoUrl:branding.logo_url,email:branding.email,siteWeb:branding.site_web,
-        adresse:branding.adresse,ville:branding.ville,codePostal:branding.code_postal,pays:branding.pays,
-        telephone:branding.telephone_entreprise,siret:branding.siret,siren:branding.siren,
-        formeJuridique:branding.forme_juridique,capitalSocial:branding.capital_social,rcsVille:branding.rcs_ville,
-        tvaIntracommunautaire:branding.tva_intracommunautaire,
-      }:undefined,
+      // Meme identite que celle qui sera enregistree (societe active, sinon le compte)
+      tenant:tenantDevisDepuisSnapshot(snapshotSociete(activeCompany||null,branding||null,reglesDevis)),
     });
     ouvrirApercu(html);
   };
@@ -336,7 +338,7 @@ const PageDevis=({plan, modulesActifs,showToast,profil,activeCompany,UpgradeWall
               <div><label style={{fontSize:11,color:C.muted,display:"block",marginBottom:4}}>Téléphone</label><Inp value={editDevis.tel||""} onChange={e=>setEditDevis(d=>({...d,tel:e.target.value}))}/></div>
             </div>
             <div><label style={{fontSize:11,color:C.muted,display:"block",marginBottom:4}}>Service / Objet</label><Inp value={editDevis.service||""} onChange={e=>setEditDevis(d=>({...d,service:e.target.value}))}/></div>
-            <div><label style={{fontSize:11,color:C.muted,display:"block",marginBottom:4}}>Montant TTC (€)</label><Inp value={editDevis.montant} onChange={e=>setEditDevis(d=>({...d,montant:Number(e.target.value)||0}))}/></div>
+            <div><label style={{fontSize:11,color:C.muted,display:"block",marginBottom:4}}>{`Montant TTC (${deviseDevis})`}</label><Inp value={editDevis.montant} onChange={e=>setEditDevis(d=>({...d,montant:Number(e.target.value)||0}))}/></div>
             <div><label style={{fontSize:11,color:C.muted,display:"block",marginBottom:4}}>Note</label><Inp value={editDevis.note||""} onChange={e=>setEditDevis(d=>({...d,note:e.target.value}))} placeholder="Conditions, précisions..."/></div>
           </div>
           <div style={{display:"flex",gap:8,marginTop:16}}>
@@ -377,7 +379,7 @@ const PageDevis=({plan, modulesActifs,showToast,profil,activeCompany,UpgradeWall
           </div>
           {catalogue.length===0 && produits.length===0 && <div style={{fontSize:10,color:C.muted,marginBottom:10}}>Aucune prestation ni produit dans votre catalogue pour l'instant — ajoutez-en dans "Services" ou "Produits" pour les retrouver ici a chaque devis, ou continuez avec des lignes libres.</div>}
           <table style={{width:"100%",borderCollapse:"collapse"}}>
-            <thead><tr><TH>Description</TH><TH>Qté</TH><TH>PU HT (€)</TH><TH>TVA %</TH><TH>Total HT</TH><TH></TH></tr></thead>
+            <thead><tr><TH>Description</TH><TH>Qté</TH><TH>{`PU HT (${deviseDevis})`}</TH><TH>TVA %</TH><TH>Total HT</TH><TH></TH></tr></thead>
             <tbody>{lignes.map((l,i)=><tr key={i}>
               <Td><Inp value={l.desc} onChange={e=>updateLigne(i,"desc",e.target.value)} placeholder="Description..." style={{fontSize:11}}/></Td>
               <Td><Inp value={l.qte} onChange={e=>updateLigne(i,"qte",Number(e.target.value))} style={{width:50,fontSize:11}}/></Td>

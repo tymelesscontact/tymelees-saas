@@ -1,10 +1,12 @@
 import { genererPdfFacture } from '../../lib/pdfFacture';
+import { origineAvoir } from '../../lib/facturx';
 import { NextRequest, NextResponse } from 'next/server';
 import { getTenantIdFromRequest } from '../../lib/supabaseServer';
 import { createClient } from '@supabase/supabase-js';
 import { envoyerWhatsApp } from '../../lib/whatsapp';
 import { estAutoriseGererEquipe } from '../../lib/permissions';
 import { montantValide } from '../../lib/walletValidation';
+import { reglesPays, snapshotSociete } from '../../lib/pays';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 const sb = createClient(
@@ -34,7 +36,7 @@ export async function GET(req: NextRequest) {
     if (!tenantId || !UUID_RE.test(id)) return NextResponse.json({ error: 'non_autorise' }, { status: 401 });
     const { data: facture } = await sb.from('factures').select('*').eq('id', id).eq('tenant_id', tenantId).maybeSingle();
     if (!facture) return NextResponse.json({ error: 'Facture introuvable' }, { status: 404 });
-    const pdf = await genererPdfFacture(facture);
+    const pdf = await genererPdfFacture(facture, await origineAvoir(sb, facture));
     return new NextResponse(new Uint8Array(pdf), { headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename="${facture.numero}.pdf"` } });
   }
 
@@ -107,7 +109,15 @@ export async function POST(req: NextRequest) {
 
     const montantHT = montantValide(montant_ht);
     if (montantHT === null) return NextResponse.json({ error: 'Montant HT invalide' }, { status: 400 });
-    const tauxTVA = Number(taux_tva ?? 20);
+    // Societe emettrice : seulement une societe de ce compte (sinon on garde l'identite du compte)
+    let societe: Record<string, unknown> | null = null;
+    if (typeof body.company_id === 'string' && UUID_RE.test(body.company_id)) {
+      const { data: soc } = await sb.from('companies').select('*').eq('id', body.company_id).eq('tenant_id', tenantIdCreer).maybeSingle();
+      societe = (soc as Record<string, unknown> | null) || null;
+      if (!societe) return NextResponse.json({ error: 'Société inconnue' }, { status: 400 });
+    }
+    const regles = reglesPays(String(societe?.pays || ''));
+    const tauxTVA = Number(taux_tva ?? (societe ? regles.tauxDefaut : 20));
     if (!Number.isFinite(tauxTVA) || tauxTVA < 0 || tauxTVA > 100) {
       return NextResponse.json({ error: 'Taux de TVA invalide' }, { status: 400 });
     }
@@ -143,6 +153,7 @@ export async function POST(req: NextRequest) {
       capital_social: tenantRow.capital_social,
       rcs_ville: tenantRow.rcs_ville,
     } : null;
+    const snapshotFacture = snapshotSociete(societe, tenantSnapshot, regles);
 
     // Si un devis d'origine est fourni, on ne le relie que s'il appartient bien
     // au meme tenant (sinon, quelqu'un pourrait rattacher une facture a un
@@ -163,7 +174,7 @@ export async function POST(req: NextRequest) {
       tenant_id: tenantId,
       type_document: 'facture',
       client_adresse: typeof client_adresse === 'string' && client_adresse.trim() ? client_adresse.trim().slice(0, 300) : null,
-      tenant_snapshot: tenantSnapshot,
+      tenant_snapshot: snapshotFacture,
       devis_id: devisIdValide,
       client_nom,
       client_email: client_email || null,
@@ -179,7 +190,7 @@ export async function POST(req: NextRequest) {
       statut_dgfip: statutDgfip,
       date_echeance: echeance.toISOString().split('T')[0],
       // Rattachee a la societe active, sinon invisible dans la liste filtree par societe
-      company_id: (typeof body.company_id === 'string' && UUID_RE.test(body.company_id)) ? body.company_id : null,
+      company_id: societe ? String(societe.id) : null,
     };
     // Deux creations simultanees : le numero deja pris est refuse par la base, on prend le suivant
     let row: any = null; let error: any = null;
@@ -279,7 +290,7 @@ export async function POST(req: NextRequest) {
 
     if (facture.client_email) {
       try {
-        const pdfBuffer = await genererPdfFacture(facture);
+        const pdfBuffer = await genererPdfFacture(facture, await origineAvoir(sb, facture));
         const { Resend } = await import('resend');
         const resend = new Resend(process.env.RESEND_API_KEY);
         await resend.emails.send({
@@ -330,7 +341,7 @@ export async function POST(req: NextRequest) {
     let raisonEchec = '';
     if (facture.client_email) {
       try {
-        const pdfBuffer = await genererPdfFacture(facture);
+        const pdfBuffer = await genererPdfFacture(facture, await origineAvoir(sb, facture));
         const { Resend } = await import('resend');
         const resend = new Resend(process.env.RESEND_API_KEY);
         const { error: erreurRelance } = await resend.emails.send({

@@ -3,6 +3,7 @@ import { useState, useEffect } from "react";
 import { C, fmt, Card, CT, Btn, BtnGhost, TH, Td, STitle, Pill, Inp } from "../lib/ui";
 import { FORMATION } from "../lib/seedData";
 import { hasAccess } from "../lib/plans";
+import { reglesPays } from "../lib/pays";
 
 const PageFacturation=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
   const[onglet,setOnglet]=useState("dashboard");
@@ -20,7 +21,13 @@ const PageFacturation=({plan, modulesActifs,showToast,UpgradeWall,activeCompany}
   };
   useEffect(()=>{loadFactures();},[activeCompany?.id]);
 
-  const[newFact,setNewFact]=useState({client_nom:"",client_email:"",client_tel:"",client_adresse:"",siren:"",type_client:"entreprise",description:"",montant_ht:"",taux_tva:"20",format:"Factur-X"});
+  // Pays et devise de la societe active : taux de TVA proposes et devise des montants
+  const regles=reglesPays(activeCompany?.pays);
+  const deviseFact=activeCompany?.devise||regles.devise;
+  const tvaDefaut=String(activeCompany?regles.tauxDefaut:20);
+  const[newFact,setNewFact]=useState({client_nom:"",client_email:"",client_tel:"",client_adresse:"",siren:"",type_client:"entreprise",description:"",montant_ht:"",taux_tva:tvaDefaut,format:"Factur-X"});
+  const[tvaPour,setTvaPour]=useState(activeCompany?.id||"");
+  if((activeCompany?.id||"")!==tvaPour){setTvaPour(activeCompany?.id||"");setNewFact(f=>({...f,taux_tva:tvaDefaut}));}
   const tvaMontant=newFact.montant_ht?Math.round(Number(newFact.montant_ht)*Number(newFact.taux_tva))/100:0;
   const ttc=newFact.montant_ht?Number(newFact.montant_ht)+tvaMontant:0;
 
@@ -91,7 +98,7 @@ const PageFacturation=({plan, modulesActifs,showToast,UpgradeWall,activeCompany}
       const data=await res.json();
       if(data.success){
         showToast(`✅ Facture ${data.facture.numero} créée !`);
-        setNewFact({client_nom:"",client_email:"",client_tel:"",client_adresse:"",siren:"",type_client:"entreprise",description:"",montant_ht:"",taux_tva:"20",format:"Factur-X"});
+        setNewFact({client_nom:"",client_email:"",client_tel:"",client_adresse:"",siren:"",type_client:"entreprise",description:"",montant_ht:"",taux_tva:tvaDefaut,format:"Factur-X"});
         setOnglet("historique");
         loadFactures();
       }else{showToast("❌ "+(data.error||"Erreur"));}
@@ -138,7 +145,7 @@ const PageFacturation=({plan, modulesActifs,showToast,UpgradeWall,activeCompany}
     </div>
 
     <div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:10,marginBottom:14}}>
-      {[["Factures émises",facturesEmises.length,C.blue],["Payées",payées,C.green],["CA encaissé HT",fmt(caEncaisseHT),C.gold],["À encaisser HT",fmt(aEncaisserHT),C.red]].map(([l,v,c],i)=><CT key={i}><div style={{fontSize:9,color:C.muted,textTransform:"uppercase",letterSpacing:"0.1em",marginBottom:6}}>{l}</div><div style={{fontSize:18,fontWeight:700,color:c}}>{v}</div></CT>)}
+      {[["Factures émises",facturesEmises.length,C.blue],["Payées",payées,C.green],["CA encaissé HT",fmt(caEncaisseHT,deviseFact),C.gold],["À encaisser HT",fmt(aEncaisserHT,deviseFact),C.red]].map(([l,v,c],i)=><CT key={i}><div style={{fontSize:9,color:C.muted,textTransform:"uppercase",letterSpacing:"0.1em",marginBottom:6}}>{l}</div><div style={{fontSize:18,fontWeight:700,color:c}}>{v}</div></CT>)}
     </div>
 
     <div style={{marginBottom:14,display:"flex",gap:4,background:C.card2,borderRadius:8,padding:4,flexWrap:"wrap"}}>
@@ -154,7 +161,7 @@ const PageFacturation=({plan, modulesActifs,showToast,UpgradeWall,activeCompany}
         {factures.slice(0,6).map((f,i)=><div key={i} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"8px 0",borderBottom:`1px solid ${C.border}22`}}>
           <div><div style={{fontSize:11,fontWeight:600}}>{f.numero}</div><div style={{fontSize:10,color:C.muted}}>{f.client_nom} · {f.date_emission}</div></div>
           <div style={{display:"flex",gap:6,alignItems:"center"}}>
-            <div style={{fontSize:11,fontWeight:700,color:C.gold}}>{fmt(f.montant_ttc)}</div>
+            <div style={{fontSize:11,fontWeight:700,color:C.gold}}>{fmt(f.montant_ttc,f.tenant_snapshot?.devise||deviseFact)}</div>
             <Pill color={statutColor[f.statut]||C.muted}>{f.statut}</Pill>
           </div>
         </div>)}
@@ -182,18 +189,18 @@ const PageFacturation=({plan, modulesActifs,showToast,UpgradeWall,activeCompany}
           </div>
           <div><label style={{fontSize:11,color:C.muted,display:"block",marginBottom:4}}>Description de la prestation *</label><Inp value={newFact.description} onChange={e=>setNewFact(f=>({...f,description:e.target.value}))} placeholder="Ex: Nettoyage Airbnb Montmartre — avril 2026"/></div>
           <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8}}>
-            <div><label style={{fontSize:11,color:C.muted,display:"block",marginBottom:4}}>Montant HT (€) *</label><Inp value={newFact.montant_ht} onChange={e=>setNewFact(f=>({...f,montant_ht:e.target.value}))} placeholder="0.00"/></div>
+            <div><label style={{fontSize:11,color:C.muted,display:"block",marginBottom:4}}>{`Montant HT (${deviseFact}) *`}</label><Inp value={newFact.montant_ht} onChange={e=>setNewFact(f=>({...f,montant_ht:e.target.value}))} placeholder="0.00"/></div>
             <div><label style={{fontSize:11,color:C.muted,display:"block",marginBottom:4}}>TVA (%)</label>
               <select value={newFact.taux_tva} onChange={e=>setNewFact(f=>({...f,taux_tva:e.target.value}))} style={{background:C.card2,border:`1px solid ${C.border}`,borderRadius:7,padding:"8px 12px",color:C.text,fontSize:12,fontFamily:"inherit",width:"100%"}}>
-                <option value="20">20% — Normal</option><option value="10">10% — Intermédiaire</option><option value="5.5">5.5% — Réduit</option><option value="0">0% — Exonéré</option>
+                {(regles.tauxTva.some(t=>String(t.taux)===newFact.taux_tva)?regles.tauxTva:[...regles.tauxTva,{taux:Number(newFact.taux_tva),libelle:"Saisi"}]).map(t=><option key={t.taux} value={String(t.taux)}>{t.taux}% — {t.libelle}</option>)}
               </select>
             </div>
           </div>
           {newFact.montant_ht&&<div style={{background:`${C.gold}11`,border:`1px solid ${C.gold}33`,borderRadius:8,padding:12}}>
             <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:8,textAlign:"center"}}>
-              <div><div style={{fontSize:9,color:C.muted}}>HT</div><div style={{fontSize:16,fontWeight:700}}>{fmt(Number(newFact.montant_ht))}</div></div>
-              <div><div style={{fontSize:9,color:C.muted}}>TVA {newFact.taux_tva}%</div><div style={{fontSize:16,fontWeight:700,color:C.orange}}>{fmt(tvaMontant)}</div></div>
-              <div><div style={{fontSize:9,color:C.gold}}>TTC</div><div style={{fontSize:18,fontWeight:700,color:C.gold}}>{fmt(ttc)}</div></div>
+              <div><div style={{fontSize:9,color:C.muted}}>HT</div><div style={{fontSize:16,fontWeight:700}}>{fmt(Number(newFact.montant_ht),deviseFact)}</div></div>
+              <div><div style={{fontSize:9,color:C.muted}}>TVA {newFact.taux_tva}%</div><div style={{fontSize:16,fontWeight:700,color:C.orange}}>{fmt(tvaMontant,deviseFact)}</div></div>
+              <div><div style={{fontSize:9,color:C.gold}}>TTC</div><div style={{fontSize:18,fontWeight:700,color:C.gold}}>{fmt(ttc,deviseFact)}</div></div>
             </div>
           </div>}
           <Btn onClick={creerFacture}>✅ Créer la facture</Btn>
@@ -235,7 +242,7 @@ const PageFacturation=({plan, modulesActifs,showToast,UpgradeWall,activeCompany}
         </Card>
         <Card style={{background:`${C.blue}08`,borderColor:`${C.blue}33`}}>
           <STitle>📋 Mentions obligatoires</STitle>
-          {[["Numéro de facture séquentiel","✅ Auto-généré",C.green],["Date d'émission","✅ Auto",C.green],["Montant HT/TVA/TTC","✅ Calculé auto",C.green],["Format du document","PDF simple — Factur-X prévu Phase 6",C.orange]].map(([m,s,c],i)=><div key={i} style={{display:"flex",justifyContent:"space-between",fontSize:11,padding:"4px 0",borderBottom:`1px solid ${C.border}22`}}><span>{m}</span><span style={{color:c,fontWeight:600}}>{s}</span></div>)}
+          {[["Numéro de facture séquentiel","✅ Auto-généré",C.green],["Date d'émission","✅ Auto",C.green],["Montant HT/TVA/TTC","✅ Calculé auto",C.green],["Format du document",regles.code==="FR"?"✅ Factur-X (PDF/A-3 + XML EN 16931)":"PDF (Factur-X réservé aux sociétés françaises)",regles.code==="FR"?C.green:C.muted]].map(([m,s,c],i)=><div key={i} style={{display:"flex",justifyContent:"space-between",fontSize:11,padding:"4px 0",borderBottom:`1px solid ${C.border}22`}}><span>{m}</span><span style={{color:c,fontWeight:600}}>{s}</span></div>)}
         </Card>
         <Card style={{background:`${C.purple}11`,borderColor:`${C.purple}33`}}>
           <div style={{fontSize:10,color:C.purple,fontWeight:600,marginBottom:6}}>💳 Encaissement</div>
@@ -254,9 +261,9 @@ const PageFacturation=({plan, modulesActifs,showToast,UpgradeWall,activeCompany}
           <Td style={{color:C.gold,fontWeight:700,fontSize:10}}>{f.numero}</Td>
           <Td style={{fontWeight:600}}>{f.client_nom}</Td>
           <Td style={{color:C.muted,fontSize:10}}>{f.date_emission}</Td>
-          <Td style={{color:C.text,fontWeight:600}}>{fmt(f.montant_ht)}</Td>
-          <Td style={{color:C.orange}}>{fmt(f.montant_tva)}</Td>
-          <Td style={{color:C.gold,fontWeight:700}}>{fmt(f.montant_ttc)}</Td>
+          <Td style={{color:C.text,fontWeight:600}}>{fmt(f.montant_ht,f.tenant_snapshot?.devise||deviseFact)}</Td>
+          <Td style={{color:C.orange}}>{fmt(f.montant_tva,f.tenant_snapshot?.devise||deviseFact)}</Td>
+          <Td style={{color:C.gold,fontWeight:700}}>{fmt(f.montant_ttc,f.tenant_snapshot?.devise||deviseFact)}</Td>
           <Td><Pill color={statutColor[f.statut]||C.muted}>{f.statut}</Pill></Td>
           <Td><Pill color={f.statut_dgfip==="transmise"?C.green:f.statut_dgfip==="a_transmettre"?C.orange:C.muted}>{f.statut_dgfip==="non_applicable"?"N/A":f.statut_dgfip==="a_transmettre"?"À transmettre":f.statut_dgfip==="transmise"?"Transmise":"—"}</Pill></Td>
           <Td><div style={{display:"flex",gap:4,flexWrap:"wrap"}}>
@@ -275,7 +282,7 @@ const PageFacturation=({plan, modulesActifs,showToast,UpgradeWall,activeCompany}
     {onglet==="ereporting"&&<div>
       <div style={{background:`${C.orange}11`,border:`1px solid ${C.orange}33`,borderRadius:12,padding:16,marginBottom:14}}>
         <div style={{fontSize:10,color:C.orange,fontWeight:600,marginBottom:6}}>📤 STATUT RÉEL — TRANSMISSION DGFiP / CHORUS PRO</div>
-        <div style={{fontSize:12,color:C.text,lineHeight:1.8}}>La transmission automatique à la DGFiP nécessite de passer par une plateforme accréditée (PDP) — ce n'est pas encore connecté. Les factures à des <b style={{color:C.gold}}>administrations publiques</b> sont marquées "à transmettre" ci-dessous en attendant un partenariat. Depuis le 1er septembre 2026, toutes les entreprises doivent pouvoir recevoir des factures électroniques via une plateforme agréée ; l'émission devient obligatoire pour les PME et micro-entreprises le 1er septembre 2027. Xyra prépare ce raccordement.</div>
+        <div style={{fontSize:12,color:C.text,lineHeight:1.8}}>Chaque facture d'une société française est déjà produite au format Factur-X (PDF lisible + données XML EN 16931 intégrées), téléchargeable depuis la liste. La transmission automatique passe par une plateforme agréée (PA) : ce branchement n'est pas encore actif. Les factures à des <b style={{color:C.gold}}>administrations publiques</b> sont marquées "à transmettre" ci-dessous en attendant un partenariat. Depuis le 1er septembre 2026, toutes les entreprises doivent pouvoir recevoir des factures électroniques via une plateforme agréée ; l'émission devient obligatoire pour les PME et micro-entreprises le 1er septembre 2027. Xyra prépare ce raccordement.</div>
       </div>
       <Card>
         <STitle>📋 Factures à transmettre</STitle>

@@ -1,4 +1,5 @@
 import { telechargerLogoSecurise } from '../../../lib/urlExterne'
+import { mentionsEmetteur, conditionsDevis, montantDevise, reglesPays } from '../../../lib/pays'
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { getTenantIdFromRequest } from '../../../lib/supabaseServer';
@@ -35,13 +36,10 @@ async function genererPdfDevis(devis: any): Promise<Buffer> {
     }
   }
 
-  const mentionsLegales = [
-    ts.forme_juridique,
-    ts.capital_social ? `Capital social ${ts.capital_social}` : null,
-    ts.siret ? `SIRET ${ts.siret}` : (ts.siren ? `SIREN ${ts.siren}` : null),
-    ts.rcs_ville ? `RCS ${ts.rcs_ville}` : null,
-    ts.tva_intracommunautaire ? `TVA intracom. ${ts.tva_intracommunautaire}` : null,
-  ].filter(Boolean).join(' — ')
+  const mentionsLegales = mentionsEmetteur(ts).join(' — ')
+  // Montants dans la devise de la societe emettrice (euro par defaut)
+  const deviseDevis = ts.devise || devis.devise || reglesPays(ts.pays_code || ts.pays).devise
+  const m = (v: number) => montantDevise(v, deviseDevis)
   const adresseEntreprise = [ts.adresse, ts.code_postal, ts.ville, ts.pays].filter(Boolean).join(', ')
 
   const tauxTvaDefaut = devis.taux_tva ?? 20
@@ -104,9 +102,9 @@ async function genererPdfDevis(devis: any): Promise<Buffer> {
       doc.fontSize(9).fillColor('#333333')
         .text(l.desc || 'Prestation', 55, y, { width: 240 })
         .text(String(qte), 300, y, { width: 40, align: 'center' })
-        .text(`${pu.toFixed(2)} €`, 340, y, { width: 60, align: 'right' })
+        .text(m(pu), 340, y, { width: 60, align: 'right' })
         .text(`${tva}%`, 405, y, { width: 40, align: 'right' })
-        .text(`${totalLigne.toFixed(2)} €`, 450, y, { width: 90, align: 'right' })
+        .text(m(totalLigne), 450, y, { width: 90, align: 'right' })
       y += 18
       doc.moveTo(50, y - 4).lineTo(545, y - 4).strokeColor('#eeeeee').stroke()
     }
@@ -118,15 +116,15 @@ async function genererPdfDevis(devis: any): Promise<Buffer> {
     y += 10
     if (y > 680) { doc.addPage(); y = 50 }
     doc.fontSize(10).fillColor('#333333')
-      .text('Total HT', 350, y, { width: 100 }).text(`${totalHT.toFixed(2)} €`, 450, y, { width: 90, align: 'right' })
+      .text('Total HT', 350, y, { width: 100 }).text(m(totalHT), 450, y, { width: 90, align: 'right' })
     y += 16
-    doc.text('TVA', 350, y, { width: 100 }).text(`${totalTVA.toFixed(2)} €`, 450, y, { width: 90, align: 'right' })
+    doc.text('TVA', 350, y, { width: 100 }).text(m(totalTVA), 450, y, { width: 90, align: 'right' })
     y += 16
     if (remise > 0) {
-      doc.text(`Remise (${remise}%)`, 350, y, { width: 100 }).text(`-${montantRemise.toFixed(2)} €`, 450, y, { width: 90, align: 'right' })
+      doc.text(`Remise (${remise}%)`, 350, y, { width: 100 }).text(`-${m(montantRemise)}`, 450, y, { width: 90, align: 'right' })
       y += 16
     }
-    doc.fontSize(13).fillColor('#c9a96e').text('Total TTC', 350, y, { width: 100 }).text(`${totalTTC.toFixed(2)} €`, 450, y, { width: 90, align: 'right' })
+    doc.fontSize(13).fillColor('#c9a96e').text('Total TTC', 350, y, { width: 100 }).text(m(totalTTC), 450, y, { width: 90, align: 'right' })
     y += 32
 
     if (devis.dateExpiration) {
@@ -138,7 +136,7 @@ async function genererPdfDevis(devis: any): Promise<Buffer> {
     }
 
     doc.fontSize(7).fillColor('#999999').text(
-      "Conditions générales : règlement intégral à réception de facture, selon les moyens de paiement indiqués sur celle-ci. Tout retard de paiement entraîne de plein droit l'application de pénalités calculées au taux d'intérêt légal en vigueur, ainsi qu'une indemnité forfaitaire de 40 € pour frais de recouvrement (article L441-10 du Code de commerce). Aucun escompte n'est accordé pour paiement anticipé.",
+      conditionsDevis(ts),
       50, y, { width: 495 }
     )
 
@@ -177,7 +175,7 @@ export async function POST(req: NextRequest) {
     const supabase = getSupabase();
     const { data: devisRow, error: findErr } = await supabase
       .from('devis')
-      .select('reference,client_nom,client_email,client_tel,client_adresse,service,montant,lignes,notes,token_public,taux_tva,remise,created_at,expire_le,tenant_snapshot')
+      .select('reference,client_nom,client_email,client_tel,client_adresse,service,montant,lignes,notes,token_public,taux_tva,remise,created_at,expire_le,tenant_snapshot,devise')
       .eq('reference', id)
       .eq('tenant_id', tenantId)
       .maybeSingle();
@@ -206,9 +204,12 @@ export async function POST(req: NextRequest) {
     const results: { email: boolean; whatsapp: boolean } = { email: false, whatsapp: false };
 
     // Le contenu du devis est saisi par l'entreprise et lu par un tiers : jamais de HTML brut dans l'email.
+    const tsDevis = (devisRow.tenant_snapshot || {}) as Record<string, string>;
+    const deviseMail = tsDevis.devise || devisRow.devise || reglesPays(tsDevis.pays_code || tsDevis.pays).devise;
+    const montantTexte = montantDevise(Number(montant) || 0, deviseMail);
     const echap = (v: unknown) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     const lignesHtml = (lignes || [])
-      .map((l: any) => `<tr><td style="padding:8px 0;border-bottom:1px solid #1E1E3633;">${echap(l.desc)}</td><td style="padding:8px 0;text-align:center;border-bottom:1px solid #1E1E3633;">${echap(l.qte)}</td><td style="padding:8px 0;text-align:right;border-bottom:1px solid #1E1E3633;">${echap(l.pu)}€</td><td style="padding:8px 0;text-align:right;border-bottom:1px solid #1E1E3633;">${(Number(l.qte) * Number(l.pu) || 0).toFixed(2)}€</td></tr>`)
+      .map((l: any) => `<tr><td style="padding:8px 0;border-bottom:1px solid #1E1E3633;">${echap(l.desc)}</td><td style="padding:8px 0;text-align:center;border-bottom:1px solid #1E1E3633;">${echap(l.qte)}</td><td style="padding:8px 0;text-align:right;border-bottom:1px solid #1E1E3633;">${echap(montantDevise(Number(l.pu) || 0, deviseMail))}</td><td style="padding:8px 0;text-align:right;border-bottom:1px solid #1E1E3633;">${echap(montantDevise(Number(l.qte) * Number(l.pu) || 0, deviseMail))}</td></tr>`)
       .join('');
 
     // ── ENVOI EMAIL via Resend ──────────────────────────────
@@ -230,7 +231,7 @@ export async function POST(req: NextRequest) {
                   <tr><th style="text-align:left;padding-bottom:8px;color:#5A5A7A;">Description</th><th style="padding-bottom:8px;color:#5A5A7A;">Qté</th><th style="text-align:right;padding-bottom:8px;color:#5A5A7A;">PU</th><th style="text-align:right;padding-bottom:8px;color:#5A5A7A;">Total</th></tr>
                   ${lignesHtml}
                 </table>
-                <div style="text-align:right;margin-top:16px;font-size:18px;font-weight:700;color:#C9A84C;">Total : ${echap(montant)}€</div>
+                <div style="text-align:right;margin-top:16px;font-size:18px;font-weight:700;color:#C9A84C;">Total : ${echap(montantTexte)}</div>
                 ${note ? `<p style="margin-top:16px;font-size:12px;color:#5A5A7A;">${echap(note)}</p>` : ''}
               </div>
               ${lienSignature ? `<p style="text-align:center;margin-top:20px;"><a href="${echap(lienSignature)}" style="background:#C9A84C;color:#000;padding:12px 28px;text-decoration:none;font-weight:700;border-radius:6px;display:inline-block;">Consulter et signer le devis</a></p>` : ''}
@@ -251,7 +252,7 @@ export async function POST(req: NextRequest) {
           `📋 *Devis ${reference}*\n\n` +
           `Bonjour ${client},\n\n` +
           `Voici votre devis pour : ${service}\n` +
-          `💰 Montant total : ${montant}€\n\n` +
+          `💰 Montant total : ${montantTexte}\n\n` +
           (note ? `${note}\n\n` : '') +
           (lienSignature ? `👉 Consultez et signez votre devis ici :\n${lienSignature}` : `Nous revenons vers vous rapidement pour la suite.`);
         const res = await sendWhatsApp(tel, msg);

@@ -2,7 +2,8 @@ export const dynamic = "force-dynamic"
 import { NextRequest, NextResponse } from "next/server"
 import { createClient } from "@supabase/supabase-js"
 import crypto from "crypto"
-import { generateDevisHTML } from "../../lib/generateDevis"
+import { generateDevisHTML, tenantDevisDepuisSnapshot } from "../../lib/generateDevis"
+import { reglesPays, snapshotSociete } from "../../lib/pays"
 import { getTenantIdFromRequest } from "../../lib/supabaseServer"
 import { estAutoriseSignerDevisManuel } from "../../lib/permissions"
 import { alerterEntreprise } from "../../lib/rappels"
@@ -108,6 +109,16 @@ export async function POST(req: NextRequest) {
       capital_social: tenantRow.capital_social,
       rcs_ville: tenantRow.rcs_ville,
     } : null
+    // Societe emettrice : seulement une societe de ce compte ; identite, pays et devise de cette societe
+    let societe: Record<string, unknown> | null = null
+    if (typeof body.company_id === "string" && /^[0-9a-f-]{36}$/i.test(body.company_id)) {
+      const { data: soc } = await supabase.from("companies").select("*").eq("id", body.company_id).eq("tenant_id", tenantId).maybeSingle()
+      societe = (soc as Record<string, unknown> | null) || null
+      if (!societe) return NextResponse.json({ success: false, error: "Société inconnue" }, { status: 400 })
+    }
+    const reglesDevis = reglesPays(String(societe?.pays || ""))
+    const snapshotDevis = snapshotSociete(societe, tenantSnapshot, reglesDevis)
+    const tauxDevis = taux_tva ?? (societe ? reglesDevis.tauxDefaut : 20)
 
     const devisData: DevisData = {
       clientName: clientName || "Client",
@@ -121,25 +132,9 @@ export async function POST(req: NextRequest) {
       dateExpiration,
       numeroDevis,
       lignes,
-      tauxTva: taux_tva ?? 20,
+      tauxTva: tauxDevis,
       remise: Number(remise) || 0,
-      tenant: tenantSnapshot ? {
-        societe: tenantSnapshot.societe,
-        logoUrl: tenantSnapshot.logo_url,
-        email: tenantSnapshot.email,
-        siteWeb: tenantSnapshot.site_web,
-        adresse: tenantSnapshot.adresse,
-        ville: tenantSnapshot.ville,
-        codePostal: tenantSnapshot.code_postal,
-        pays: tenantSnapshot.pays,
-        telephone: tenantSnapshot.telephone_entreprise,
-        siret: tenantSnapshot.siret,
-        siren: tenantSnapshot.siren,
-        formeJuridique: tenantSnapshot.forme_juridique,
-        capitalSocial: tenantSnapshot.capital_social,
-        rcsVille: tenantSnapshot.rcs_ville,
-        tvaIntracommunautaire: tenantSnapshot.tva_intracommunautaire,
-      } : undefined,
+      tenant: tenantDevisDepuisSnapshot(snapshotDevis),
     }
     const htmlContent = generateDevisHTML({
       ...devisData,
@@ -150,7 +145,9 @@ export async function POST(req: NextRequest) {
       reference: numeroDevis,
       token_public: tokenPublic,
       expire_le: expireLe,
-      tenant_snapshot: tenantSnapshot,
+      tenant_snapshot: snapshotDevis,
+      company_id: societe ? String(societe.id) : null,
+      devise: String(snapshotDevis?.devise || reglesDevis.devise),
       client_tel: clientPhone,
       client_nom: clientName || "Client",
       client_email: clientEmail || null,
@@ -160,7 +157,7 @@ export async function POST(req: NextRequest) {
       montant,
       lignes: lignes || null,
       notes: notes || null,
-      taux_tva: taux_tva ?? 20,
+      taux_tva: tauxDevis,
       remise: Number(remise) || 0,
       statut: statut || "brouillon",
       html: htmlContent,
@@ -280,13 +277,7 @@ export async function PATCH(req: NextRequest) {
           lignes: devisComplet.lignes || undefined,
           tauxTva: devisComplet.taux_tva ?? 20,
           remise: devisComplet.remise ?? 0,
-          tenant: {
-            societe: ts.societe, logoUrl: ts.logo_url, email: ts.email, siteWeb: ts.site_web,
-            adresse: ts.adresse, ville: ts.ville, codePostal: ts.code_postal, pays: ts.pays,
-            telephone: ts.telephone_entreprise, siret: ts.siret, siren: ts.siren,
-            formeJuridique: ts.forme_juridique, capitalSocial: ts.capital_social, rcsVille: ts.rcs_ville,
-            tvaIntracommunautaire: ts.tva_intracommunautaire,
-          },
+          tenant: tenantDevisDepuisSnapshot(ts),
         })
         await supabase.from("devis").update({ html: htmlRegenere }).eq("id", id).eq("tenant_id", tenantId)
       }

@@ -4,6 +4,7 @@ import { C, fmt, Card, CT, BtnGhost, TH, Td, KPI, STitle, Pill, Tabs } from "../
 import { hasAccess } from "../lib/plans";
 import { journalCompta, tvaCollecteeEncaissee, tvaDeductibleNotes, genererFEC } from "../lib/comptabilite";
 import { TabCharges, TabFournisseurs } from "./PageInvestissement";
+import { reglesPays, aIdentiteLegale } from "../lib/pays";
 
 const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
   const[onglet,setOnglet]=useState("journal");
@@ -59,12 +60,17 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
   const tvaDeductible=tvaDeductibleNotes(notesFrais);
   const tvaAReverser=Math.max(0,tvaCollectee-tvaDeductible);
 
+  // Plan comptable du pays de la societe active (PCG = FEC francais) ; SIREN de la societe si elle a sa propre identite
+  const reglesCompta=reglesPays(activeCompany?.pays);
+  const planCompta=reglesCompta.planComptable==="LIBRE"?"PCG":reglesCompta.planComptable;
+  const sirenExport=activeCompany&&aIdentiteLegale(activeCompany)?String(activeCompany.immatriculation||activeCompany.siret||""):siren;
   const exportFEC=()=>{
-    const fec=genererFEC(wallet,factures,notesFrais,Number(anneeFEC),siren);
+    const fec=genererFEC(wallet,factures,notesFrais,Number(anneeFEC),sirenExport,planCompta,activeCompany?.nom);
     if(fec.nbEcritures===0)return showToast(`⚠️ Aucune écriture en ${anneeFEC}`);
     if(fec.desequilibres>0)return showToast(`❌ ${fec.desequilibres} écriture(s) déséquilibrée(s) : export bloqué, contactez le support`);
     const blob=new Blob([fec.contenu],{type:"text/plain;charset=utf-8"});
     const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=fec.nomFichier;a.click();
+    if(planCompta!=="PCG")return showToast(`✅ Journal ${planCompta} ${anneeFEC} téléchargé (${fec.nbEcritures} écritures)`);
     showToast(fec.sirenManquant?`✅ FEC ${anneeFEC} téléchargé — ajoutez votre SIREN dans Paramètres pour un nom de fichier conforme`:`✅ FEC ${anneeFEC} téléchargé (${fec.nbEcritures} écritures)`);
   };
 
@@ -147,8 +153,8 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
       <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:10}}>
         <CT>
           <div onClick={exportFEC} style={{cursor:"pointer"}}>
-            <div style={{fontSize:11,fontWeight:700,color:C.gold,marginBottom:2}}>FEC <Pill color={C.blue}>.txt</Pill></div>
-            <div style={{fontSize:10,color:C.muted}}>Fichier des Écritures Comptables — format légal</div>
+            <div style={{fontSize:11,fontWeight:700,color:C.gold,marginBottom:2}}>{planCompta==="PCG"?"FEC":`Journal ${planCompta}`} <Pill color={C.blue}>.txt</Pill></div>
+            <div style={{fontSize:10,color:C.muted}}>{planCompta==="PCG"?"Fichier des Écritures Comptables — format légal":`Écritures au plan ${planCompta==="SYSCOHADA"?"SYSCOHADA révisé (OHADA)":"comptable marocain (CGNC)"}, ${reglesCompta.nom}`}{reglesCompta.code==="AUTRE"||reglesCompta.planComptable==="LIBRE"?" — comptes du plan français, à faire transposer par votre comptable":""}</div>
           </div>
           <select value={anneeFEC} onChange={e=>setAnneeFEC(Number(e.target.value))} style={{marginTop:6,background:C.card2,color:C.text,border:`1px solid ${C.border}`,borderRadius:6,padding:"3px 6px",fontSize:10}}>
             {[0,1,2].map(k=>new Date().getFullYear()-k).map(y=><option key={y} value={y}>Exercice {y}</option>)}

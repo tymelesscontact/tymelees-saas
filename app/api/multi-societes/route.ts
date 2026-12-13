@@ -8,6 +8,9 @@ import { getTenantIdFromRequest, verifierAccesModule, droitsSocietesDeLaRequete 
 import { ROLES_SOCIETE, type RoleSociete } from '../../lib/accesSocietes';
 import { quotaSocietes, PLAN_LABELS } from '../../lib/plans';
 import { estAutoriseGererEquipe } from '../../lib/permissions';
+import { reglesPays, snapshotSociete, aIdentiteLegale } from '../../lib/pays';
+import { echeancesSociete } from '../../lib/echeancesJuridiques';
+import { analyseLea } from '../../lib/leaCFO';
 import { montantValide } from '../../lib/walletValidation';
 
 // Service role : le tenant_id est verifie et impose dans chaque requete de
@@ -153,6 +156,11 @@ export async function GET(req: NextRequest) {
       const aujourdhui = new Date().toISOString().slice(0, 10);
       const enRetard = factures.filter(f => f.type_document !== 'avoir' && f.date_echeance && f.date_echeance < aujourdhui && !['payée', 'payee', 'annulée', 'annulee'].includes(String(f.statut)));
       const retardsMontant = enRetard.reduce((a, f) => a + Number(f.montant_ttc || 0), 0);
+      // A encaisser dans les 30 jours : factures emises non payees, echeance entre aujourd'hui et J+30 (les retards ne sont pas comptes)
+      const dans30 = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+      const aEncaisser30 = factures.filter(f => f.type_document !== 'avoir' && f.date_echeance && f.date_echeance >= aujourdhui && f.date_echeance <= dans30
+        && !['payée', 'payee', 'annulée', 'annulee', 'brouillon'].includes(String(f.statut)) && !String(f.numero || '').startsWith('FI-'))
+        .reduce((a, f) => a + Number(f.montant_ttc || 0), 0);
       const r2 = (n: number) => Math.round(n * 100) / 100;
       return {
         ...c,
@@ -163,6 +171,7 @@ export async function GET(req: NextRequest) {
         nb_factures_payees_mesurees: delais.length,
         retards_nb: enRetard.length,
         retards_montant_local: r2(retardsMontant),
+        a_encaisser_30j_local: r2(aEncaisser30),
         equipe: convertir(equipe, devise, deviseConsolidee, taux),
         marge: convertir(marge, devise, deviseConsolidee, taux),
         retards_montant: convertir(retardsMontant, devise, deviseConsolidee, taux),
@@ -189,7 +198,11 @@ export async function GET(req: NextRequest) {
       devise: deviseConsolidee,
     };
 
-    return NextResponse.json({ consolidee, totaux, seuils, taux: { source: sourceTaux, date: dateTaux } });
+    // Lea : prevision a 30 jours et propositions d'avances entre societes (a valider d'un clic)
+    const lea = analyseLea(consolidee.map(c => ({ id: c.id, nom: c.nom, devise: c.devise, solde_local: c.solde_local, charges_local: c.charges_local, equipe_local: c.equipe_local, a_encaisser_30j_local: c.a_encaisser_30j_local })),
+      { critique: seuilCritiqueEur, bas: seuilBasEur }, taux);
+
+    return NextResponse.json({ consolidee, totaux, seuils, lea, taux: { source: sourceTaux, date: dateTaux } });
   }
 
   if (action === 'detail' && companyId) {
@@ -210,6 +223,47 @@ export async function GET(req: NextRequest) {
       .or(`from_company_id.in.(${liste}),to_company_id.in.(${liste})`)
       .order('created_at', { ascending: false }).limit(50);
     return NextResponse.json({ transfers: data || [] });
+  }
+
+  // Comptes courants : avances entre societes du groupe, ce qui a ete rembourse et ce qu'il reste du
+  if (action === 'comptes_courants') {
+    const { data: mesSoc } = await sb.from('companies').select('id,nom,devise').eq('tenant_id', tenantId);
+    const soc = (mesSoc || []) as { id: string; nom: string; devise: string | null }[];
+    const ids = soc.map(c => c.id).filter(id => UUID_RE.test(id));
+    if (ids.length === 0) return NextResponse.json({ avances: [] });
+    const { data: tr } = await sb.from('intercompany_transfers').select('*')
+      .in('from_company_id', ids).in('to_company_id', ids).in('nature', ['compte_courant', 'remboursement'])
+      .order('created_at', { ascending: false }).limit(500);
+    const lignes = (tr || []) as { id: string; from_company_id: string; to_company_id: string; montant: number; devise: string; nature: string; echeance: string | null; rembourse_le: string | null; transfert_origine_id: string | null; libelle: string | null; created_at: string }[];
+    const rembIds = lignes.filter(t => t.nature === 'remboursement').map(t => `INTERCO-${t.id}`);
+    // Montant recu par le preteur (dans sa devise) pour chaque remboursement
+    const recu = new Map<string, number>();
+    if (rembIds.length) {
+      const { data: tx } = await sb.from('wallet_transactions').select('ref,montant').eq('tenant_id', tenantId).eq('type', 'transfert_entrant').in('ref', rembIds);
+      for (const t of (tx || []) as { ref: string; montant: number }[]) recu.set(t.ref, Number(t.montant) || 0);
+    }
+    const nom = (id: string) => soc.find(c => c.id === id)?.nom || '?';
+    const aujourdhui = new Date().toISOString().slice(0, 10);
+    const avances = lignes.filter(t => t.nature === 'compte_courant').map(t => {
+      const rembourse = Math.round(lignes.filter(r => r.nature === 'remboursement' && r.transfert_origine_id === t.id)
+        .reduce((a, r) => a + (recu.get(`INTERCO-${r.id}`) || 0), 0) * 100) / 100;
+      const reste = Math.max(0, Math.round((Number(t.montant) - rembourse) * 100) / 100);
+      return { ...t, preteur: nom(t.from_company_id), emprunteur: nom(t.to_company_id), rembourse, reste,
+        en_retard: !t.rembourse_le && !!t.echeance && t.echeance < aujourdhui };
+    });
+    return NextResponse.json({ avances });
+  }
+
+  // Echeances juridiques (assemblee generale, depot des comptes) de chaque societe active
+  if (action === 'echeances') {
+    const { data: mesSoc } = await sb.from('companies').select('*').eq('tenant_id', tenantId).order('created_at');
+    const soc = ((mesSoc || []) as Societe[]).filter(c => c.statut !== 'archivée');
+    const { data: faits } = await sb.from('company_obligations').select('company_id,type,exercice,fait_le').eq('tenant_id', tenantId);
+    const f = (faits || []) as { company_id: string; type: string; exercice: number; fait_le: string | null }[];
+    return NextResponse.json({ societes: soc.map(c => ({
+      id: c.id, nom: c.nom, pays: c.pays, date_cloture: c.date_cloture || '12-31',
+      echeances: echeancesSociete({ pays: String(c.pays || ''), date_cloture: String(c.date_cloture || '12-31') }, f.filter(x => x.company_id === c.id)),
+    })) });
   }
 
   if (action === 'intragroupe') {
@@ -267,6 +321,64 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ success: true });
   }
 
+  // Identite legale d'une societe (mentions de ses factures et export comptable)
+  if (action === 'update_identite') {
+    const { id } = body;
+    if (!UUID_RE.test(String(id)) || !(await companyAppartientAuTenant(id, tenantId))) return NextResponse.json({ error: 'Societe introuvable' }, { status: 404 });
+    const CHAMPS = ['adresse', 'code_postal', 'ville', 'forme_juridique', 'immatriculation', 'numero_tva', 'capital_social', 'rcs_ville', 'email', 'telephone', 'iban'] as const;
+    const maj: Record<string, string | number | null> = {};
+    for (const c of CHAMPS) {
+      if (!(c in body)) continue;
+      const v = typeof body[c] === 'string' ? body[c].trim().slice(0, 200) : '';
+      maj[c] = v || null;
+    }
+    if (typeof body.date_cloture === 'string') {
+      if (!/^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(body.date_cloture)) return NextResponse.json({ error: 'Date de clôture invalide (MM-JJ)' }, { status: 400 });
+      maj.date_cloture = body.date_cloture;
+    }
+    if (maj.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(maj.email))) return NextResponse.json({ error: 'Email invalide' }, { status: 400 });
+    // Organigramme : societe mere (du meme compte, jamais elle-meme ni une de ses filiales) et part detenue
+    const majGroupe: Record<string, string | number | null> = {};
+    if ('parent_id' in body) {
+      const parent = body.parent_id ? String(body.parent_id) : null;
+      if (parent) {
+        if (!UUID_RE.test(parent) || parent === id || !(await companyAppartientAuTenant(parent, tenantId))) return NextResponse.json({ error: 'Société mère invalide' }, { status: 400 });
+        const { data: toutes } = await sb.from('companies').select('id,parent_id').eq('tenant_id', tenantId);
+        const parents = new Map(((toutes || []) as { id: string; parent_id: string | null }[]).map(c => [c.id, c.parent_id]));
+        for (let p: string | null | undefined = parent, n = 0; p && n < 50; p = parents.get(p), n++) {
+          if (p === id) return NextResponse.json({ error: 'Cette société ne peut pas être la mère de sa propre société mère' }, { status: 400 });
+        }
+      }
+      majGroupe.parent_id = parent;
+    }
+    if ('pourcentage_detenu' in body) {
+      const v = body.pourcentage_detenu === '' || body.pourcentage_detenu == null ? null : Number(body.pourcentage_detenu);
+      if (v !== null && (!Number.isFinite(v) || v <= 0 || v > 100)) return NextResponse.json({ error: 'Part détenue entre 0 et 100 %' }, { status: 400 });
+      majGroupe.pourcentage_detenu = v;
+    }
+    Object.assign(maj, majGroupe);
+    if (!Object.keys(maj).length) return NextResponse.json({ error: 'Rien à enregistrer' }, { status: 400 });
+    const { error } = await sb.from('companies').update(maj).eq('id', id).eq('tenant_id', tenantId);
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ success: true });
+  }
+
+  // Echeance juridique faite (ou annulee) pour un exercice
+  if (action === 'obligation') {
+    const { company_id: cid, type } = body;
+    const exercice = Number(body.exercice);
+    if (!UUID_RE.test(String(cid)) || !(await companyAppartientAuTenant(cid, tenantId))) return NextResponse.json({ error: 'Societe introuvable' }, { status: 404 });
+    if (!['ag', 'depot'].includes(String(type)) || !Number.isInteger(exercice) || exercice < 2000 || exercice > 2100) return NextResponse.json({ error: 'Échéance invalide' }, { status: 400 });
+    if (body.fait === false) {
+      await sb.from('company_obligations').delete().eq('company_id', cid).eq('type', type).eq('exercice', exercice).eq('tenant_id', tenantId);
+      return NextResponse.json({ success: true });
+    }
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(String(body.fait_le || '')) ? String(body.fait_le) : new Date().toISOString().slice(0, 10);
+    const { error } = await sb.from('company_obligations').upsert({ tenant_id: tenantId, company_id: cid, type, exercice, fait_le: date }, { onConflict: 'company_id,type,exercice' });
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ success: true });
+  }
+
   if (action === 'delete_company') {
     const { id } = body;
     if (!UUID_RE.test(String(id)) || !(await companyAppartientAuTenant(id, tenantId))) return NextResponse.json({ error: 'Societe introuvable' }, { status: 404 });
@@ -314,9 +426,33 @@ export async function POST(req: NextRequest) {
     }
     const { taux } = await tauxDuJour();
     const montantCible = deviseSource === deviseCible ? montant : convertir(montant, deviseSource, deviseCible, taux);
+    // Nature : simple transfert de tresorerie, avance en compte courant (a rembourser) ou remboursement d'une avance
+    const nature = ['tresorerie', 'compte_courant', 'remboursement'].includes(String(body.nature)) ? String(body.nature) : 'tresorerie';
+    const echeance = nature === 'compte_courant' && /^\d{4}-\d{2}-\d{2}$/.test(String(body.echeance || '')) ? String(body.echeance) : null;
+    let origine: { id: string; montant: number } | null = null;
+    if (nature === 'remboursement') {
+      const oid = String(body.transfert_origine_id || '');
+      if (!UUID_RE.test(oid)) return NextResponse.json({ error: 'Avance à rembourser introuvable' }, { status: 400 });
+      const { data: o } = await sb.from('intercompany_transfers').select('id,from_company_id,to_company_id,montant,nature,rembourse_le').eq('id', oid).maybeSingle();
+      const av = o as { id: string; from_company_id: string; to_company_id: string; montant: number; nature: string; rembourse_le: string | null } | null;
+      // On rembourse celui qui a prete : sens inverse de l'avance
+      if (!av || av.nature !== 'compte_courant' || av.from_company_id !== to_company_id || av.to_company_id !== from_company_id) return NextResponse.json({ error: 'Avance à rembourser introuvable' }, { status: 400 });
+      if (av.rembourse_le) return NextResponse.json({ error: 'Cette avance est déjà remboursée' }, { status: 409 });
+      const { data: deja } = await sb.from('intercompany_transfers').select('id').eq('transfert_origine_id', av.id).eq('nature', 'remboursement');
+      const refs = ((deja || []) as { id: string }[]).map(r => `INTERCO-${r.id}`);
+      let dejaRecu = 0;
+      if (refs.length) {
+        const { data: tx } = await sb.from('wallet_transactions').select('montant').eq('tenant_id', tenantId).eq('type', 'transfert_entrant').in('ref', refs);
+        dejaRecu = ((tx || []) as { montant: number }[]).reduce((a, t) => a + (Number(t.montant) || 0), 0);
+      }
+      const reste = Math.round((Number(av.montant) - dejaRecu) * 100) / 100;
+      if (montantCible > reste + 0.01) return NextResponse.json({ error: `Il ne reste que ${reste.toFixed(2)} ${deviseCible} à rembourser` }, { status: 400 });
+      origine = { id: av.id, montant: reste };
+    }
     const { data: transfert, error } = await sb.from('intercompany_transfers').insert({
       from_company_id, to_company_id, montant, devise: deviseSource,
       libelle: typeof libelle === 'string' ? libelle.slice(0, 200) : null, statut: 'effectué',
+      nature, echeance, transfert_origine_id: origine?.id || null,
     }).select().single();
     if (error || !transfert) return NextResponse.json({ error: error?.message || 'Transfert non enregistré' }, { status: 500 });
     const ref = `INTERCO-${transfert.id}`;
@@ -329,6 +465,10 @@ export async function POST(req: NextRequest) {
       // Sans les deux mouvements, le transfert n'existe pas : on l'annule
       await sb.from('intercompany_transfers').delete().eq('id', transfert.id);
       return NextResponse.json({ error: errTx.message }, { status: 500 });
+    }
+    // Avance soldee : date de remboursement posee
+    if (origine && montantCible >= origine.montant - 0.01) {
+      await sb.from('intercompany_transfers').update({ rembourse_le: new Date().toISOString().slice(0, 10) }).eq('id', origine.id);
     }
     return NextResponse.json({ success: true, transfert, montant_recu: montantCible, devise_recue: deviseCible });
   }
@@ -344,23 +484,27 @@ export async function POST(req: NextRequest) {
     if (emettrice_id === payeuse_id) return NextResponse.json({ error: 'Une société ne peut pas se facturer elle-même' }, { status: 400 });
     const montantHT = montantValide(body.montant_ht);
     if (montantHT === null) return NextResponse.json({ error: 'Montant HT invalide' }, { status: 400 });
-    const tauxTVA = Number(body.taux_tva ?? 20);
-    if (!Number.isFinite(tauxTVA) || tauxTVA < 0 || tauxTVA > 100) return NextResponse.json({ error: 'Taux de TVA invalide' }, { status: 400 });
     const description = typeof body.description === 'string' ? body.description.trim().slice(0, 500) : '';
     if (!description) return NextResponse.json({ error: "Objet de la facture requis (ex. : refacturation des loyers)" }, { status: 400 });
-    const { data: deux } = await sb.from('companies').select('id,nom,devise,statut,siret').eq('tenant_id', tenantId).in('id', [emettrice_id, payeuse_id]);
+    const { data: deux } = await sb.from('companies').select('*').eq('tenant_id', tenantId).in('id', [emettrice_id, payeuse_id]);
     const emettrice = ((deux || []) as Societe[]).find(c => c.id === emettrice_id);
     const payeuse = ((deux || []) as Societe[]).find(c => c.id === payeuse_id);
     if (!emettrice || !payeuse) return NextResponse.json({ error: 'Societe introuvable' }, { status: 404 });
     if (emettrice.statut === 'archivée' || payeuse.statut === 'archivée') return NextResponse.json({ error: 'Société archivée' }, { status: 400 });
+    const reglesE = reglesPays(String(emettrice.pays || ""));
+    const tauxTVA = Number(body.taux_tva ?? reglesE.tauxDefaut);
+    if (!Number.isFinite(tauxTVA) || tauxTVA < 0 || tauxTVA > 100) return NextResponse.json({ error: 'Taux de TVA invalide' }, { status: 400 });
     const montantTVA = Math.round(montantHT * tauxTVA) / 100;
     const montantTTC = Math.round((montantHT + montantTVA) * 100) / 100;
     const deviseE = emettrice.devise || 'EUR';
     const deviseP = payeuse.devise || 'EUR';
     // En-tete de la facture : l'entreprise du compte, au nom et au SIRET de la societe qui facture
     const { data: t } = await sb.from('tenants').select('societe,logo_url,adresse,ville,code_postal,pays,telephone_entreprise,email,site_web,couleur_primaire,tva_intracommunautaire,forme_juridique,capital_social,rcs_ville').eq('id', tenantId).maybeSingle();
+    // Societe avec sa propre identite legale : la sienne ; sinon l'entreprise du compte, au nom et au SIRET de la societe
     const siretE = typeof emettrice.siret === 'string' && emettrice.siret ? emettrice.siret : null;
-    const snapshot = { ...(t || {}), societe: emettrice.nom, siret: siretE, siren: siretE ? siretE.replace(/\s/g, '').slice(0, 9) : null };
+    const snapshot = aIdentiteLegale(emettrice as Record<string, unknown>)
+      ? snapshotSociete(emettrice as Record<string, unknown>, t, reglesE)
+      : { ...(t || {}), societe: emettrice.nom, siret: siretE, siren: siretE ? siretE.replace(/\s/g, '').slice(0, 9) : null, devise: deviseE, pays_code: reglesE.code };
     const siretP = typeof payeuse.siret === 'string' && payeuse.siret ? payeuse.siret.replace(/\s/g, '') : null;
     const echeance = new Date(); echeance.setDate(echeance.getDate() + 30);
     const ligne: Record<string, unknown> = {

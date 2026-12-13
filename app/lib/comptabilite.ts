@@ -10,6 +10,7 @@
 //   ecritures equilibrees et numerotees sans trou, nom de fichier SIRENFECAAAAMMJJ.txt.
 
 import { refsFacturesDansWallet, type TxCA, type FactureCA } from './chiffreAffaires';
+import { comptesDuPlan, type CleCompte, type PlanComptable } from './pays';
 
 export type TxCompta = TxCA & { commission?: number | string | null; destinataire_nom?: string | null };
 export type FactureCompta = FactureCA & {
@@ -91,19 +92,17 @@ type Ligne = { compte: string; libCompte: string; aux?: string; libAux?: string;
 type Ecriture = { journal: 'VT' | 'BQ' | 'AC' | 'OD'; libJournal: string; date: Date; piece: string; libelle: string; lignes: Ligne[] };
 
 const JOURNAUX = { VT: 'Ventes', BQ: 'Banque', AC: 'Achats', OD: 'Operations diverses' } as const;
-const COMPTES_SORTIE: Record<string, [string, string]> = {
-  commission: ['622200', 'Commissions et courtages'],
-  fournisseur: ['604000', 'Achats de prestations de services'],
-  remboursement: ['709000', 'Rabais remises ristournes accordes'],
-  transfert_sortant: ['451000', 'Groupe - comptes courants'],
-};
+// Comptes du paiement sortant, selon le plan comptable (PCG par defaut)
+const cleSortie: Record<string, CleCompte> = { commission: 'commissions', fournisseur: 'achats', remboursement: 'rabais', transfert_sortant: 'groupe' };
 
 function codeClient(nom: string) {
   const base = nom.normalize('NFD').replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 8);
   return 'C' + (base || 'DIVERS');
 }
 
-function ecrituresFEC(wallet: TxCompta[], factures: FactureCompta[], notes: NoteFraisCompta[]): Ecriture[] {
+function ecrituresFEC(wallet: TxCompta[], factures: FactureCompta[], notes: NoteFraisCompta[], plan: PlanComptable = 'PCG'): Ecriture[] {
+  const K = comptesDuPlan(plan);
+  const cp = (cle: CleCompte) => ({ compte: K[cle][0], libCompte: K[cle][1] });
   const ecritures: Ecriture[] = [];
   const parNumero = new Map(factures.filter(f => f.numero).map(f => [String(f.numero), f]));
   const refs = refsFacturesDansWallet(wallet);
@@ -115,10 +114,10 @@ function ecrituresFEC(wallet: TxCompta[], factures: FactureCompta[], notes: Note
     const client = f.client_nom || 'Client';
     const avoir = ttc < 0;
     const lignes: Ligne[] = [
-      { compte: '411000', libCompte: 'Clients', aux: codeClient(client), libAux: client, debit: avoir ? 0 : ttc, credit: avoir ? -ttc : 0 },
-      { compte: '706000', libCompte: 'Prestations de services', debit: avoir ? -ht : 0, credit: avoir ? 0 : ht },
+      { ...cp('clients'), aux: codeClient(client), libAux: client, debit: avoir ? 0 : ttc, credit: avoir ? -ttc : 0 },
+      { ...cp('ventes'), debit: avoir ? -ht : 0, credit: avoir ? 0 : ht },
     ];
-    if (tva !== 0) lignes.push({ compte: '445710', libCompte: 'TVA collectee', debit: avoir ? -tva : 0, credit: avoir ? 0 : tva });
+    if (tva !== 0) lignes.push({ ...cp('tvaCollectee'), debit: avoir ? -tva : 0, credit: avoir ? 0 : tva });
     ecritures.push({ journal: 'VT', libJournal: JOURNAUX.VT, date: new Date(f.date_emission || f.created_at || 0), piece: String(f.numero), libelle: `${avoir ? 'Avoir' : 'Facture'} ${f.numero} ${client}`, lignes });
   }
 
@@ -127,13 +126,13 @@ function ecrituresFEC(wallet: TxCompta[], factures: FactureCompta[], notes: Note
     if (t.type !== 'entree' || t.statut !== 'confirmé') continue;
     const brut = n(t.montant), commission = n(t.commission), net = arrondi(brut - commission);
     const facture = t.ref && refs.has(String(t.ref)) ? parNumero.get(String(t.ref)) : undefined;
-    const lignes: Ligne[] = [{ compte: '512000', libCompte: 'Banque', debit: net, credit: 0 }];
-    if (commission > 0) lignes.push({ compte: '627800', libCompte: 'Frais sur encaissements', debit: commission, credit: 0 });
+    const lignes: Ligne[] = [{ ...cp('banque'), debit: net, credit: 0 }];
+    if (commission > 0) lignes.push({ ...cp('fraisEncaissement'), debit: commission, credit: 0 });
     if (facture) {
       const client = facture.client_nom || 'Client';
-      lignes.push({ compte: '411000', libCompte: 'Clients', aux: codeClient(client), libAux: client, debit: 0, credit: brut });
+      lignes.push({ ...cp('clients'), aux: codeClient(client), libAux: client, debit: 0, credit: brut });
     } else {
-      lignes.push({ compte: '706000', libCompte: 'Prestations de services', debit: 0, credit: brut });
+      lignes.push({ ...cp('ventes'), debit: 0, credit: brut });
     }
     ecritures.push({ journal: 'BQ', libJournal: JOURNAUX.BQ, date: new Date(t.created_at || 0), piece: String(t.ref || t.libelle || 'ENC').slice(0, 30), libelle: String(t.libelle || 'Encaissement'), lignes });
   }
@@ -143,8 +142,8 @@ function ecrituresFEC(wallet: TxCompta[], factures: FactureCompta[], notes: Note
     if (f.statut !== 'payée' || !f.numero || refs.has(String(f.numero))) continue;
     const ttc = n(f.montant_ttc), client = f.client_nom || 'Client';
     ecritures.push({ journal: 'BQ', libJournal: JOURNAUX.BQ, date: new Date(f.date_emission || f.created_at || 0), piece: String(f.numero), libelle: `Reglement ${f.numero} ${client}`, lignes: [
-      { compte: '512000', libCompte: 'Banque', debit: ttc, credit: 0 },
-      { compte: '411000', libCompte: 'Clients', aux: codeClient(client), libAux: client, debit: 0, credit: ttc },
+      { ...cp('banque'), debit: ttc, credit: 0 },
+      { ...cp('clients'), aux: codeClient(client), libAux: client, debit: 0, credit: ttc },
     ] });
   }
 
@@ -155,16 +154,16 @@ function ecrituresFEC(wallet: TxCompta[], factures: FactureCompta[], notes: Note
       // Argent recu d'une societe du groupe : banque au debit, compte courant groupe au credit
       const mt = n(t.montant);
       ecritures.push({ journal: 'BQ', libJournal: JOURNAUX.BQ, date: new Date(t.created_at || 0), piece: String(t.ref || 'INTERCO').slice(0, 30), libelle: String(t.libelle || 'Transfert groupe recu'), lignes: [
-        { compte: '512000', libCompte: 'Banque', debit: mt, credit: 0 },
-        { compte: '451000', libCompte: 'Groupe - comptes courants', debit: 0, credit: mt },
+        { ...cp('banque'), debit: mt, credit: 0 },
+        { ...cp('groupe'), debit: 0, credit: mt },
       ] });
       continue;
     }
-    const [compte, libCompte] = COMPTES_SORTIE[String(t.type)] || ['628000', 'Charges diverses'];
+    const [compte, libCompte] = K[cleSortie[String(t.type)] || 'chargesDiverses'];
     const m = n(t.montant);
     ecritures.push({ journal: 'BQ', libJournal: JOURNAUX.BQ, date: new Date(t.created_at || 0), piece: String(t.ref || t.type || 'PAI').slice(0, 30), libelle: String(t.libelle || t.destinataire_nom || t.type || 'Paiement'), lignes: [
       { compte, libCompte, debit: m, credit: 0 },
-      { compte: '512000', libCompte: 'Banque', debit: 0, credit: m },
+      { ...cp('banque'), debit: 0, credit: m },
     ] });
   }
 
@@ -172,13 +171,14 @@ function ecrituresFEC(wallet: TxCompta[], factures: FactureCompta[], notes: Note
   for (const nf of notes) {
     if (nf.statut !== 'validé') continue;
     const ttc = n(nf.montant), tva = tvaNoteFrais(nf), ht = arrondi(ttc - tva);
-    const compteCharge = /^6\d{2,}/.test(String(nf.compte_cpt || '')) ? String(nf.compte_cpt).padEnd(6, '0').slice(0, 8) : '625100';
+    // Le compte choisi sur la note de frais est un compte du PCG : repris seulement pour le PCG
+    const compteCharge = plan === 'PCG' && /^6\d{2,}/.test(String(nf.compte_cpt || '')) ? String(nf.compte_cpt).padEnd(6, '0').slice(0, 8) : K.fraisDefaut[0];
     const parSalarie = (nf.payeur || 'salarie') === 'salarie';
     const lignes: Ligne[] = [{ compte: compteCharge, libCompte: nf.categorie || 'Frais', debit: ht, credit: 0 }];
-    if (tva > 0) lignes.push({ compte: '445660', libCompte: 'TVA deductible sur biens et services', debit: tva, credit: 0 });
+    if (tva > 0) lignes.push({ ...cp('tvaDeductible'), debit: tva, credit: 0 });
     lignes.push(parSalarie
-      ? { compte: '421000', libCompte: 'Personnel remunerations dues', aux: codeClient(nf.employe || 'SALARIE').replace(/^C/, 'S'), libAux: nf.employe || 'Salarie', debit: 0, credit: ttc }
-      : { compte: '512000', libCompte: 'Banque', debit: 0, credit: ttc });
+      ? { ...cp('personnel'), aux: codeClient(nf.employe || 'SALARIE').replace(/^C/, 'S'), libAux: nf.employe || 'Salarie', debit: 0, credit: ttc }
+      : { ...cp('banque'), debit: 0, credit: ttc });
     ecritures.push({ journal: 'AC', libJournal: JOURNAUX.AC, date: new Date(nf.date || nf.created_at || 0), piece: `NDF-${String(nf.date || '').slice(0, 10)}`, libelle: `Note de frais ${nf.marchand || nf.categorie || ''}`.trim(), lignes });
   }
   return ecritures;
@@ -191,9 +191,9 @@ const dateFEC = (d: Date) => `${d.getFullYear()}${String(d.getMonth() + 1).padSt
 export const ENTETE_FEC = ['JournalCode', 'JournalLib', 'EcritureNum', 'EcritureDate', 'CompteNum', 'CompteLib', 'CompAuxNum', 'CompAuxLib', 'PieceRef', 'PieceDate', 'EcritureLib', 'Debit', 'Credit', 'EcritureLet', 'DateLet', 'ValidDate', 'Montantdevise', 'Idevise'];
 
 /** Contenu du FEC d'une annee civile + nom de fichier reglementaire. */
-export function genererFEC(wallet: TxCompta[], factures: FactureCompta[], notes: NoteFraisCompta[], annee: number, siren?: string | null) {
+export function genererFEC(wallet: TxCompta[], factures: FactureCompta[], notes: NoteFraisCompta[], annee: number, siren?: string | null, plan: PlanComptable = 'PCG', nomSociete?: string | null) {
   const debut = new Date(annee, 0, 1), fin = new Date(annee + 1, 0, 1);
-  const ecritures = ecrituresFEC(wallet, factures, notes)
+  const ecritures = ecrituresFEC(wallet, factures, notes, plan)
     .filter(e => !isNaN(e.date.getTime()) && e.date >= debut && e.date < fin)
     .map(e => ({ ...e, lignes: e.lignes.filter(l => arrondi(l.debit) !== 0 || arrondi(l.credit) !== 0) }))
     .filter(e => e.lignes.length >= 2)
@@ -214,9 +214,12 @@ export function genererFEC(wallet: TxCompta[], factures: FactureCompta[], notes:
   const sirenPropre = String(siren || '').replace(/\D/g, '').slice(0, 9);
   return {
     contenu: lignes.join('\r\n') + '\r\n',
-    nomFichier: `${sirenPropre.length === 9 ? sirenPropre : '000000000'}FEC${annee}1231.txt`,
+    // France : nom reglementaire du FEC. Autres pays : journal au meme format, nomme par plan et par societe
+    nomFichier: plan === 'PCG'
+      ? `${sirenPropre.length === 9 ? sirenPropre : '000000000'}FEC${annee}1231.txt`
+      : `Journal-${plan}-${String(nomSociete || 'societe').normalize('NFD').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'societe'}-${annee}.txt`,
     nbEcritures: ecritures.length,
     desequilibres,
-    sirenManquant: sirenPropre.length !== 9,
+    sirenManquant: plan === 'PCG' && sirenPropre.length !== 9,
   };
 }

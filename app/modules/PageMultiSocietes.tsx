@@ -1,6 +1,11 @@
 "use client";
 import { useState, useEffect } from "react";
 import { C, fmt, Card, CT, Btn, BtnGhost, TH, Td, STitle, Pill, Inp, Sel, DEVISES } from "../lib/ui";
+import { PAYS, reglesPays, aIdentiteLegale } from "../lib/pays";
+
+const CHAMPS_IDENTITE=["parent_id","pourcentage_detenu","forme_juridique","capital_social","adresse","code_postal","ville","immatriculation","rcs_ville","numero_tva","email","telephone","iban","date_cloture"];
+const identiteDe=(c)=>Object.fromEntries(CHAMPS_IDENTITE.map(k=>[k,(k==="immatriculation"?(c?.immatriculation||c?.siret):c?.[k])??(k==="date_cloture"?"12-31":"")]).map(([k,v])=>[k,v===null?"":String(v)]));
+const STATUT_ECH={fait:["✅ Fait","green"],en_retard:["⚠️ En retard","red"],bientot:["⏳ Dans moins de 30 jours","orange"],a_venir:["📅 À venir","muted"]};
 
 const PageMultiSocietes=({plan,planReel,showToast,UpgradeWall})=>{
   const[onglet,setOnglet]=useState("consolidee");
@@ -13,7 +18,7 @@ const PageMultiSocietes=({plan,planReel,showToast,UpgradeWall})=>{
   const[showAddForm,setShowAddForm]=useState(false);
   const[showTransferForm,setShowTransferForm]=useState(false);
   const[newCompany,setNewCompany]=useState({nom:"",pays:"France",metier:"",devise:"EUR",couleur:"#C9A84C",siret:""});
-  const[newTransfer,setNewTransfer]=useState({from_company_id:"",to_company_id:"",montant:"",devise:"EUR",libelle:""});
+  const[newTransfer,setNewTransfer]=useState({from_company_id:"",to_company_id:"",montant:"",devise:"EUR",libelle:"",nature:"tresorerie",echeance:"",transfert_origine_id:""});
   const[selectedCompany,setSelectedCompany]=useState(null);
   const[detail,setDetail]=useState(null);
   const[seuils,setSeuils]=useState({critique:2000,bas:5000});
@@ -28,6 +33,13 @@ const PageMultiSocietes=({plan,planReel,showToast,UpgradeWall})=>{
   const[membres,setMembres]=useState(null);
   const[droitsEdit,setDroitsEdit]=useState({});
   const[droitsEnCours,setDroitsEnCours]=useState("");
+  const[identite,setIdentite]=useState(identiteDe(null));
+  const[identiteEnCours,setIdentiteEnCours]=useState(false);
+  const[comptesCourants,setComptesCourants]=useState(null);
+  const[lea,setLea]=useState(null);
+  const[leaEnCours,setLeaEnCours]=useState("");
+  const[echeances,setEcheances]=useState(null);
+  const[echEnCours,setEchEnCours]=useState("");
 
   const chargerMembres=async()=>{
     try{
@@ -73,6 +85,7 @@ const PageMultiSocietes=({plan,planReel,showToast,UpgradeWall})=>{
       setQuota(list.quota===undefined?null:list.quota);
       setConsolidee(consol.consolidee||[]);
       setTotaux(consol.totaux||null);
+      setLea(consol.lea||null);
       if(consol.seuils)setSeuils(consol.seuils);
       setInfoTaux(consol.taux||null);
       setTransfers(trans.transfers||[]);
@@ -124,12 +137,58 @@ const PageMultiSocietes=({plan,planReel,showToast,UpgradeWall})=>{
   };
 
   const ouvrirDetails=async(c)=>{
-    setSelectedCompany(c);setDetail(null);
+    setSelectedCompany(c);setDetail(null);setIdentite(identiteDe(c));
     try{
       const res=await fetch(`/api/multi-societes?action=detail&company_id=${c.id}`);
       const d=await res.json();
       setDetail(d.compteurs||{});
     }catch(e){setDetail({});}
+  };
+
+  const enregistrerIdentite=async()=>{
+    if(!selectedCompany)return;
+    setIdentiteEnCours(true);
+    try{
+      const res=await fetch('/api/multi-societes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'update_identite',id:selectedCompany.id,...identite})});
+      const d=await res.json();
+      if(d.success){showToast("✅ Identité légale enregistrée — elle figurera sur les prochaines factures");setSelectedCompany(sc=>sc?Object.assign({},sc,identite):sc);load();}
+      else showToast("❌ "+(d.error||"Erreur"));
+    }catch{showToast("❌ Erreur");}
+    setIdentiteEnCours(false);
+  };
+
+  // Lea propose, le dirigeant valide : l'avance n'est faite qu'au clic, et le serveur reverifie le solde
+  const validerPropositionLea=async(p)=>{
+    const cle=`${p.from_company_id}-${p.to_company_id}`;if(leaEnCours)return;
+    if(!confirm(`Valider l'avance en compte courant de ${fmt(p.montant,p.devise)} de ${p.de} vers ${p.vers} (à rembourser avant le ${new Date(p.echeance).toLocaleDateString("fr")}) ?`))return;
+    setLeaEnCours(cle);
+    try{
+      const d=await fetch('/api/multi-societes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'intercompany_transfer',from_company_id:p.from_company_id,to_company_id:p.to_company_id,montant:p.montant,nature:'compte_courant',echeance:p.echeance,libelle:'Avance de trésorerie proposée par Léa'})}).then(r=>r.json());
+      if(d.success){showToast(`✅ Avance faite — ${fmt(Number(d.montant_recu),d.devise_recue)} reçus par ${p.vers}`);load();if(comptesCourants!==null)chargerComptesCourants();}
+      else showToast("❌ "+(d.error||"Erreur"));
+    }catch{showToast("❌ Erreur");}
+    setLeaEnCours("");
+  };
+
+  const chargerComptesCourants=async()=>{
+    try{const d=await fetch('/api/multi-societes?action=comptes_courants').then(r=>r.json());setComptesCourants(d.avances||[]);}catch{setComptesCourants([]);}
+  };
+  const chargerEcheances=async()=>{
+    try{const d=await fetch('/api/multi-societes?action=echeances').then(r=>r.json());setEcheances(d.societes||[]);}catch{setEcheances([]);}
+  };
+  const marquerEcheance=async(cid,e,fait)=>{
+    const cle=`${cid}-${e.type}`;if(echEnCours)return;setEchEnCours(cle);
+    try{
+      const d=await fetch('/api/multi-societes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'obligation',company_id:cid,type:e.type,exercice:e.exercice,fait})}).then(r=>r.json());
+      if(d.success){showToast(fait?"✅ Échéance marquée comme faite":"↩️ Échéance remise à faire");chargerEcheances();}else showToast("❌ "+(d.error||"Erreur"));
+    }catch{showToast("❌ Erreur");}
+    setEchEnCours("");
+  };
+  // Remboursement d'une avance : l'emprunteur renvoie l'argent au preteur, montant pre-rempli si meme devise
+  const preparerRemboursement=(a)=>{
+    const dEmp=companies.find(c=>c.id===a.to_company_id)?.devise||"EUR";
+    setNewTransfer({from_company_id:a.to_company_id,to_company_id:a.from_company_id,montant:dEmp===a.devise?String(a.reste):"",devise:dEmp,libelle:`Remboursement avance du ${new Date(a.created_at).toLocaleDateString("fr")}`,nature:"remboursement",echeance:"",transfert_origine_id:a.id});
+    setShowTransferForm(true);window.scrollTo({top:0,behavior:"smooth"});
   };
 
   const effectuerTransfert=async()=>{
@@ -140,7 +199,7 @@ const PageMultiSocietes=({plan,planReel,showToast,UpgradeWall})=>{
     try{
       const res=await fetch('/api/multi-societes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'intercompany_transfer',...newTransfer})});
       const d=await res.json();
-      if(d.success){showToast(`✅ Transfert effectué — ${fmt(Number(d.montant_recu),d.devise_recue)} reçus`);setShowTransferForm(false);setNewTransfer({from_company_id:"",to_company_id:"",montant:"",devise:"EUR",libelle:""});load();}
+      if(d.success){showToast(`✅ Transfert effectué — ${fmt(Number(d.montant_recu),d.devise_recue)} reçus`);setShowTransferForm(false);setNewTransfer({from_company_id:"",to_company_id:"",montant:"",devise:"EUR",libelle:"",nature:"tresorerie",echeance:"",transfert_origine_id:""});load();if(comptesCourants!==null)chargerComptesCourants();}
       else showToast("❌ "+d.error);
     }catch(e){showToast("❌ Erreur");}
     setTransfertEnCours(false);
@@ -182,6 +241,9 @@ const PageMultiSocietes=({plan,planReel,showToast,UpgradeWall})=>{
     {id:"comparaison",label:"🏆 Comparaison"},
     {id:"alertes",label:"🔔 Alertes croisées"},
     {id:"droits",label:"🔐 Droits"},
+    {id:"organigramme",label:"🏛️ Organigramme"},
+    {id:"comptes",label:"💱 Comptes courants"},
+    {id:"echeances",label:"📅 Échéances juridiques"},
   ];
 
   // Comparaison : sens = 1 si "plus grand = mieux", -1 si "plus petit = mieux"
@@ -233,6 +295,37 @@ const PageMultiSocietes=({plan,planReel,showToast,UpgradeWall})=>{
         {[["Factures",detail.factures],["Clients",detail.clients],["Deals",detail.deals],["Transactions",detail.transactions],["Charges",detail.charges]].map(([l,v])=><CT key={l} style={{textAlign:"center",padding:"8px 4px"}}><div style={{fontSize:9,color:C.muted}}>{l}</div><div style={{fontSize:15,fontWeight:700}}>{v??0}</div></CT>)}
       </div>}
       <div style={{fontSize:11,color:C.muted}}>Transferts : {transfers.filter(t=>t.from_company_id===selectedCompany.id||t.to_company_id===selectedCompany.id).length} · Pour travailler dans cette société, sélectionnez-la dans le sélecteur de société en haut de Xyra.</div>
+      {(()=>{const r=reglesPays(selectedCompany.pays);const complete=aIdentiteLegale(selectedCompany);
+        const champ=(k,label,ph)=><div key={k}><label style={{fontSize:11,color:C.muted,display:"block",marginBottom:4}}>{label}</label><Inp value={identite[k]||""} onChange={(e)=>setIdentite(x=>({...x,[k]:e.target.value}))} placeholder={ph||""}/></div>;
+        return <div style={{marginTop:14,paddingTop:12,borderTop:`1px solid ${C.border}`}}>
+          <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:6}}>
+            <div style={{fontSize:12,fontWeight:700}}>🧾 Identité légale ({r.nom})</div>
+            {complete?<Pill color={C.green}>Renseignée</Pill>:<Pill color={C.orange}>À compléter</Pill>}
+          </div>
+          <div style={{fontSize:10,color:C.muted,marginBottom:10}}>{complete?"Ces informations figurent sur les factures de cette société (les factures déjà émises ne changent pas).":"Tant qu'elle n'est pas renseignée, les factures de cette société portent l'identité de votre compte si elle est dans le même pays, sinon seulement son nom. Renseignez au moins l'adresse ou le numéro "+r.libelleImmatriculation+"."}</div>
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:10,marginBottom:10}}>
+            <div><label style={{fontSize:11,color:C.muted,display:"block",marginBottom:4}}>Société mère</label>
+              <Sel value={identite.parent_id||""} onChange={(e)=>setIdentite(x=>({...x,parent_id:e.target.value}))}>
+                <option value="">— Aucune (tête de groupe)</option>
+                {companies.filter(c=>c.id!==selectedCompany.id).map(c=><option key={c.id} value={c.id}>{c.nom}</option>)}
+              </Sel>
+            </div>
+            {champ("pourcentage_detenu","Part détenue par la mère (%)","100")}
+            {champ("forme_juridique","Forme juridique",r.code==="FR"?"SAS, SARL…":"SARL, SA…")}
+            {champ("capital_social",`Capital social (${selectedCompany.devise||r.devise})`,"1000")}
+            {champ("adresse","Adresse","")}
+            {champ("code_postal","Code postal","")}
+            {champ("ville","Ville","")}
+            {champ("immatriculation",r.libelleImmatriculation,"")}
+            {r.libelleRegistre?champ("rcs_ville",`Ville du ${r.libelleRegistre}`,""):null}
+            {champ("numero_tva",r.libelleNumeroTva,"")}
+            {champ("email","Email de facturation","")}
+            {champ("telephone","Téléphone","")}
+            {champ("iban","IBAN / RIB","")}
+            {champ("date_cloture","Clôture de l'exercice (MM-JJ)","12-31")}
+          </div>
+          <Btn onClick={enregistrerIdentite} disabled={identiteEnCours} style={{fontSize:11}}>{identiteEnCours?"⏳ Enregistrement...":"💾 Enregistrer l'identité légale"}</Btn>
+        </div>;})()}
     </Card>}
 
     {/* FORM AJOUT SOCIÉTÉ */}
@@ -240,9 +333,14 @@ const PageMultiSocietes=({plan,planReel,showToast,UpgradeWall})=>{
       <STitle>+ Nouvelle société</STitle>
       <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:10,marginBottom:10}}>
         <div><label style={{fontSize:11,color:C.muted,display:"block",marginBottom:4}}>Nom *</label><Inp value={newCompany.nom} onChange={e=>setNewCompany(c=>({...c,nom:e.target.value}))} placeholder="Ex: Tymeless CI"/></div>
-        <div><label style={{fontSize:11,color:C.muted,display:"block",marginBottom:4}}>Pays</label><Inp value={newCompany.pays} onChange={e=>setNewCompany(c=>({...c,pays:e.target.value}))} placeholder="France"/></div>
+        <div><label style={{fontSize:11,color:C.muted,display:"block",marginBottom:4}}>Pays</label>
+          <Sel value={PAYS.some(p=>p.code!=="AUTRE"&&p.nom===newCompany.pays)?newCompany.pays:"Autre pays"} onChange={e=>{const p=PAYS.find(x=>x.nom===e.target.value);setNewCompany(c=>({...c,pays:p&&p.code!=="AUTRE"?p.nom:"",devise:p&&p.code!=="AUTRE"?p.devise:c.devise}));}}>
+            {PAYS.map(p=><option key={p.code} value={p.nom}>{p.nom}</option>)}
+          </Sel>
+          {!PAYS.some(p=>p.code!=="AUTRE"&&p.nom===newCompany.pays)&&<Inp value={newCompany.pays} onChange={e=>setNewCompany(c=>({...c,pays:e.target.value}))} placeholder="Nom du pays" style={{marginTop:6}}/>}
+        </div>
         <div><label style={{fontSize:11,color:C.muted,display:"block",marginBottom:4}}>Métier</label><Inp value={newCompany.metier} onChange={e=>setNewCompany(c=>({...c,metier:e.target.value}))} placeholder="Nettoyage"/></div>
-        <div><label style={{fontSize:11,color:C.muted,display:"block",marginBottom:4}}>SIRET</label><Inp value={newCompany.siret} onChange={e=>setNewCompany(c=>({...c,siret:e.target.value}))} placeholder="123 456 789 00012"/></div>
+        <div><label style={{fontSize:11,color:C.muted,display:"block",marginBottom:4}}>{reglesPays(newCompany.pays).libelleImmatriculation}</label><Inp value={newCompany.siret} onChange={e=>setNewCompany(c=>({...c,siret:e.target.value}))} placeholder="123 456 789 00012"/></div>
         <div><label style={{fontSize:11,color:C.muted,display:"block",marginBottom:4}}>Devise</label>
           <Sel value={newCompany.devise} onChange={e=>setNewCompany(c=>({...c,devise:e.target.value}))}>
             {DEVISES.map(d=><option key={d.code} value={d.code}>{d.flag} {d.code}</option>)}
@@ -278,6 +376,14 @@ const PageMultiSocietes=({plan,planReel,showToast,UpgradeWall})=>{
             {DEVISES.map(d=><option key={d.code} value={d.code}>{d.flag} {d.code} (devise de la société source)</option>)}
           </Sel>
         </div>
+        <div><label style={{fontSize:11,color:C.muted,display:"block",marginBottom:4}}>Nature</label>
+          <Sel value={newTransfer.nature} onChange={e=>setNewTransfer(t=>({...t,nature:e.target.value,transfert_origine_id:e.target.value==="remboursement"?t.transfert_origine_id:""}))} disabled={newTransfer.nature==="remboursement"}>
+            <option value="tresorerie">Transfert de trésorerie</option>
+            <option value="compte_courant">Avance en compte courant (à rembourser)</option>
+            {newTransfer.nature==="remboursement"&&<option value="remboursement">{"Remboursement d'une avance"}</option>}
+          </Sel>
+        </div>
+        {newTransfer.nature==="compte_courant"&&<div><label style={{fontSize:11,color:C.muted,display:"block",marginBottom:4}}>Échéance de remboursement</label><Inp type="date" value={newTransfer.echeance} onChange={e=>setNewTransfer(t=>({...t,echeance:e.target.value}))}/></div>}
         <div style={{gridColumn:"1/-1"}}><label style={{fontSize:11,color:C.muted,display:"block",marginBottom:4}}>Libellé</label><Inp value={newTransfer.libelle} onChange={e=>setNewTransfer(t=>({...t,libelle:e.target.value}))} placeholder="Ex: Avance de trésorerie"/></div>
       </div>
       <div style={{display:"flex",gap:8}}>
@@ -296,12 +402,35 @@ const PageMultiSocietes=({plan,planReel,showToast,UpgradeWall})=>{
 
     {/* TABS */}
     <div style={{marginBottom:14,display:"flex",gap:4,background:C.card2,borderRadius:8,padding:4,flexWrap:"wrap"}}>
-      {tabs.map(t=><button key={t.id} onClick={()=>{setOnglet(t.id);if(t.id==="droits"&&membres===null)chargerMembres();}} style={{background:onglet===t.id?C.card:"transparent",color:onglet===t.id?C.gold:C.muted,border:onglet===t.id?`1px solid ${C.border}`:"1px solid transparent",borderRadius:6,padding:"5px 10px",cursor:"pointer",fontSize:11,fontFamily:"inherit",fontWeight:onglet===t.id?600:400,whiteSpace:"nowrap"}}>{t.label}</button>)}
+      {tabs.map(t=><button key={t.id} onClick={()=>{setOnglet(t.id);if(t.id==="droits"&&membres===null)chargerMembres();if(t.id==="comptes")chargerComptesCourants();if(t.id==="echeances")chargerEcheances();}} style={{background:onglet===t.id?C.card:"transparent",color:onglet===t.id?C.gold:C.muted,border:onglet===t.id?`1px solid ${C.border}`:"1px solid transparent",borderRadius:6,padding:"5px 10px",cursor:"pointer",fontSize:11,fontFamily:"inherit",fontWeight:onglet===t.id?600:400,whiteSpace:"nowrap"}}>{t.label}</button>)}
     </div>
 
     {loading&&<div style={{fontSize:11,color:C.muted}}>⏳ Chargement...</div>}
 
     {/* ── VUE CONSOLIDÉE ── */}
+    {!loading&&onglet==="consolidee"&&lea&&lea.analyse?.length>0&&<Card style={{marginBottom:14,borderColor:`${C.purple}55`}}>
+      <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:8}}>
+        <div style={{width:34,height:34,borderRadius:"50%",background:`${C.purple}22`,display:"flex",alignItems:"center",justifyContent:"center",fontSize:18}}>👩‍💼</div>
+        <div><div style={{fontSize:13,fontWeight:700}}>Léa, directrice financière du groupe</div><div style={{fontSize:10,color:C.muted}}>{"Prévision à 30 jours : trésorerie + factures à encaisser − charges fixes − équipe. Rien n'est fait sans votre validation."}</div></div>
+      </div>
+      <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(220px,1fr))",gap:8,marginBottom:lea.propositions?.length?12:0}}>
+        {lea.analyse.map(a=>{const col=a.etat==="tendu"?C.red:a.etat==="a_surveiller"?C.orange:C.green;return <CT key={a.id} style={{borderLeft:`3px solid ${col}`}}>
+          <div style={{fontSize:11,fontWeight:700}}>{a.nom}</div>
+          <div style={{fontSize:15,fontWeight:700,color:col}}>{fmt(a.prevision,a.devise)}</div>
+          <div style={{fontSize:9,color:C.muted}}>{a.etat==="tendu"?"⚠️ Sous le seuil critique dans 30 jours":a.etat==="a_surveiller"?"À surveiller : sous le seuil de confort":"✅ Confortable"}</div>
+        </CT>;})}
+      </div>
+      {lea.propositions?.length>0?<div>
+        <div style={{fontSize:12,fontWeight:700,marginBottom:6}}>{"Mes propositions"}</div>
+        {lea.propositions.map(p=>{const cle=`${p.from_company_id}-${p.to_company_id}`;return <div key={cle} style={{display:"flex",alignItems:"center",gap:10,padding:"10px 12px",marginBottom:6,background:`${C.purple}0d`,border:`1px solid ${C.purple}33`,borderRadius:8}}>
+          <div style={{flex:1,fontSize:11,lineHeight:1.6}}>
+            <div style={{fontWeight:700,fontSize:12}}>{`Avance de ${fmt(p.montant,p.devise)} de ${p.de} vers ${p.vers}`}{p.devise!==p.devise_recue?` (≈ ${fmt(p.montant_recu,p.devise_recue)} reçus)`:""}</div>
+            <div style={{color:C.muted}}>{`${p.raison} En compte courant, à rembourser avant le ${new Date(p.echeance).toLocaleDateString("fr")}.`}</div>
+          </div>
+          <Btn onClick={()=>validerPropositionLea(p)} style={{fontSize:11,opacity:leaEnCours===cle?0.6:1}}>{leaEnCours===cle?"⏳":"✅ Valider"}</Btn>
+        </div>;})}
+      </div>:lea.analyse.some(a=>a.etat==="tendu")?<div style={{fontSize:11,color:C.orange}}>{"Une société sera tendue, mais aucune autre n'a assez de marge pour l'aider sans passer elle-même sous son seuil de confort."}</div>:<div style={{fontSize:11,color:C.green}}>{"Aucune avance nécessaire : toutes les sociétés restent au-dessus du seuil critique sur 30 jours."}</div>}
+    </Card>}
     {!loading&&onglet==="consolidee"&&<div>
       {consolidee.length===0?<Card style={{textAlign:"center",padding:30}}>
         <div style={{fontSize:32,marginBottom:8}}>🏢</div>
@@ -393,7 +522,7 @@ const PageMultiSocietes=({plan,planReel,showToast,UpgradeWall})=>{
         <STitle>🧾 Facturer une société du groupe</STitle>
         <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginBottom:10}}>
           <div><label style={{fontSize:11,color:C.muted,display:"block",marginBottom:4}}>Société qui facture *</label>
-            <Sel value={newFacture.emettrice_id} onChange={(e:{target:{value:string}})=>setNewFacture(t=>({...t,emettrice_id:e.target.value}))}>
+            <Sel value={newFacture.emettrice_id} onChange={(e:{target:{value:string}})=>{const v=e.target.value;setNewFacture(t=>({...t,emettrice_id:v,taux_tva:String(reglesPays(companies.find(c=>c.id===v)?.pays).tauxDefaut)}));}}>
               <option value="">Sélectionner...</option>
               {companies.filter(c=>c.statut!=="archivée").map(c=><option key={c.id} value={c.id}>{c.nom} ({c.devise||"EUR"})</option>)}
             </Sel>
@@ -407,7 +536,7 @@ const PageMultiSocietes=({plan,planReel,showToast,UpgradeWall})=>{
           <div><label style={{fontSize:11,color:C.muted,display:"block",marginBottom:4}}>{`Montant HT * (${companies.find(c=>c.id===newFacture.emettrice_id)?.devise||"EUR"}, devise de la société qui facture)`}</label><Inp type="number" value={newFacture.montant_ht} onChange={(e:{target:{value:string}})=>setNewFacture(t=>({...t,montant_ht:e.target.value}))} placeholder="0"/></div>
           <div><label style={{fontSize:11,color:C.muted,display:"block",marginBottom:4}}>TVA</label>
             <Sel value={newFacture.taux_tva} onChange={(e:{target:{value:string}})=>setNewFacture(t=>({...t,taux_tva:e.target.value}))}>
-              {["20","10","5.5","2.1","0"].map(v=><option key={v} value={v}>{v} %</option>)}
+              {reglesPays(companies.find(c=>c.id===newFacture.emettrice_id)?.pays).tauxTva.map(t=><option key={t.taux} value={String(t.taux)}>{t.taux} % — {t.libelle}</option>)}
             </Sel>
           </div>
           <div style={{gridColumn:"1/-1"}}><label style={{fontSize:11,color:C.muted,display:"block",marginBottom:4}}>Objet *</label><Inp value={newFacture.description} onChange={(e:{target:{value:string}})=>setNewFacture(t=>({...t,description:e.target.value}))} placeholder="Ex: Refacturation des loyers de mars"/></div>
@@ -543,6 +672,62 @@ const PageMultiSocietes=({plan,planReel,showToast,UpgradeWall})=>{
         </Card>;
       })}</div>}
     </div>}
+    {/* ── ORGANIGRAMME ── */}
+    {!loading&&onglet==="organigramme"&&<Card>
+      <STitle>🏛️ Organigramme du groupe</STitle>
+      <div style={{fontSize:11,color:C.muted,marginBottom:12}}>{"Qui détient qui. Pour rattacher une société à sa mère : « Mes sociétés » → la société → « Société mère » et « Part détenue », puis Enregistrer."}</div>
+      {(()=>{const ids=new Set(companies.map(c=>c.id));
+        const enfants=(pid)=>companies.filter(c=>(c.parent_id&&ids.has(c.parent_id)?c.parent_id:null)===pid);
+        const noeud=(c,niveau,vus)=>vus.has(c.id)?null:<div key={c.id}>
+          <div style={{display:"flex",alignItems:"center",gap:8,padding:"8px 10px",marginLeft:niveau*28,marginBottom:6,background:C.card2,border:`1px solid ${(c.couleur||C.gold)}55`,borderLeft:`4px solid ${c.couleur||C.gold}`,borderRadius:8}}>
+            {niveau>0&&<span style={{color:C.muted}}>└</span>}
+            <div style={{flex:1}}><div style={{fontSize:13,fontWeight:700}}>{c.nom}{c.statut==="archivée"?" 📦":""}</div><div style={{fontSize:10,color:C.muted}}>{[c.pays,c.devise,c.metier].filter(Boolean).join(" · ")}</div></div>
+            {niveau>0&&<Pill color={C.blue}>{c.pourcentage_detenu?`${Number(c.pourcentage_detenu)} % détenu`:"part non renseignée"}</Pill>}
+          </div>
+          {enfants(c.id).map(e=>noeud(e,niveau+1,new Set([...vus,c.id])))}
+        </div>;
+        const racines=enfants(null);
+        return racines.length?racines.map(c=>noeud(c,0,new Set())):<div style={{fontSize:12,color:C.muted}}>Aucune société.</div>;})()}
+    </Card>}
+
+    {/* ── COMPTES COURANTS ── */}
+    {!loading&&onglet==="comptes"&&<Card>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:8}}>
+        <STitle>💱 Comptes courants entre sociétés</STitle>
+        <Btn onClick={()=>{setNewTransfer(t=>({...t,nature:"compte_courant",transfert_origine_id:""}));setShowTransferForm(true);window.scrollTo({top:0,behavior:"smooth"});}} style={{fontSize:11}}>+ Nouvelle avance</Btn>
+      </div>
+      <div style={{fontSize:11,color:C.muted,marginBottom:12}}>{"Une avance en compte courant est de l'argent prêté par une société du groupe à une autre, à rembourser. Le remboursement passe par le Wallet des deux sociétés."}</div>
+      {comptesCourants===null?<div style={{fontSize:11,color:C.muted}}>⏳ Chargement...</div>:comptesCourants.length===0?<div style={{fontSize:12,color:C.muted}}>Aucune avance en compte courant pour l&apos;instant.</div>:
+      <div style={{overflowX:"auto"}}><table style={{width:"100%",borderCollapse:"collapse"}}>
+        <thead><tr><TH>Date</TH><TH>Prêteuse → emprunteuse</TH><TH>Montant</TH><TH>Remboursé</TH><TH>Reste dû</TH><TH>Échéance</TH><TH></TH></tr></thead>
+        <tbody>{comptesCourants.map(a=><tr key={a.id}>
+          <Td>{new Date(a.created_at).toLocaleDateString("fr")}</Td>
+          <Td style={{fontWeight:600}}>{a.preteur} → {a.emprunteur}</Td>
+          <Td>{fmt(Number(a.montant),a.devise)}</Td>
+          <Td style={{color:C.green}}>{fmt(a.rembourse,a.devise)}</Td>
+          <Td style={{fontWeight:700,color:a.reste>0?C.orange:C.green}}>{a.rembourse_le?"Soldée":fmt(a.reste,a.devise)}</Td>
+          <Td style={{color:a.en_retard?C.red:C.muted}}>{a.echeance?new Date(a.echeance).toLocaleDateString("fr"):"—"}{a.en_retard?" ⚠️":""}</Td>
+          <Td>{!a.rembourse_le&&a.reste>0&&<BtnGhost onClick={()=>preparerRemboursement(a)} style={{fontSize:10}}>↩️ Rembourser</BtnGhost>}</Td>
+        </tr>)}</tbody>
+      </table></div>}
+    </Card>}
+
+    {/* ── ÉCHÉANCES JURIDIQUES ── */}
+    {!loading&&onglet==="echeances"&&<Card>
+      <STitle>📅 Échéances juridiques</STitle>
+      <div style={{fontSize:11,color:C.muted,marginBottom:12}}>{"Calculées depuis la date de clôture de chaque société (modifiable dans « Mes sociétés » → la société → Identité légale). Délais légaux usuels : votre comptable reste la référence."}</div>
+      {echeances===null?<div style={{fontSize:11,color:C.muted}}>⏳ Chargement...</div>:echeances.map(soc=><div key={soc.id} style={{marginBottom:14}}>
+        <div style={{fontSize:13,fontWeight:700,marginBottom:6}}>🏢 {soc.nom} <span style={{fontSize:10,color:C.muted,fontWeight:400}}>· {soc.pays||"France"} · clôture au {soc.date_cloture.split("-").reverse().join("/")}</span></div>
+        {soc.echeances.map(e=>{const[lib,col]=STATUT_ECH[e.statut]||["",""];const enCours=echEnCours===`${soc.id}-${e.type}`;return <div key={e.type} style={{display:"flex",alignItems:"center",gap:10,padding:"8px 10px",marginBottom:6,background:C.card2,borderRadius:8,borderLeft:`3px solid ${C[col]||C.muted}`}}>
+          <div style={{flex:1}}>
+            <div style={{fontSize:12,fontWeight:600}}>{e.libelle} — exercice {e.exercice}</div>
+            <div style={{fontSize:10,color:C.muted}}>{`Au plus tard le ${new Date(e.limite).toLocaleDateString("fr")} (${e.base})`}{e.fait_le?` · fait le ${new Date(e.fait_le).toLocaleDateString("fr")}`:e.jours>=0?` · dans ${e.jours} jour${e.jours>1?"s":""}`:` · dépassée de ${-e.jours} jour${e.jours<-1?"s":""}`}{e.aConfirmer?" · délai à confirmer avec votre comptable":""}</div>
+          </div>
+          <Pill color={C[col]||C.muted}>{lib}</Pill>
+          <BtnGhost onClick={()=>marquerEcheance(soc.id,e,!e.fait_le)} style={{fontSize:10,opacity:enCours?0.6:1}}>{enCours?"⏳":e.fait_le?"↩️ Annuler":"✅ Marquer fait"}</BtnGhost>
+        </div>;})}
+      </div>)}
+    </Card>}
   </div>;
 };
 
