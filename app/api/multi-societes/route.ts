@@ -6,6 +6,8 @@ import { tauxDuJour, convertir } from '../../lib/tauxChange';
 import { createClient } from '@supabase/supabase-js';
 import { getTenantIdFromRequest, verifierAccesModule } from '../../lib/supabaseServer';
 import { quotaSocietes, PLAN_LABELS } from '../../lib/plans';
+import { estAutoriseGererEquipe } from '../../lib/permissions';
+import { montantValide } from '../../lib/walletValidation';
 
 // Service role : le tenant_id est verifie et impose dans chaque requete de
 // ce fichier -- la cle anonyme ne marchait pas ici car ce client n'attache
@@ -36,6 +38,15 @@ async function limiteAtteinte(tenantId: string, plan: string): Promise<string | 
   const actives = (data || []).filter((c: { statut: string | null }) => c.statut !== 'archivée').length;
   if (actives < max) return null;
   return `Votre forfait ${PLAN_LABELS[plan] || plan} permet ${max} société${max > 1 ? 's' : ''} active${max > 1 ? 's' : ''}. Archivez-en une ou passez au forfait supérieur.`;
+}
+
+// Factures entre societes du groupe : serie a part FI-AAAA-NNNN (numero suivant de l'annee, unique par tenant)
+async function numeroIntragroupe(tenantId: string): Promise<string> {
+  const annee = new Date().getFullYear();
+  const { data } = await sb.from('factures').select('numero').eq('tenant_id', tenantId).like('numero', `FI-${annee}-%`);
+  let max = 0;
+  for (const r of (data || []) as { numero: string }[]) { const n = parseInt(String(r.numero).split('-')[2] || '0', 10); if (n > max) max = n; }
+  return `FI-${annee}-${String(max + 1).padStart(4, '0')}`;
 }
 
 // GET — liste des sociétés + données consolidées
@@ -81,7 +92,16 @@ export async function GET(req: NextRequest) {
       const charges = chargesFixesMensuelles(chargesRes.data || []);
       // ── Comparaison entre societes ──
       const equipe = (equipeRes.data || []).reduce((a: number, m: { salaire?: number | null; salaire_brut?: number | null }) => a + coutEmployeurMembre(m), 0);
-      const marge = ca - 12 * (charges + equipe); // sur 12 mois : CA - charges fixes - cout employeur
+      // Factures intragroupe reglees sur 12 mois : CA propre de la societe qui facture, achat de celle qui paie.
+      // Elles s'annulent au niveau du groupe (jamais dans le CA consolide).
+      let caIntragroupe = 0; let achatsIntragroupe = 0;
+      for (const t of (walletRes.data || []) as { type?: string; statut?: string; ref?: string | null; created_at?: string; montant?: number | string }[]) {
+        if (t.statut !== 'confirmé' || !String(t.ref || '').startsWith('FI-') || !t.created_at || new Date(t.created_at) < il_y_a_12_mois) continue;
+        if (t.type === 'transfert_entrant') caIntragroupe += Number(t.montant || 0);
+        if (t.type === 'transfert_sortant') achatsIntragroupe += Number(t.montant || 0);
+      }
+      const caSociete = ca + caIntragroupe;
+      const marge = caSociete - 12 * (charges + equipe) - achatsIntragroupe; // sur 12 mois : CA - charges fixes - cout employeur - achats au groupe
       const factures = (facturesRes.data || []) as { numero?: string | null; statut?: string | null; montant_ttc?: number | null; date_emission?: string | null; date_echeance?: string | null; type_document?: string | null }[];
       // Delai de paiement reel : date d'encaissement dans le Wallet (ref = numero de facture) - date de la facture
       const encaissements = new Map<string, number>();
@@ -102,7 +122,7 @@ export async function GET(req: NextRequest) {
         ...c,
         equipe_local: r2(equipe),
         marge_local: r2(marge),
-        taux_marge: ca > 0 ? Math.round((marge / ca) * 1000) / 10 : null,
+        taux_marge: caSociete > 0 ? Math.round((marge / caSociete) * 1000) / 10 : null,
         delai_paiement_jours: delaiPaiement,
         nb_factures_payees_mesurees: delais.length,
         retards_nb: enRetard.length,
@@ -110,10 +130,14 @@ export async function GET(req: NextRequest) {
         equipe: convertir(equipe, devise, deviseConsolidee, taux),
         marge: convertir(marge, devise, deviseConsolidee, taux),
         retards_montant: convertir(retardsMontant, devise, deviseConsolidee, taux),
-        ca_local: Math.round(ca * 100) / 100,
+        ca_local: Math.round(caSociete * 100) / 100,
+        ca_intragroupe_local: r2(caIntragroupe),
+        achats_intragroupe_local: r2(achatsIntragroupe),
+        ca_intragroupe: convertir(caIntragroupe, devise, deviseConsolidee, taux),
+        achats_intragroupe: convertir(achatsIntragroupe, devise, deviseConsolidee, taux),
         charges_local: Math.round(charges * 100) / 100,
         solde_local: Math.round(solde * 100) / 100,
-        ca: convertir(ca, devise, deviseConsolidee, taux),
+        ca: convertir(caSociete, devise, deviseConsolidee, taux),
         charges: convertir(charges, devise, deviseConsolidee, taux),
         solde: convertir(solde, devise, deviseConsolidee, taux),
         devise_consolidee: deviseConsolidee,
@@ -121,7 +145,9 @@ export async function GET(req: NextRequest) {
     }));
 
     const totaux = {
-      ca: Math.round(consolidee.reduce((a, c) => a + c.ca, 0) * 100) / 100,
+      // CA du groupe = ventes a l'exterieur seulement (les factures entre societes du groupe s'annulent)
+      ca: Math.round(consolidee.reduce((a, c) => a + c.ca - c.ca_intragroupe, 0) * 100) / 100,
+      ca_intragroupe: Math.round(consolidee.reduce((a, c) => a + c.ca_intragroupe, 0) * 100) / 100,
       charges: Math.round(consolidee.reduce((a, c) => a + c.charges, 0) * 100) / 100,
       solde: Math.round(consolidee.reduce((a, c) => a + c.solde, 0) * 100) / 100,
       devise: deviseConsolidee,
@@ -148,6 +174,19 @@ export async function GET(req: NextRequest) {
       .or(`from_company_id.in.(${liste}),to_company_id.in.(${liste})`)
       .order('created_at', { ascending: false }).limit(50);
     return NextResponse.json({ transfers: data || [] });
+  }
+
+  if (action === 'intragroupe') {
+    const { data: factures } = await sb.from('factures').select('id,numero,client_nom,description,montant_ht,montant_ttc,statut,date_emission,created_at,company_id')
+      .eq('tenant_id', tenantId).like('numero', 'FI-%').order('created_at', { ascending: false }).limit(100);
+    const numeros = ((factures || []) as { numero: string }[]).map(f => f.numero);
+    const { data: dettes } = numeros.length ? await sb.from('wallet_transactions').select('ref,company_id,montant,devise,statut')
+      .eq('tenant_id', tenantId).eq('type', 'transfert_sortant').in('ref', numeros) : { data: [] };
+    const parRef = new Map(((dettes || []) as { ref: string; company_id: string; montant: number; devise: string; statut: string }[]).map(d => [d.ref, d]));
+    return NextResponse.json({ factures: ((factures || []) as { numero: string; company_id: string | null }[]).map(f => {
+      const d = parRef.get(f.numero);
+      return { ...f, emettrice_id: f.company_id, payeuse_id: d?.company_id || null, montant_payeuse: d ? Number(d.montant) : null, devise_payeuse: d?.devise || null };
+    }) });
   }
 
   if (action === 'access' && companyId) {
@@ -255,6 +294,109 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: errTx.message }, { status: 500 });
     }
     return NextResponse.json({ success: true, transfert, montant_recu: montantCible, devise_recue: deviseCible });
+  }
+
+  // ── FACTURE INTRAGROUPE : une societe du groupe facture une autre ──
+  if (action === 'facture_intragroupe' || action === 'payer_intragroupe') {
+    if (!(await estAutoriseGererEquipe(req, tenantId))) return NextResponse.json({ error: 'reserve_au_proprietaire_ou_admin' }, { status: 403 });
+  }
+
+  if (action === 'facture_intragroupe') {
+    const { emettrice_id, payeuse_id } = body;
+    if (!UUID_RE.test(String(emettrice_id)) || !UUID_RE.test(String(payeuse_id))) return NextResponse.json({ error: 'Sociétés invalides' }, { status: 400 });
+    if (emettrice_id === payeuse_id) return NextResponse.json({ error: 'Une société ne peut pas se facturer elle-même' }, { status: 400 });
+    const montantHT = montantValide(body.montant_ht);
+    if (montantHT === null) return NextResponse.json({ error: 'Montant HT invalide' }, { status: 400 });
+    const tauxTVA = Number(body.taux_tva ?? 20);
+    if (!Number.isFinite(tauxTVA) || tauxTVA < 0 || tauxTVA > 100) return NextResponse.json({ error: 'Taux de TVA invalide' }, { status: 400 });
+    const description = typeof body.description === 'string' ? body.description.trim().slice(0, 500) : '';
+    if (!description) return NextResponse.json({ error: "Objet de la facture requis (ex. : refacturation des loyers)" }, { status: 400 });
+    const { data: deux } = await sb.from('companies').select('id,nom,devise,statut,siret').eq('tenant_id', tenantId).in('id', [emettrice_id, payeuse_id]);
+    const emettrice = ((deux || []) as Societe[]).find(c => c.id === emettrice_id);
+    const payeuse = ((deux || []) as Societe[]).find(c => c.id === payeuse_id);
+    if (!emettrice || !payeuse) return NextResponse.json({ error: 'Societe introuvable' }, { status: 404 });
+    if (emettrice.statut === 'archivée' || payeuse.statut === 'archivée') return NextResponse.json({ error: 'Société archivée' }, { status: 400 });
+    const montantTVA = Math.round(montantHT * tauxTVA) / 100;
+    const montantTTC = Math.round((montantHT + montantTVA) * 100) / 100;
+    const deviseE = emettrice.devise || 'EUR';
+    const deviseP = payeuse.devise || 'EUR';
+    // En-tete de la facture : l'entreprise du compte, au nom et au SIRET de la societe qui facture
+    const { data: t } = await sb.from('tenants').select('societe,logo_url,adresse,ville,code_postal,pays,telephone_entreprise,email,site_web,couleur_primaire,tva_intracommunautaire,forme_juridique,capital_social,rcs_ville').eq('id', tenantId).maybeSingle();
+    const siretE = typeof emettrice.siret === 'string' && emettrice.siret ? emettrice.siret : null;
+    const snapshot = { ...(t || {}), societe: emettrice.nom, siret: siretE, siren: siretE ? siretE.replace(/\s/g, '').slice(0, 9) : null };
+    const siretP = typeof payeuse.siret === 'string' && payeuse.siret ? payeuse.siret.replace(/\s/g, '') : null;
+    const echeance = new Date(); echeance.setDate(echeance.getDate() + 30);
+    const ligne: Record<string, unknown> = {
+      numero: await numeroIntragroupe(tenantId), tenant_id: tenantId, type_document: 'facture', tenant_snapshot: snapshot,
+      client_nom: payeuse.nom, siren: siretP ? siretP.slice(0, 9) : null, type_client: 'intragroupe', description,
+      montant_ht: montantHT, taux_tva: tauxTVA, montant_tva: montantTVA, montant_ttc: montantTTC,
+      statut: 'émise', statut_dgfip: 'non_applicable', date_echeance: echeance.toISOString().split('T')[0], company_id: emettrice_id,
+    };
+    let facture: { id: string; numero: string } | null = null; let errF: { code?: string; message: string } | null = null;
+    for (let essai = 0; essai < 3; essai++) {
+      ({ data: facture, error: errF } = await sb.from('factures').insert(ligne).select('id,numero').single());
+      if (!errF || errF.code !== '23505') break;
+      ligne.numero = await numeroIntragroupe(tenantId);
+    }
+    if (errF || !facture) return NextResponse.json({ error: errF?.message || 'Facture non créée' }, { status: 500 });
+    // Cote societe qui paie : la somme a payer, visible dans son Wallet (pas encore deduite du solde)
+    const { taux } = await tauxDuJour();
+    const montantP = deviseE === deviseP ? montantTTC : convertir(montantTTC, deviseE, deviseP, taux);
+    const { error: errD } = await sb.from('wallet_transactions').insert({
+      type: 'transfert_sortant', libelle: `Facture ${facture.numero} de ${emettrice.nom} (groupe) — ${description.slice(0, 120)}`,
+      montant: montantP, devise: deviseP, methode: 'interne', statut: 'en_attente', ref: facture.numero,
+      destinataire_nom: emettrice.nom, tenant_id: tenantId, company_id: payeuse_id,
+    });
+    if (errD) {
+      // Sans la dette chez la societe payeuse, la facture n'aurait pas de contrepartie : on la retire
+      await sb.from('factures').delete().eq('id', facture.id).eq('tenant_id', tenantId);
+      return NextResponse.json({ error: errD.message }, { status: 500 });
+    }
+    // La societe qui facture devient un fournisseur de celle qui paie (si elle ne l'est pas deja)
+    try {
+      const { data: dejaF } = await sb.from('fournisseurs').select('id').eq('tenant_id', tenantId).eq('nom', emettrice.nom).or(`company_id.eq.${payeuse_id},company_id.is.null`).limit(1).maybeSingle();
+      if (!dejaF) await sb.from('fournisseurs').insert({ tenant_id: tenantId, nom: emettrice.nom, categorie: 'Société du groupe', company_id: payeuse_id });
+    } catch { /* non bloquant */ }
+    return NextResponse.json({ success: true, facture, montant_payeuse: montantP, devise_payeuse: deviseP });
+  }
+
+  if (action === 'payer_intragroupe') {
+    const { facture_id } = body;
+    if (!UUID_RE.test(String(facture_id))) return NextResponse.json({ error: 'Facture invalide' }, { status: 400 });
+    const { data: f } = await sb.from('factures').select('id,numero,statut,montant_ttc,company_id,client_nom').eq('id', facture_id).eq('tenant_id', tenantId).maybeSingle();
+    if (!f || !String(f.numero).startsWith('FI-')) return NextResponse.json({ error: 'Facture intragroupe introuvable' }, { status: 404 });
+    if (f.statut === 'payée') return NextResponse.json({ error: 'Facture déjà réglée' }, { status: 409 });
+    if (f.statut === 'annulée') return NextResponse.json({ error: 'Facture annulée par un avoir' }, { status: 409 });
+    const { data: dette } = await sb.from('wallet_transactions').select('id,company_id').eq('tenant_id', tenantId).eq('ref', f.numero).eq('type', 'transfert_sortant').eq('statut', 'en_attente').maybeSingle();
+    if (!dette) return NextResponse.json({ error: 'Rien à payer pour cette facture' }, { status: 409 });
+    const { data: deux } = await sb.from('companies').select('id,nom,devise,statut').eq('tenant_id', tenantId).in('id', [f.company_id, dette.company_id]);
+    const emettrice = ((deux || []) as Societe[]).find(c => c.id === f.company_id);
+    const payeuse = ((deux || []) as Societe[]).find(c => c.id === dette.company_id);
+    if (!emettrice || !payeuse) return NextResponse.json({ error: 'Societe introuvable' }, { status: 404 });
+    const deviseE = emettrice.devise || 'EUR';
+    const deviseP = payeuse.devise || 'EUR';
+    const montantE = Number(f.montant_ttc);
+    const { taux } = await tauxDuJour();
+    const montantP = deviseE === deviseP ? montantE : convertir(montantE, deviseE, deviseP, taux); // taux du jour du paiement
+    const disponible = await calculerSolde(sb, tenantId, payeuse.id);
+    if (montantP > disponible) return NextResponse.json({ error: `Solde insuffisant chez ${payeuse.nom} : ${disponible.toFixed(2)} ${deviseP} disponibles pour ${montantP.toFixed(2)} ${deviseP}` }, { status: 400 });
+    // Le passage en_attente -> confirme ne reussit qu'une fois : deux clics ne paient jamais deux fois
+    const { data: prise } = await sb.from('wallet_transactions').update({ statut: 'confirmé', montant: montantP, devise: deviseP, libelle: `Paiement facture ${f.numero} à ${emettrice.nom} (groupe)`, created_at: new Date().toISOString() })
+      .eq('id', dette.id).eq('statut', 'en_attente').select('id');
+    if (!prise || prise.length === 0) return NextResponse.json({ error: 'Facture déjà en cours de règlement' }, { status: 409 });
+    const { error: errE } = await sb.from('wallet_transactions').insert({
+      type: 'transfert_entrant', libelle: `Facture ${f.numero} réglée par ${payeuse.nom} (groupe)`, montant: montantE, devise: deviseE,
+      methode: 'interne', statut: 'confirmé', ref: f.numero, destinataire_nom: emettrice.nom, tenant_id: tenantId, company_id: emettrice.id,
+    });
+    if (errE) {
+      await sb.from('wallet_transactions').update({ statut: 'en_attente' }).eq('id', dette.id);
+      return NextResponse.json({ error: errE.message }, { status: 500 });
+    }
+    await sb.from('factures').update({ statut: 'payée' }).eq('id', f.id).eq('tenant_id', tenantId);
+    try {
+      await sb.from('intercompany_transfers').insert({ from_company_id: payeuse.id, to_company_id: emettrice.id, montant: montantP, devise: deviseP, libelle: `Paiement facture ${f.numero}`, statut: 'effectué' });
+    } catch { /* historique seulement */ }
+    return NextResponse.json({ success: true, montant_paye: montantP, devise_payee: deviseP });
   }
 
   if (action === 'set_access') {

@@ -21,16 +21,22 @@ const PageMultiSocietes=({plan,planReel,showToast,UpgradeWall})=>{
   const[quota,setQuota]=useState(null);
   const[transfertEnCours,setTransfertEnCours]=useState(false);
   const[critere,setCritere]=useState("marge");
+  const[intragroupe,setIntragroupe]=useState([]);
+  const[showFactureForm,setShowFactureForm]=useState(false);
+  const[newFacture,setNewFacture]=useState({emettrice_id:"",payeuse_id:"",montant_ht:"",taux_tva:"20",description:""});
+  const[factureEnCours,setFactureEnCours]=useState("");
 
   const load=async()=>{
     setLoading(true);
     try{
-      const [listRes,consolRes,transfersRes]=await Promise.all([
+      const [listRes,consolRes,transfersRes,intraRes]=await Promise.all([
         fetch('/api/multi-societes?action=list'),
         fetch(`/api/multi-societes?action=consolidee&devise=${devise}`),
         fetch('/api/multi-societes?action=transfers'),
+        fetch('/api/multi-societes?action=intragroupe'),
       ]);
-      const [list,consol,trans]=await Promise.all([listRes.json(),consolRes.json(),transfersRes.json()]);
+      const [list,consol,trans,intra]=await Promise.all([listRes.json(),consolRes.json(),transfersRes.json(),intraRes.json()]);
+      setIntragroupe(intra.factures||[]);
       setCompanies(list.companies||[]);
       setQuota(list.quota===undefined?null:list.quota);
       setConsolidee(consol.consolidee||[]);
@@ -108,10 +114,39 @@ const PageMultiSocietes=({plan,planReel,showToast,UpgradeWall})=>{
     setTransfertEnCours(false);
   };
 
+  const creerFactureIntragroupe=async()=>{
+    const f=newFacture;
+    if(!f.emettrice_id||!f.payeuse_id||!f.montant_ht||!f.description.trim())return showToast("⚠️ Remplis tous les champs");
+    if(f.emettrice_id===f.payeuse_id)return showToast("⚠️ Une société ne peut pas se facturer elle-même");
+    if(factureEnCours)return;
+    setFactureEnCours("creation");
+    try{
+      const res=await fetch('/api/multi-societes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'facture_intragroupe',...f})});
+      const d=await res.json();
+      if(d.success){showToast(`✅ Facture ${d.facture.numero} créée — ${fmt(Number(d.montant_payeuse),d.devise_payeuse)} à payer`);setShowFactureForm(false);setNewFacture({emettrice_id:"",payeuse_id:"",montant_ht:"",taux_tva:"20",description:""});load();}
+      else showToast("❌ "+(d.error||"Erreur"));
+    }catch{showToast("❌ Erreur");}
+    setFactureEnCours("");
+  };
+
+  const payerFactureIntragroupe=async(f)=>{
+    if(factureEnCours)return;
+    const payeuse=companies.find(c=>c.id===f.payeuse_id);
+    if(!confirm(`Régler la facture ${f.numero} ?\n\nL'argent sort du Wallet de ${payeuse?.nom||"la société payeuse"} et entre dans celui de ${companies.find(c=>c.id===f.emettrice_id)?.nom||"la société émettrice"}.`))return;
+    setFactureEnCours(f.id);
+    try{
+      const res=await fetch('/api/multi-societes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'payer_intragroupe',facture_id:f.id})});
+      const d=await res.json();
+      if(d.success){showToast(`✅ Facture ${f.numero} réglée — ${fmt(Number(d.montant_paye),d.devise_payee)} payés`);load();}
+      else showToast("❌ "+(d.error||"Erreur"));
+    }catch{showToast("❌ Erreur");}
+    setFactureEnCours("");
+  };
+
   const tabs=[
     {id:"consolidee",label:"📊 Vue consolidée"},
     {id:"societes",label:"🏢 Mes sociétés"},
-    {id:"intercompany",label:"🔄 Transferts inter-sociétés"},
+    {id:"intercompany",label:"🔄 Transferts & factures groupe"},
     {id:"comparaison",label:"🏆 Comparaison"},
     {id:"alertes",label:"🔔 Alertes croisées"},
   ];
@@ -221,7 +256,7 @@ const PageMultiSocietes=({plan,planReel,showToast,UpgradeWall})=>{
     {/* KPIs CONSOLIDÉS */}
     {totaux&&<div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:10,marginBottom:14}}>
       <CT><div style={{fontSize:9,color:C.muted,marginBottom:4}}>SOCIÉTÉS</div><div style={{fontSize:24,fontWeight:700,color:C.gold}}>{companies.length}</div></CT>
-      <CT><div style={{fontSize:9,color:C.muted,marginBottom:4}}>CA CONSOLIDÉ (12 DERNIERS MOIS)</div><div style={{fontSize:18,fontWeight:700,color:C.green}}>{fmt(totaux.ca,devise)}</div></CT>
+      <CT><div style={{fontSize:9,color:C.muted,marginBottom:4}}>CA CONSOLIDÉ (12 DERNIERS MOIS)</div><div style={{fontSize:18,fontWeight:700,color:C.green}}>{fmt(totaux.ca,devise)}</div>{totaux.ca_intragroupe>0&&<div style={{fontSize:9,color:C.muted,marginTop:2}}>{`hors ${fmt(totaux.ca_intragroupe,devise)} facturés entre sociétés du groupe`}</div>}</CT>
       <CT><div style={{fontSize:9,color:C.muted,marginBottom:4}}>CHARGES FIXES / MOIS</div><div style={{fontSize:18,fontWeight:700,color:C.red}}>{fmt(totaux.charges,devise)}</div></CT>
       <CT style={{borderColor:`${totaux.solde>0?C.green:C.red}44`}}><div style={{fontSize:9,color:C.muted,marginBottom:4}}>TRÉSORERIE CONSOLIDÉE (WALLET)</div><div style={{fontSize:18,fontWeight:700,color:totaux.solde>0?C.green:C.red}}>{fmt(totaux.solde,devise)}</div></CT>
     </div>}
@@ -316,9 +351,63 @@ const PageMultiSocietes=({plan,planReel,showToast,UpgradeWall})=>{
       <div style={{background:`${C.blue}11`,border:`1px solid ${C.blue}33`,borderRadius:10,padding:12,marginBottom:14,fontSize:11,color:C.text}}>
         {"🔄 Un transfert sort réellement du Wallet de la société source et entre dans celui de la société destination (converti au taux du jour si les devises diffèrent). Il ne compte ni comme chiffre d'affaires ni comme dépense : c'est un mouvement de trésorerie interne au groupe. Impossible de transférer plus que le solde disponible."}
       </div>
-      <div style={{display:"flex",justifyContent:"flex-end",marginBottom:10}}>
+      <div style={{display:"flex",justifyContent:"flex-end",gap:8,marginBottom:10}}>
+        <Btn onClick={()=>setShowFactureForm(true)} style={{background:C.purple,fontSize:11}}>🧾 Facturer une société du groupe</Btn>
         <Btn onClick={()=>setShowTransferForm(true)} style={{background:C.blue,fontSize:11}}>+ Nouveau transfert</Btn>
       </div>
+
+      {showFactureForm&&<Card style={{marginBottom:14,borderColor:`${C.purple}44`}}>
+        <STitle>🧾 Facturer une société du groupe</STitle>
+        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginBottom:10}}>
+          <div><label style={{fontSize:11,color:C.muted,display:"block",marginBottom:4}}>Société qui facture *</label>
+            <Sel value={newFacture.emettrice_id} onChange={(e:{target:{value:string}})=>setNewFacture(t=>({...t,emettrice_id:e.target.value}))}>
+              <option value="">Sélectionner...</option>
+              {companies.filter(c=>c.statut!=="archivée").map(c=><option key={c.id} value={c.id}>{c.nom} ({c.devise||"EUR"})</option>)}
+            </Sel>
+          </div>
+          <div><label style={{fontSize:11,color:C.muted,display:"block",marginBottom:4}}>Société qui paie *</label>
+            <Sel value={newFacture.payeuse_id} onChange={(e:{target:{value:string}})=>setNewFacture(t=>({...t,payeuse_id:e.target.value}))}>
+              <option value="">Sélectionner...</option>
+              {companies.filter(c=>c.statut!=="archivée"&&c.id!==newFacture.emettrice_id).map(c=><option key={c.id} value={c.id}>{c.nom} ({c.devise||"EUR"})</option>)}
+            </Sel>
+          </div>
+          <div><label style={{fontSize:11,color:C.muted,display:"block",marginBottom:4}}>{`Montant HT * (${companies.find(c=>c.id===newFacture.emettrice_id)?.devise||"EUR"}, devise de la société qui facture)`}</label><Inp type="number" value={newFacture.montant_ht} onChange={(e:{target:{value:string}})=>setNewFacture(t=>({...t,montant_ht:e.target.value}))} placeholder="0"/></div>
+          <div><label style={{fontSize:11,color:C.muted,display:"block",marginBottom:4}}>TVA</label>
+            <Sel value={newFacture.taux_tva} onChange={(e:{target:{value:string}})=>setNewFacture(t=>({...t,taux_tva:e.target.value}))}>
+              {["20","10","5.5","2.1","0"].map(v=><option key={v} value={v}>{v} %</option>)}
+            </Sel>
+          </div>
+          <div style={{gridColumn:"1/-1"}}><label style={{fontSize:11,color:C.muted,display:"block",marginBottom:4}}>Objet *</label><Inp value={newFacture.description} onChange={(e:{target:{value:string}})=>setNewFacture(t=>({...t,description:e.target.value}))} placeholder="Ex: Refacturation des loyers de mars"/></div>
+        </div>
+        <div style={{fontSize:10,color:C.muted,marginBottom:10}}>{"La facture est créée chez la société qui facture (série FI-), la somme à payer apparaît dans le Wallet de la société qui paie, et la société qui facture est ajoutée à ses fournisseurs. Rien ne bouge tant que vous n'avez pas cliqué « Payer »."}</div>
+        <div style={{display:"flex",gap:8}}>
+          <Btn onClick={creerFactureIntragroupe} style={{background:C.purple,opacity:factureEnCours?0.6:1}}>{factureEnCours==="creation"?"⏳ Création…":"✅ Créer la facture"}</Btn>
+          <BtnGhost onClick={()=>setShowFactureForm(false)}>Annuler</BtnGhost>
+        </div>
+      </Card>}
+
+      {intragroupe.length>0&&<Card style={{marginBottom:14}}>
+        <STitle>🧾 Factures entre sociétés du groupe</STitle>
+        <table style={{width:"100%",borderCollapse:"collapse"}}>
+          <thead><tr><TH>N°</TH><TH>Date</TH><TH>Facturée par</TH><TH>Payée par</TH><TH>Objet</TH><TH>Montant TTC</TH><TH>Statut</TH><TH></TH></tr></thead>
+          <tbody>{intragroupe.map(f=>{
+            const em=companies.find(c=>c.id===f.emettrice_id);
+            const pa=companies.find(c=>c.id===f.payeuse_id);
+            const couleur=f.statut==="payée"?C.green:f.statut==="annulée"?C.muted:C.orange;
+            return <tr key={f.id}>
+              <Td style={{fontWeight:600,fontSize:11}}>{f.numero}</Td>
+              <Td style={{fontSize:10,color:C.muted}}>{new Date(f.date_emission||f.created_at).toLocaleDateString("fr")}</Td>
+              <Td style={{color:C.green,fontWeight:600}}>{em?.nom||"—"}</Td>
+              <Td style={{color:C.red,fontWeight:600}}>{pa?.nom||f.client_nom||"—"}</Td>
+              <Td style={{color:C.muted,fontSize:11}}>{f.description||"—"}</Td>
+              <Td style={{fontWeight:700}}>{fmt(Number(f.montant_ttc),em?.devise||"EUR")}{f.devise_payeuse&&f.devise_payeuse!==(em?.devise||"EUR")&&f.montant_payeuse!==null?<div style={{fontSize:9,color:C.muted,fontWeight:400}}>{`≈ ${fmt(f.montant_payeuse,f.devise_payeuse)}`}</div>:null}</Td>
+              <Td><Pill color={couleur}>{f.statut==="émise"?"à payer":f.statut}</Pill></Td>
+              <Td>{f.statut==="émise"&&f.payeuse_id&&<Btn onClick={()=>payerFactureIntragroupe(f)} style={{padding:"3px 8px",fontSize:10,opacity:factureEnCours?0.6:1}}>{factureEnCours===f.id?"⏳":"💸 Payer"}</Btn>}</Td>
+            </tr>;
+          })}</tbody>
+        </table>
+        <div style={{fontSize:10,color:C.muted,marginTop:8}}>{"Une facture entre sociétés compte dans le CA de la société qui facture et dans les achats de celle qui paie, mais pas dans le CA consolidé du groupe : l'argent reste dans le groupe. Pour l'annuler avant paiement, faites un avoir depuis Factures (dans la société qui facture)."}</div>
+      </Card>}
       {transfers.length===0?<Card style={{textAlign:"center",padding:30}}>
         <div style={{fontSize:11,color:C.muted}}>Aucun transfert inter-sociétés pour le moment.</div>
       </Card>:<Card>
@@ -361,7 +450,7 @@ const PageMultiSocietes=({plan,planReel,showToast,UpgradeWall})=>{
             </tr>;})}</tbody>
         </table>
       </Card>}
-      <div style={{fontSize:10,color:C.muted,marginTop:8}}>{"Marge = CA des 12 derniers mois − charges fixes − coût employeur de l'équipe rattachée à la société. Délai de paiement = jours réels entre la facture et son encaissement dans le Wallet (« — » tant qu'aucune facture n'a été encaissée). Les transferts entre sociétés ne comptent ni en CA ni en charges."}</div>
+      <div style={{fontSize:10,color:C.muted,marginTop:8}}>{"Marge = CA des 12 derniers mois − charges fixes − coût employeur de l'équipe rattachée à la société. Délai de paiement = jours réels entre la facture et son encaissement dans le Wallet (« — » tant qu'aucune facture n'a été encaissée). Les transferts entre sociétés ne comptent ni en CA ni en charges. Une facture entre sociétés réglée compte dans le CA de celle qui facture et vient en déduction de la marge de celle qui paie."}</div>
     </div>}
 
     {!loading&&onglet==="alertes"&&<div>

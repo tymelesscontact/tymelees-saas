@@ -195,9 +195,11 @@ export async function POST(req: NextRequest) {
 
   // Un avoir ou une facture annulee ne se paie pas et ne se relance pas
   if (['envoyer_paiement', 'marquer_payee', 'relancer'].includes(action) && tenantIdPost && body.id) {
-    const { data: cible } = await sb.from('factures').select('type_document,statut').eq('id', body.id).eq('tenant_id', tenantIdPost).maybeSingle();
+    const { data: cible } = await sb.from('factures').select('type_document,statut,numero').eq('id', body.id).eq('tenant_id', tenantIdPost).maybeSingle();
     if (cible?.type_document === 'avoir') return NextResponse.json({ error: 'Action impossible sur un avoir' }, { status: 409 });
     if (cible?.statut === 'annulée') return NextResponse.json({ error: 'Facture annulée par un avoir' }, { status: 409 });
+    // Facture entre deux societes du groupe : elle se paie depuis Multi-Societes (Wallet a Wallet), jamais par Stripe ni a la main
+    if (String(cible?.numero || '').startsWith('FI-') && action !== 'relancer') return NextResponse.json({ error: 'Facture intragroupe : réglez-la depuis Multi-Sociétés > Transferts' }, { status: 409 });
   }
 
   // ── AVOIR : annule une facture emise (une facture ne se supprime jamais) ──
@@ -211,6 +213,8 @@ export async function POST(req: NextRequest) {
     if (origine.type_document === 'avoir') return NextResponse.json({ error: 'Un avoir ne peut pas être annulé par un avoir' }, { status: 400 });
     const { data: dejaAvoir } = await sb.from('factures').select('numero').eq('tenant_id', tenantIdPost).eq('facture_origine_id', id).limit(1).maybeSingle();
     if (dejaAvoir) return NextResponse.json({ error: `Cette facture est déjà annulée par l'avoir ${dejaAvoir.numero}` }, { status: 409 });
+    const intragroupe = String(origine.numero || '').startsWith('FI-');
+    if (intragroupe && origine.statut === 'payée') return NextResponse.json({ error: 'Facture intragroupe déjà réglée : faites une facture intragroupe en sens inverse pour rembourser' }, { status: 409 });
     const ligneAvoir: any = {
       numero: await numeroSuivant(tenantIdPost, 'AV'),
       tenant_id: tenantIdPost, type_document: 'avoir', facture_origine_id: origine.id,
@@ -230,6 +234,8 @@ export async function POST(req: NextRequest) {
     }
     if (errAv) return NextResponse.json({ error: errAv.message }, { status: 500 });
     await sb.from('factures').update({ statut: 'annulée' }).eq('id', origine.id).eq('tenant_id', tenantIdPost);
+    // Facture intragroupe annulee : la societe payeuse n'a plus rien a payer
+    if (intragroupe) await sb.from('wallet_transactions').update({ statut: 'annulé' }).eq('tenant_id', tenantIdPost).eq('ref', origine.numero).eq('type', 'transfert_sortant').eq('statut', 'en_attente');
     return NextResponse.json({ success: true, avoir });
   }
 
