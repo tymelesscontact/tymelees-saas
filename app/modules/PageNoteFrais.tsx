@@ -179,7 +179,7 @@ const PageNoteFrais=({plan,modulesActifs,showToast,activeCompany,UpgradeWall})=>
 
   const exportFEC=()=>{
     const header="Date|Compte|Libelle|Montant|TVA";
-    const lines=notes.filter(n=>n.statut==="validé").map(n=>
+    const lines=notes.filter(n=>n.statut==="validé"||n.statut==="remboursé").map(n=>
       n.date.replace(/-/g,"")+"|"+n.compteCpt+"|"+n.marchand+"|"+String(n.montant)+"|"+String(n.tva)
     );
     const csv=[header].concat(lines).join("\n");
@@ -238,7 +238,7 @@ const PageNoteFrais=({plan,modulesActifs,showToast,activeCompany,UpgradeWall})=>
   };
   const totalMois=notes.reduce((a,n)=>a+enEcran(n),0);
   const totalValidé=notes.filter(n=>n.statut==="validé").reduce((a,n)=>a+enEcran(n),0);
-  const totalTVA=notes.filter(n=>n.statut==="validé").reduce((a,n)=>a+enEcran(n,"tva"),0);
+  const totalTVA=notes.filter(n=>n.statut==="validé"||n.statut==="remboursé").reduce((a,n)=>a+enEcran(n,"tva"),0);
   const enAttente=notes.filter(n=>n.statut==="en_attente");
   const notesFiltrées=filterStatut==="tous"?notes:notes.filter(n=>n.statut===filterStatut);
 
