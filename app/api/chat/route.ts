@@ -48,6 +48,61 @@ async function conversationDuTenant(conversationId: string, tenantId: string | n
   return data && data.tenant_id === tenantId ? data : null;
 }
 
+// Un collaborateur n'ecrit que dans SES conversations : sa conversation privee avec RH, le canal
+// d'equipe, ou un groupe dont il est participant (memes criteres que mes_conversations).
+type ConvCible = { id: string; espace: string | null; est_groupe: boolean | null; jitsi_room: string | null; contact_email: string | null; contact_tel: string | null };
+async function collaborateurPeutEcrire(req: NextRequest, tenantId: string, convCible: ConvCible): Promise<boolean> {
+  const tokenCollab = req.cookies.get('sb-access-token')?.value;
+  const { data: authCollab } = tokenCollab ? await sb.auth.getUser(tokenCollab) : { data: null };
+  const { data: fiche } = authCollab?.user
+    ? await sb.from('equipe').select('email,tel,nom,prenom').eq('user_id', authCollab.user.id).eq('tenant_id', tenantId).maybeSingle()
+    : { data: null };
+  if (!fiche) return false;
+  const nomFiche = fiche.prenom ? (fiche.prenom + ' ' + fiche.nom) : fiche.nom;
+  if (!convCible.est_groupe && convCible.espace === 'equipe') {
+    return fiche.email ? convCible.contact_email === fiche.email : (!!fiche.tel && convCible.contact_tel === fiche.tel);
+  }
+  if (convCible.est_groupe) {
+    if (convCible.jitsi_room === `xyra-equipe-${tenantId}`) return true;
+    let qMembre = sb.from('conversation_participants').select('id').eq('conversation_id', convCible.id);
+    qMembre = fiche.email ? qMembre.eq('email', fiche.email) : qMembre.eq('nom', nomFiche);
+    const { data: participant } = await qMembre.limit(1).maybeSingle();
+    return !!participant;
+  }
+  return false;
+}
+
+// Fichiers du chat : stockage prive « chat-fichiers », chemin <tenant>/<conversation>/<date>_<nom>.
+// L'envoi passe par le serveur (plus de depot anonyme depuis le navigateur) ; la lecture se fait
+// par un lien temporaire (action lien_fichier) apres controle de la conversation.
+const TAILLE_MAX_FICHIER = 4 * 1024 * 1024;
+const typeFichierAccepte = (t: string) => /^(image\/(jpeg|png|gif|webp|heic)|audio\/|video\/(mp4|webm|quicktime)|application\/(pdf|zip|msword|vnd\.openxmlformats-officedocument\.|vnd\.ms-excel|vnd\.oasis\.opendocument\.)|text\/(plain|csv))/.test(t);
+// Le chemin doit appartenir a la conversation : nouveau format <tenant>/<conv>/..., ancien chat/<conv>/...
+const cheminDeLaConversation = (chemin: string, conversationId: string, tenantId: string) => {
+  const p = String(chemin).split('/');
+  return p.length >= 3 && p[1] === conversationId && (p[0] === tenantId || p[0] === 'chat') && !p.includes('..');
+};
+
+async function deposerFichierChat(req: NextRequest) {
+  const tenantId = await getTenantIdFromRequest(req);
+  if (!tenantId) return NextResponse.json({ error: 'Non authentifie' }, { status: 401 });
+  const form = await req.formData().catch(() => null);
+  const fichier = form?.get('fichier');
+  const conversationId = String(form?.get('conversation_id') || '');
+  if (!(fichier instanceof File) || !fichier.size || !UUID_RE.test(conversationId)) return NextResponse.json({ error: 'Fichier et conversation necessaires' }, { status: 400 });
+  if (fichier.size > TAILLE_MAX_FICHIER) return NextResponse.json({ error: 'Fichier trop lourd (4 Mo maximum)' }, { status: 400 });
+  const type = String(fichier.type || '').split(';')[0];
+  if (!typeFichierAccepte(type)) return NextResponse.json({ error: 'Type de fichier non accepte (images, sons, videos, PDF, documents Office, texte, zip)' }, { status: 400 });
+  const conv = await conversationDuTenant(conversationId, tenantId);
+  if (!conv) return NextResponse.json({ error: 'non_autorise' }, { status: 403 });
+  if (await estCollaborateurSimple(req, tenantId) && !(await collaborateurPeutEcrire(req, tenantId, conv))) return NextResponse.json({ error: 'non_autorise' }, { status: 403 });
+  const nom = (fichier.name || 'fichier').replace(/[^a-zA-Z0-9._-]/g, '_').slice(-80);
+  const chemin = `${tenantId}/${conversationId}/${Date.now()}_${nom}`;
+  const { error } = await sb.storage.from('chat-fichiers').upload(chemin, Buffer.from(await fichier.arrayBuffer()), { contentType: type, upsert: false });
+  if (error) { console.error('chat depot fichier', error.message); return NextResponse.json({ error: 'Envoi du fichier impossible pour le moment' }, { status: 500 }); }
+  return NextResponse.json({ success: true, fichier_url: `/chat-fichiers/${chemin}`, nom: fichier.name || nom });
+}
+
 export async function GET(req: NextRequest) {
   const tenantId = await getTenantIdFromRequest(req);
   const { searchParams } = new URL(req.url);
@@ -79,6 +134,8 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  // Depot d'un fichier (formulaire) : traite a part, avant la lecture du corps JSON
+  if ((req.headers.get('content-type') || '').includes('multipart/form-data')) return deposerFichierChat(req);
   const body = await req.json();
   const { action } = body;
   const tenantId = await getTenantIdFromRequest(req);
@@ -201,29 +258,13 @@ export async function POST(req: NextRequest) {
     const convCible = await conversationDuTenant(conversation_id, tenantId);
     if (!convCible) return NextResponse.json({ error: 'non_autorise' }, { status: 403 });
 
+    // Un fichier du stockage du chat doit appartenir a cette conversation
+    if (typeof fichier_url === 'string' && fichier_url.startsWith('/chat-fichiers/') && !cheminDeLaConversation(fichier_url.slice('/chat-fichiers/'.length), conversation_id, String(tenantId))) {
+      return NextResponse.json({ error: 'non_autorise' }, { status: 403 });
+    }
+
     if (collaborateurSimple) {
-      // Un collaborateur n'ecrit que dans SES conversations : sa conversation privee avec RH,
-      // le canal d'equipe, ou un groupe dont il est participant (memes criteres que mes_conversations).
-      const tokenCollab = req.cookies.get('sb-access-token')?.value;
-      const { data: authCollab } = tokenCollab ? await sb.auth.getUser(tokenCollab) : { data: null };
-      const { data: fiche } = authCollab?.user
-        ? await sb.from('equipe').select('email,tel,nom,prenom').eq('user_id', authCollab.user.id).eq('tenant_id', tenantId).maybeSingle()
-        : { data: null };
-      if (!fiche) return NextResponse.json({ error: 'non_autorise' }, { status: 403 });
-      const nomFiche = fiche.prenom ? (fiche.prenom + ' ' + fiche.nom) : fiche.nom;
-      let autorise = false;
-      if (!convCible.est_groupe && convCible.espace === 'equipe') {
-        autorise = fiche.email ? convCible.contact_email === fiche.email : (!!fiche.tel && convCible.contact_tel === fiche.tel);
-      } else if (convCible.est_groupe) {
-        if (convCible.jitsi_room === `xyra-equipe-${tenantId}`) autorise = true;
-        else {
-          let qMembre = sb.from('conversation_participants').select('id').eq('conversation_id', convCible.id);
-          qMembre = fiche.email ? qMembre.eq('email', fiche.email) : qMembre.eq('nom', nomFiche);
-          const { data: participant } = await qMembre.limit(1).maybeSingle();
-          autorise = !!participant;
-        }
-      }
-      if (!autorise) return NextResponse.json({ error: 'non_autorise' }, { status: 403 });
+      if (!(await collaborateurPeutEcrire(req, String(tenantId), convCible))) return NextResponse.json({ error: 'non_autorise' }, { status: 403 });
       // Le collaborateur ne choisit pas a qui part un WhatsApp/email/SMS.
       contact_tel = null;
       contact_email = null;
@@ -508,14 +549,11 @@ export async function POST(req: NextRequest) {
   // ── Lien temporaire vers un fichier du chat ────────────
   if (action === 'lien_fichier') {
     const { chemin, conversation_id } = body;
-    if (!chemin) return NextResponse.json({ error: 'chemin requis' }, { status: 400 });
-
-    if (conversation_id) {
-      const { data: c } = await sb.from('conversations')
-        .select('tenant_id').eq('id', conversation_id).maybeSingle();
-      if (!c || !tenantId || c.tenant_id !== tenantId) {
-        return NextResponse.json({ error: 'non_autorise' }, { status: 403 });
-      }
+    if (!chemin || !conversation_id) return NextResponse.json({ error: 'chemin et conversation requis' }, { status: 400 });
+    // La conversation doit etre au tenant, et le fichier a cette conversation (avant : sans
+    // conversation_id, n'importe quel chemin du stockage pouvait etre ouvert)
+    if (!(await conversationDuTenant(conversation_id, tenantId)) || !cheminDeLaConversation(String(chemin), conversation_id, String(tenantId))) {
+      return NextResponse.json({ error: 'non_autorise' }, { status: 403 });
     }
 
     const { data: lien } = await sb.storage.from('chat-fichiers').createSignedUrl(chemin, 600);

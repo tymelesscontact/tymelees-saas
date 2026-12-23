@@ -159,6 +159,8 @@ const PageChat=({plan,showToast,Chat,activeCompany})=>{
     const[lien,setLien]=useState(null);
     useEffect(()=>{
       if(!url)return;
+      // Ancien fichier hors du stockage prive du chat : son adresse s'ouvre telle quelle
+      if(!String(url).includes('/chat-fichiers/')){setLien(url);return;}
       const chemin=String(url).split('/chat-fichiers/').pop()?.split('?')[0];
       if(!chemin){setLien(url);return;}
       (async()=>{
@@ -171,6 +173,7 @@ const PageChat=({plan,showToast,Chat,activeCompany})=>{
     },[url]);
     if(!lien)return <div style={{fontSize:10,color:C.muted,marginBottom:4}}>Chargement du fichier...</div>;
     if(type==="image")return <img src={lien} alt="" style={{maxWidth:200,borderRadius:6,marginBottom:4,display:"block"}}/>;
+    if(type==="fichier")return <a href={lien} target="_blank" rel="noopener noreferrer" style={{fontSize:11,color:C.gold,display:"block",marginBottom:4}}>Ouvrir le fichier ↗</a>;
     return <audio controls src={lien} style={{maxWidth:220,marginBottom:4}}/>;
   };
 
@@ -194,27 +197,26 @@ const PageChat=({plan,showToast,Chat,activeCompany})=>{
     }catch(e){showToast("❌ Erreur");}
   };
 
+  // Fichiers : envoyes au serveur, qui verifie la conversation et les range dans le stockage prive
+  const deposerFichierChat=async(fichier:Blob,nom:string)=>{
+    if(!selConv)throw new Error("Aucune conversation ouverte");
+    const f=new FormData();f.append("conversation_id",(selConv as {id:string}).id);f.append("fichier",fichier,nom);
+    const r=await fetch('/api/chat',{method:'POST',body:f});
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok||!d.fichier_url)throw new Error(d.error||"Envoi impossible");
+    return d.fichier_url;
+  };
   const handleFile=async(e)=>{
     const file=e.target.files?.[0];
+    e.target.value="";
     if(!file||!selConv)return;
     showToast("⏳ Envoi du fichier...");
     try{
-      const reader=new FileReader();
-      reader.onload=async()=>{
-        try{
-          const{createClient}=await import('@supabase/supabase-js');
-          const sb=createClient(process.env.NEXT_PUBLIC_SUPABASE_URL,process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY);
-          const path=`chat/${selConv.id}/${Date.now()}_${file.name}`;
-          const{data:upData,error:upErr}=await sb.storage.from('chat-fichiers').upload(path,file);
-          if(upErr){showToast("❌ Échec de l'envoi — vérifie que le bucket 'chat-fichiers' existe");return;}
-          const{data:urlData}=sb.storage.from('chat-fichiers').getPublicUrl(path);
-          await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'envoyer_message',conversation_id:selConv.id,contenu:"📎 "+file.name,type:file.type.startsWith("image/")?"image":"fichier",fichier_url:urlData.publicUrl})});
-          loadConvs();showToast("✅ Fichier envoyé");
-        }catch(e2){showToast("❌ Erreur d'envoi");}
-      };
-      reader.readAsArrayBuffer(file);
-    }catch(e){showToast("❌ Erreur");}
-    e.target.value="";
+      const fichier_url=await deposerFichierChat(file,file.name);
+      const type=file.type.startsWith("image/")?"image":file.type.startsWith("audio/")?"audio":"fichier";
+      await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'envoyer_message',conversation_id:selConv.id,contenu:"📎 "+file.name,type,fichier_url})});
+      loadConvs();showToast("✅ Fichier envoyé");
+    }catch(err){showToast("❌ "+((err as Error)?.message||"Erreur d'envoi"));}
   };
 
   const startRecording=async()=>{
@@ -228,15 +230,10 @@ const PageChat=({plan,showToast,Chat,activeCompany})=>{
         if(!selConv)return;
         showToast("⏳ Envoi du message vocal...");
         try{
-          const{createClient}=await import('@supabase/supabase-js');
-          const sb=createClient(process.env.NEXT_PUBLIC_SUPABASE_URL,process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY);
-          const path=`chat/${selConv.id}/${Date.now()}_vocal.webm`;
-          const{error:upErr}=await sb.storage.from('chat-fichiers').upload(path,blob);
-          if(upErr){showToast("❌ Échec — vérifie le bucket 'chat-fichiers'");return;}
-          const{data:urlData}=sb.storage.from('chat-fichiers').getPublicUrl(path);
-          await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'envoyer_message',conversation_id:selConv.id,contenu:transcriptionRef.current?`🎤 ${transcriptionRef.current}`:"🎤 Message vocal",type:"audio",fichier_url:urlData.publicUrl})});
+          const fichier_url=await deposerFichierChat(blob,`vocal_${Date.now()}.webm`);
+          await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'envoyer_message',conversation_id:selConv.id,contenu:transcriptionRef.current?`🎤 ${transcriptionRef.current}`:"🎤 Message vocal",type:"audio",fichier_url})});
           loadConvs();showToast("✅ Message vocal envoyé");
-        }catch(e){showToast("❌ Erreur d'envoi");}
+        }catch(err){showToast("❌ "+((err as Error)?.message||"Erreur d'envoi"));}
         stream.getTracks().forEach(t=>t.stop());
       };
       // Le navigateur transcrit pendant que le micro enregistre — gratuit
@@ -429,6 +426,7 @@ const PageChat=({plan,showToast,Chat,activeCompany})=>{
               <div style={{background:m.moi?(m.type==="auto_ia"?`${C.purple}18`:`${C.gold}18`):C.card2,border:`1px solid ${m.moi?(m.type==="auto_ia"?C.purple+"33":C.gold+"33"):C.border}`,borderRadius:10,padding:"8px 12px"}}>
                 {m.type==="image"&&m.fichier_url&&<FichierChat url={m.fichier_url} type="image" conversationId={selConv.id}/>}
                 {m.type==="audio"&&m.fichier_url&&<FichierChat url={m.fichier_url} type="audio" conversationId={selConv.id}/>}
+                {m.type==="fichier"&&m.fichier_url&&<FichierChat url={m.fichier_url} type="fichier" conversationId={selConv.id}/>}
                 <div style={{fontSize:12,color:C.text,lineHeight:1.5}}>{m.contenu}</div>
               </div>
               <div style={{fontSize:9,color:C.muted,textAlign:m.moi?"right":"left",marginTop:2}}>{m.created_at?new Date(m.created_at).toLocaleString("fr",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"}):""}{m.type==="auto_ia"?" · réponse IA":""}</div>
