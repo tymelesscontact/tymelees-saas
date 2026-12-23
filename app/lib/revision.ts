@@ -105,7 +105,9 @@ export function controler(x: EntreeControles): Anomalie[] {
   const groupes = new Map<string, EcritureBase[]>();
   for (const e of actNormales) {
     const tiers = lignesDe(e).map(l => l.compte_aux).find(Boolean) || String(e.libelle || '').trim().toLowerCase();
-    const k = [e.journal, e.date_piece || e.date_ecriture, tiers, totalDebit(e)].join('|');
+    // Ventes : chaque facture a son propre numero (numerotation legale) ; deux numeros differents
+    // ne sont jamais un doublon. Achats et banque : meme date, meme tiers, meme montant.
+    const k = [e.journal, e.date_piece || e.date_ecriture, tiers, totalDebit(e), e.journal === 'VT' ? String(e.piece_ref || '') : ''].join('|');
     groupes.set(k, [...(groupes.get(k) || []), e]);
   }
   res.push(anomalie('doublon', 'a_verifier', 'Doublon possible',
