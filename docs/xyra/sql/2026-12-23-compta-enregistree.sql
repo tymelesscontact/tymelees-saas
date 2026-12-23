@@ -1,4 +1,4 @@
--- Xyra — Comptabilite enregistree (etape 1 « Xyra, ton propre comptable »)
+-- Xyra - Comptabilite enregistree (etape 1 "Xyra, ton propre comptable")
 -- Script purement additif : 3 nouvelles tables, rien n'est modifie ni supprime.
 -- A executer sur Supabase TEST (dqnqssezkvfbizkbaeeu), puis PROD.
 -- RLS activee sans politique : acces uniquement par le serveur (cle service), filtre par tenant_id.
