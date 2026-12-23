@@ -235,19 +235,27 @@ function Dossier({ accesId, onRetour, showToast }: any) {
   useEffect(() => { charger(); }, [charger]);
   useEffect(() => {
     if (onglet !== "journal") return;
-    fetch(`${base}&action=ecritures&periode=${periode}`).then(r => r.json()).then(x => setJournalCharge({ cle: periode, liste: x.ecritures || [] })).catch(() => setJournalCharge({ cle: periode, liste: [] }));
+    let actif = true;
+    fetch(`${base}&action=ecritures&periode=${periode}`).then(r => r.json()).then(x => { if (actif) setJournalCharge({ cle: periode, liste: x.ecritures || [] }); }).catch(() => { if (actif) setJournalCharge({ cle: periode, liste: [] }); });
+    return () => { actif = false; };
   }, [onglet, periode, base]);
   useEffect(() => {
     if (onglet !== "balance") return;
-    fetch(`${base}&action=balance&annee=${annee}`).then(r => r.json()).then(x => setBalanceChargee({ cle: String(annee), donnees: x })).catch(() => setBalanceChargee({ cle: String(annee), donnees: { lignes: [] } }));
+    let actif = true;
+    fetch(`${base}&action=balance&annee=${annee}`).then(r => r.json()).then(x => { if (actif) setBalanceChargee({ cle: String(annee), donnees: x }); }).catch(() => { if (actif) setBalanceChargee({ cle: String(annee), donnees: { lignes: [] } }); });
+    return () => { actif = false; };
   }, [onglet, annee, base]);
   useEffect(() => {
     if (onglet !== "grandlivre") return;
-    fetch(`${base}&action=grandlivre&annee=${annee}${compteGL ? `&compte=${compteGL}` : ""}`).then(r => r.json()).then(x => setGlCharge({ cle: `${annee}|${compteGL}`, liste: x.comptes || [] })).catch(() => setGlCharge({ cle: `${annee}|${compteGL}`, liste: [] }));
+    let actif = true;
+    fetch(`${base}&action=grandlivre&annee=${annee}${compteGL ? `&compte=${compteGL}` : ""}`).then(r => r.json()).then(x => { if (actif) setGlCharge({ cle: `${annee}|${compteGL}`, liste: x.comptes || [] }); }).catch(() => { if (actif) setGlCharge({ cle: `${annee}|${compteGL}`, liste: [] }); });
+    return () => { actif = false; };
   }, [onglet, annee, compteGL, base]);
   useEffect(() => {
     if (onglet !== "mois") return;
-    fetch(`${base}&action=revue_mois&periode=${periode}`).then(r => r.json()).then(x => setRevueChargee({ cle: periode, donnees: x })).catch(() => setRevueChargee({ cle: periode, donnees: { etapes: [] } }));
+    let actif = true;
+    fetch(`${base}&action=revue_mois&periode=${periode}`).then(r => r.json()).then(x => { if (actif) setRevueChargee({ cle: periode, donnees: x }); }).catch(() => { if (actif) setRevueChargee({ cle: periode, donnees: { etapes: [] } }); });
+    return () => { actif = false; };
   }, [onglet, periode, base]);
   const chargerEchanges = useCallback(async () => {
     const r = await fetch(`${base}&action=demandes`);
@@ -256,11 +264,15 @@ function Dossier({ accesId, onRetour, showToast }: any) {
   }, [base]);
   useEffect(() => {
     if (onglet !== "echanges") return;
-    fetch(`${base}&action=demandes`).then(r => r.json()).then(x => setEchanges(x.demandes ? x : { demandes: [], resume: { ouvertes: 0, repondues: 0 }, error: x.error || "Échanges indisponibles" })).catch(() => setEchanges({ demandes: [], resume: { ouvertes: 0, repondues: 0 }, error: "Échanges indisponibles" }));
+    let actif = true;
+    fetch(`${base}&action=demandes`).then(r => r.json()).then(x => { if (actif) setEchanges(x.demandes ? x : { demandes: [], resume: { ouvertes: 0, repondues: 0 }, error: x.error || "Échanges indisponibles" }); }).catch(() => { if (actif) setEchanges({ demandes: [], resume: { ouvertes: 0, repondues: 0 }, error: "Échanges indisponibles" }); });
+    return () => { actif = false; };
   }, [onglet, base]);
   useEffect(() => {
     if (onglet !== "groupe") return;
-    fetch(`${base}&action=groupe&annee=${annee}`).then(r => r.json()).then(x => setGroupe({ cle: String(annee), donnees: x })).catch(() => setGroupe({ cle: String(annee), donnees: { error: "Groupe indisponible" } }));
+    let actif = true;
+    fetch(`${base}&action=groupe&annee=${annee}`).then(r => r.json()).then(x => { if (actif) setGroupe({ cle: String(annee), donnees: x }); }).catch(() => { if (actif) setGroupe({ cle: String(annee), donnees: { error: "Groupe indisponible" } }); });
+    return () => { actif = false; };
   }, [onglet, annee, base]);
   const groupeAnnee = groupe?.cle === String(annee) ? groupe.donnees : null;
   const revueMois = revueChargee?.cle === periode ? revueChargee.donnees : null;

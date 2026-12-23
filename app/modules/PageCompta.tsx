@@ -1,5 +1,5 @@
 "use client";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { C, fmt, Card, CT, BtnGhost, TH, Td, KPI, STitle, Pill, Tabs, conv } from "../lib/ui";
 import { hasAccess } from "../lib/plans";
 import { journalCompta, tvaCollecteeEncaissee, tvaDeductibleNotes, genererFEC, donneesEnDevise } from "../lib/comptabilite";
@@ -229,19 +229,24 @@ const TabCabinet=({showToast,activeCompany})=>{
   const[rep,setRep]=useState<Record<string,string>>({});
   const[fic,setFic]=useState<Record<string,File|null>>({});
   const[voirFermees,setVoirFermees]=useState(false);
+  // Societe affichee : une reponse arrivee apres un changement de societe est ignoree
+  const societe=useRef("");
+  useEffect(()=>{societe.current=activeCompany?.id||"";},[activeCompany?.id]);
   const chargerDemandes=async()=>{
+    const pour=activeCompany?.id||"";
     try{
-      const r=await fetch(`/api/comptabilite?action=demandes_cabinet${activeCompany?.id?`&company_id=${activeCompany.id}`:""}`);
+      const r=await fetch(`/api/comptabilite?action=demandes_cabinet${pour?`&company_id=${pour}`:""}`);
       const x=await r.json().catch(()=>({}));
-      setDemandes(r.ok?(x.demandes||[]):[]);
-    }catch{setDemandes([]);}
+      if(societe.current===pour)setDemandes(r.ok?(x.demandes||[]):[]);
+    }catch{if(societe.current===pour)setDemandes([]);}
   };
   const charger=async()=>{
+    const pour=activeCompany?.id||"";
     try{
-      const r=await fetch(`/api/comptabilite?action=cabinet${activeCompany?.id?`&company_id=${activeCompany.id}`:""}`);
+      const r=await fetch(`/api/comptabilite?action=cabinet${pour?`&company_id=${pour}`:""}`);
       const x=await r.json().catch(()=>({}));
-      setD(r.ok?x:{erreur:x.error||"Indisponible pour le moment"});
-    }catch{setD({erreur:"Indisponible pour le moment"});}
+      if(societe.current===pour)setD(r.ok?x:{erreur:x.error||"Indisponible pour le moment"});
+    }catch{if(societe.current===pour)setD({erreur:"Indisponible pour le moment"});}
     chargerDemandes();
   };
   const repondre=async(dem:any)=>{ // eslint-disable-line @typescript-eslint/no-explicit-any
