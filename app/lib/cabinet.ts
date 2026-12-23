@@ -1,0 +1,114 @@
+// Espace cabinet (etape 2a « Xyra, ton propre comptable »).
+// Un cabinet d'expertise comptable, invite par une entreprise depuis Comptabilite > Mon cabinet,
+// voit la comptabilite enregistree de ses clients en lecture seule, avec les controles du robot.
+// Tables : cabinets, cabinet_membres, cabinet_acces, cabinet_visites (RLS sans politique : serveur seul).
+// Le cabinet n'est jamais membre du compte de son client : aucune autre donnee ne lui est ouverte.
+
+import { NextRequest } from 'next/server';
+import { lireDossier, synchroniser, tout, duDossier, UUID_RE, type Sb, type Dossier } from './comptaEnregistree';
+import { donneesEnDevise, ecrituresAEnregistrer } from './comptabilite';
+import { tauxDuJour, convertir } from './tauxChange';
+import { controler, resumeControles, avancement, nouveautes, type EcritureBase } from './revision';
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Ligne = Record<string, any>;
+
+export const EMAIL_RE = /^[^\s@<>"']+@[^\s@<>"']+\.[^\s@<>"']+$/;
+export const aujourdhui = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+
+export type Personne = { userId: string; email: string };
+
+/** Personne connectee, email confirme (sinon n'importe qui pourrait se creer un compte a l'adresse du cabinet). */
+export async function personneConnectee(sb: Sb, req: NextRequest): Promise<Personne | null> {
+  const token = req.cookies.get('sb-access-token')?.value;
+  if (!token) return null;
+  const { data, error } = await sb.auth.getUser(token);
+  const u = data?.user;
+  if (error || !u?.email || !u.email_confirmed_at) return null;
+  return { userId: u.id, email: String(u.email).trim().toLowerCase() };
+}
+
+/** Cabinets dont la personne fait partie, et invitations a son adresse en attente. */
+export async function situation(sb: Sb, moi: Personne) {
+  const { data: membres } = await sb.from('cabinet_membres').select('cabinet_id,role').eq('user_id', moi.userId);
+  const ids = (membres || []).map((m: Ligne) => m.cabinet_id);
+  const { data: cabinets } = ids.length ? await sb.from('cabinets').select('id,nom,mode,created_at').in('id', ids) : { data: [] };
+  const { data: invites } = await sb.from('cabinet_acces').select('id,tenant_id,company_id,nom_cabinet_invite,invite_le').eq('statut', 'invitee').eq('email_invite', moi.email);
+  return {
+    cabinets: (cabinets || []).map((c: Ligne) => ({ ...c, role: (membres || []).find((m: Ligne) => m.cabinet_id === c.id)?.role || 'expert' })),
+    invitations: await avecNoms(sb, invites || []),
+  };
+}
+
+/** Ajoute le nom de l'entreprise et de la societe a chaque acces. */
+export async function avecNoms(sb: Sb, acces: Ligne[]): Promise<Ligne[]> {
+  const tenantIds = [...new Set(acces.map(a => a.tenant_id))];
+  const companyIds = [...new Set(acces.map(a => a.company_id).filter(Boolean))];
+  const [{ data: tenants }, { data: companies }] = await Promise.all([
+    tenantIds.length ? sb.from('tenants').select('id,societe').in('id', tenantIds) : { data: [] },
+    companyIds.length ? sb.from('companies').select('id,nom').in('id', companyIds) : { data: [] },
+  ]);
+  return acces.map(a => ({
+    ...a,
+    entreprise: (tenants || []).find((t: Ligne) => t.id === a.tenant_id)?.societe || 'Entreprise',
+    societe: a.company_id ? (companies || []).find((c: Ligne) => c.id === a.company_id)?.nom || null : null,
+  }));
+}
+
+/** Acces actif d'un dossier pour cette personne (null si le dossier n'est pas a son cabinet). */
+export async function accesDuDossier(sb: Sb, moi: Personne, accesId: unknown) {
+  if (typeof accesId !== 'string' || !UUID_RE.test(accesId)) return null;
+  const { data: a } = await sb.from('cabinet_acces').select('*').eq('id', accesId).eq('statut', 'active').maybeSingle();
+  if (!a?.cabinet_id) return null;
+  const { data: m } = await sb.from('cabinet_membres').select('id').eq('cabinet_id', a.cabinet_id).eq('user_id', moi.userId).maybeSingle();
+  return m ? a as Ligne : null;
+}
+
+/** Toutes les ecritures du dossier (tous statuts) avec leurs lignes. */
+export async function ecrituresDuDossier(sb: Sb, tenantId: string, companyId: string | null): Promise<EcritureBase[]> {
+  return tout(() => duDossier(sb.from('ecritures_comptables').select('*, lignes_ecriture(*)').eq('tenant_id', tenantId), companyId).order('date_ecriture').order('id'), 500);
+}
+
+export async function periodesDuDossier(sb: Sb, tenantId: string, companyId: string | null): Promise<Ligne[]> {
+  const { data } = await duDossier(sb.from('periodes_comptables').select('periode,statut,verrouillee_le').eq('tenant_id', tenantId), companyId);
+  return data || [];
+}
+
+/**
+ * Revue complete d'un dossier : la compta est d'abord mise a jour depuis les documents,
+ * puis controlee par le robot. Sert au cabinet comme a l'entreprise (auto-revue).
+ */
+export async function revueDossier(sb: Sb, tenantId: string, dossier: Dossier, depuis: string | null) {
+  await synchroniser(sb, tenantId, dossier);
+  const { companyId, devise, plan } = dossier;
+  const [wallet, factures, notes, ecritures, periodes] = await Promise.all([
+    tout(() => duDossier(sb.from('wallet_transactions').select('*').eq('tenant_id', tenantId), companyId).order('created_at')),
+    tout(() => duDossier(sb.from('factures').select('*').eq('tenant_id', tenantId), companyId).order('created_at')),
+    tout(() => duDossier(sb.from('notes_frais').select('*').eq('tenant_id', tenantId), companyId).order('created_at')),
+    ecrituresDuDossier(sb, tenantId, companyId),
+    periodesDuDossier(sb, tenantId, companyId),
+  ]);
+  const { taux } = await tauxDuJour();
+  const cd = donneesEnDevise(wallet, factures, notes, { vers: devise, conv: (m: number, de: string, vers: string) => convertir(m, de, vers, taux) });
+  const clesCalculees = new Set(ecrituresAEnregistrer(cd.wallet, cd.factures, cd.notes, plan).map(e => e.cle));
+  const verrous = new Set(periodes.filter(p => p.statut === 'verrouillee').map(p => String(p.periode)));
+  const jour = aujourdhui();
+  const anomalies = controler({ ecritures, wallet, factures, notes, clesCalculees, periodesVerrouillees: verrous, plan, devise, aujourdhui: jour });
+  return {
+    devise, plan,
+    nbEcritures: ecritures.filter(e => e.statut === 'active').length,
+    periodesVerrouillees: [...verrous].sort(),
+    anomalies, resume: resumeControles(anomalies),
+    avancement: avancement(verrous, jour),
+    nouveautes: nouveautes(ecritures, periodes, depuis),
+  };
+}
+
+export async function derniereVisite(sb: Sb, accesId: string, userId: string): Promise<string | null> {
+  const { data } = await sb.from('cabinet_visites').select('vu_le').eq('acces_id', accesId).eq('user_id', userId).maybeSingle();
+  return data?.vu_le || null;
+}
+
+export async function dossierDeLAcces(sb: Sb, acces: Ligne) {
+  return lireDossier(sb, String(acces.tenant_id), acces.company_id);
+}

@@ -1,0 +1,296 @@
+// Revision de la comptabilite enregistree (etape 2a « Xyra, ton propre comptable »).
+// Fonctions pures sur les ecritures en base (ecritures_comptables + lignes_ecriture) et les documents
+// d'origine (Wallet, factures, notes de frais) : controles du robot, nouveautes depuis la derniere
+// revue, balance mois par mois, grand livre et FEC tire de la compta enregistree.
+// Toutes les ecritures comptent (actives, remplacees, annulees) : une ecriture remplacee ou annulee
+// dans un mois verrouille est compensee par sa contre-passation, les deux restent dans les livres.
+
+import { comptesDuPlan, type PlanComptable } from './pays';
+import { deviseTx } from './chiffreAffaires';
+import { ENTETE_FEC } from './comptabilite';
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Ligne = Record<string, any>;
+export type EcritureBase = Ligne & { lignes_ecriture?: Ligne[] };
+
+const r2 = (v: unknown) => Math.round(Number(v || 0) * 100) / 100;
+const n = (v: unknown) => Number(v || 0);
+const JOURNAUX: Record<string, string> = { VT: 'Ventes', BQ: 'Banque', AC: 'Achats', OD: 'Operations diverses' };
+const STATUTS_SORTIE_PAYEE = ['viré', 'confirmé'];
+const lignesDe = (e: EcritureBase) => (e.lignes_ecriture || []) as Ligne[];
+
+export type Niveau = 'bloquant' | 'a_verifier';
+export type Element = { libelle: string; date?: string | null; montant?: number | null; ecritureId?: string | null };
+export type Anomalie = { code: string; niveau: Niveau; titre: string; explication: string; nb: number; elements: Element[] };
+
+export type EntreeControles = {
+  ecritures: EcritureBase[];
+  wallet: Ligne[]; factures: Ligne[]; notes: Ligne[];
+  clesCalculees: Set<string>;
+  periodesVerrouillees: Set<string>;
+  plan: PlanComptable;
+  devise: string;
+  aujourdhui: string; // AAAA-MM-JJ
+};
+
+const MAX_ELEMENTS = 50;
+function anomalie(code: string, niveau: Niveau, titre: string, explication: string, elements: Element[]): Anomalie | null {
+  if (!elements.length) return null;
+  return { code, niveau, titre, explication, nb: elements.length, elements: elements.slice(0, MAX_ELEMENTS) };
+}
+
+const totalDebit = (e: EcritureBase) => r2(lignesDe(e).reduce((a, l) => a + n(l.debit), 0));
+const ajouterJours = (iso: string, j: number) => { const d = new Date(iso); d.setDate(d.getDate() + j); return d.toISOString().slice(0, 10); };
+const ecartJours = (a: string, b: string) => Math.round((new Date(a).getTime() - new Date(b).getTime()) / 86400000);
+
+/** Controles du robot : bloquants (rouge) et a verifier (orange). */
+export function controler(x: EntreeControles): Anomalie[] {
+  const K = comptesDuPlan(x.plan);
+  const banque = K.banque[0], clients = K.clients[0], personnel = K.personnel[0];
+  const actives = x.ecritures.filter(e => e.statut === 'active');
+  const actNormales = actives.filter(e => e.source_type !== 'contrepassation');
+  const res: (Anomalie | null)[] = [];
+
+  // ── Bloquants ──
+  res.push(anomalie('desequilibre', 'bloquant', 'Écriture déséquilibrée',
+    'Le total des débits doit être égal au total des crédits. Une écriture déséquilibrée fausse toute la comptabilité.',
+    x.ecritures.filter(e => Math.abs(r2(lignesDe(e).reduce((a, l) => a + n(l.debit) - n(l.credit), 0))) >= 0.01)
+      .map(e => ({ libelle: String(e.libelle || ''), date: e.date_ecriture, montant: totalDebit(e), ecritureId: e.id }))));
+
+  res.push(anomalie('compte_invalide', 'bloquant', 'Compte hors du plan comptable',
+    'Chaque ligne doit être imputée sur un compte numérique du plan comptable (classes 1 à 8).',
+    x.ecritures.flatMap(e => lignesDe(e).filter(l => !/^[1-8]\d{2,}$/.test(String(l.compte || '')))
+      .map(l => ({ libelle: `${l.compte || '(vide)'} — ${e.libelle || ''}`, date: e.date_ecriture, montant: r2(n(l.debit) || n(l.credit)), ecritureId: e.id })))));
+
+  const clesEnBase = new Set(actNormales.map(e => String(e.cle)));
+  res.push(anomalie('non_enregistre', 'bloquant', 'Document absent de la comptabilité',
+    "Un document comptable (facture, paiement, note de frais) n'a pas d'écriture enregistrée.",
+    [...x.clesCalculees].filter(c => !clesEnBase.has(c)).map(c => ({ libelle: c }))));
+
+  // Banque de la compta comparee au Wallet, au centime, devise par devise (sans conversion)
+  const parId = new Map(x.ecritures.map(e => [String(e.id), e]));
+  const origine = (e: EcritureBase): string => (e.source_type === 'contrepassation' ? String(parId.get(String(e.source_id))?.source_type || '') : String(e.source_type || ''));
+  const compta = new Map<string, number>();
+  for (const e of x.ecritures) {
+    if (!['encaissement', 'paiement', 'transfert'].includes(origine(e))) continue;
+    for (const l of lignesDe(e)) {
+      if (String(l.compte) !== banque) continue;
+      const signe = n(l.debit) - n(l.credit) >= 0 ? 1 : -1;
+      const [dev, mt] = l.devise_origine && l.montant_devise != null ? [String(l.devise_origine).toUpperCase(), signe * Math.abs(n(l.montant_devise))] : [x.devise, n(l.debit) - n(l.credit)];
+      compta.set(dev, r2((compta.get(dev) || 0) + mt));
+    }
+  }
+  const reel = new Map<string, number>();
+  for (const t of x.wallet) {
+    const d = deviseTx(t);
+    let mt = 0;
+    if (t.type === 'entree') { if (t.statut === 'confirmé') mt = n(t.montant) - n(t.commission); }
+    else if (STATUTS_SORTIE_PAYEE.includes(String(t.statut))) mt = t.type === 'transfert_entrant' ? n(t.montant) : -n(t.montant);
+    if (mt) reel.set(d, r2((reel.get(d) || 0) + mt));
+  }
+  const ecartsBanque: Element[] = [];
+  for (const dev of new Set([...compta.keys(), ...reel.keys()])) {
+    const ec = r2((compta.get(dev) || 0) - (reel.get(dev) || 0));
+    if (Math.abs(ec) >= 0.01) ecartsBanque.push({ libelle: `${dev} : compta ${r2(compta.get(dev) || 0)} / Wallet ${r2(reel.get(dev) || 0)} (écart ${ec})`, montant: ec });
+  }
+  res.push(anomalie('ecart_banque', 'bloquant', 'Banque de la compta différente du Wallet',
+    'Le compte banque de la comptabilité doit correspondre au centime près aux mouvements réels du Wallet.', ecartsBanque));
+
+  // ── A verifier ──
+  res.push(anomalie('justificatif_absent', 'a_verifier', 'Note de frais sans justificatif',
+    "Une dépense sans pièce justificative peut être refusée en cas de contrôle (TVA non récupérable, charge rejetée).",
+    x.notes.filter(nf => (nf.statut === 'validé' || nf.statut === 'remboursé') && !nf.justificatif_chemin && !String(nf.justificatif || '').trim())
+      .map(nf => ({ libelle: `Note de frais ${nf.marchand || nf.categorie || ''}${nf.employe ? ' (' + nf.employe + ')' : ''}`.trim(), date: nf.date || nf.created_at, montant: r2(nf.montant) }))));
+
+  const groupes = new Map<string, EcritureBase[]>();
+  for (const e of actNormales) {
+    const tiers = lignesDe(e).map(l => l.compte_aux).find(Boolean) || String(e.libelle || '').trim().toLowerCase();
+    const k = [e.journal, e.date_piece || e.date_ecriture, tiers, totalDebit(e)].join('|');
+    groupes.set(k, [...(groupes.get(k) || []), e]);
+  }
+  res.push(anomalie('doublon', 'a_verifier', 'Doublon possible',
+    'Même journal, même date, même tiers et même montant : vérifiez que la dépense ou la recette n’a pas été saisie deux fois.',
+    [...groupes.values()].filter(g => g.length > 1 && new Set(g.map(e => e.source_id)).size > 1)
+      .flatMap(g => g.map(e => ({ libelle: String(e.libelle || ''), date: e.date_ecriture, montant: totalDebit(e), ecritureId: e.id })))));
+
+  res.push(anomalie('libelle_court', 'a_verifier', 'Libellé absent ou trop court',
+    "Le libellé doit permettre de comprendre l'opération sans ouvrir la pièce.",
+    actNormales.filter(e => String(e.libelle || '').trim().length < 3).map(e => ({ libelle: `(${e.journal}) ${e.libelle || 'sans libellé'}`, date: e.date_ecriture, montant: totalDebit(e), ecritureId: e.id }))));
+
+  res.push(anomalie('piece_absente', 'a_verifier', 'Numéro de pièce absent',
+    'Les écritures de ventes et d’achats doivent indiquer la référence de leur pièce.',
+    actNormales.filter(e => ['VT', 'AC'].includes(String(e.journal)) && !String(e.piece_ref || '').trim()).map(e => ({ libelle: String(e.libelle || ''), date: e.date_ecriture, montant: totalDebit(e), ecritureId: e.id }))));
+
+  const enCours = x.factures.filter(f => f.statut !== 'brouillon' && f.numero && !['payée', 'annulée'].includes(String(f.statut)) && f.type_document !== 'avoir' && n(f.montant_ttc) > 0);
+  res.push(anomalie('echeance_absente', 'a_verifier', "Facture impayée sans date d'échéance",
+    "Sans échéance, impossible de suivre le retard de paiement du client.",
+    enCours.filter(f => !f.date_echeance).map(f => ({ libelle: `Facture ${f.numero} ${f.client_nom || ''}`.trim(), date: f.date_emission || f.created_at, montant: r2(f.montant_ttc) }))));
+
+  res.push(anomalie('creance_ancienne', 'a_verifier', 'Créance de plus de 90 jours',
+    'Facture impayée plus de 90 jours après son échéance : relance, ou provision pour créance douteuse à envisager.',
+    enCours.filter(f => {
+      const echeance = String(f.date_echeance || ajouterJours(String(f.date_emission || f.created_at || x.aujourdhui).slice(0, 10), 30)).slice(0, 10);
+      return ecartJours(x.aujourdhui, echeance) > 90;
+    }).map(f => ({ libelle: `Facture ${f.numero} ${f.client_nom || ''}`.trim(), date: f.date_echeance || f.date_emission, montant: r2(f.montant_ttc) }))));
+
+  res.push(anomalie('reglement_hors_wallet', 'a_verifier', 'Facture marquée payée hors Wallet',
+    "Le paiement n'est pas passé par le Wallet : à pointer avec le relevé bancaire.",
+    actNormales.filter(e => e.source_type === 'reglement').map(e => ({ libelle: String(e.libelle || ''), date: e.date_ecriture, montant: totalDebit(e), ecritureId: e.id }))));
+
+  // Sens des comptes (soldes a ce jour)
+  const soldes = new Map<string, { compte: string; aux: string; lib: string; solde: number }>();
+  for (const e of x.ecritures) for (const l of lignesDe(e)) {
+    const k = `${l.compte}|${l.compte_aux || ''}`;
+    const s = soldes.get(k) || { compte: String(l.compte), aux: String(l.compte_aux || ''), lib: String(l.lib_aux || l.lib_compte || ''), solde: 0 };
+    s.solde = r2(s.solde + n(l.debit) - n(l.credit));
+    soldes.set(k, s);
+  }
+  const sens: Element[] = [];
+  for (const s of soldes.values()) {
+    if (s.compte === banque && s.solde <= -0.01) sens.push({ libelle: `Banque ${s.compte} créditrice (découvert ?)`, montant: s.solde });
+    if (s.compte === clients && s.solde <= -0.01) sens.push({ libelle: `Client ${s.lib} créditeur : trop-perçu ou avoir à rembourser`, montant: s.solde });
+    if (s.compte === personnel && s.solde >= 0.01) sens.push({ libelle: `Salarié ${s.lib} débiteur : remboursement supérieur à ses notes de frais`, montant: s.solde });
+    if ((x.plan === 'PCG' || x.plan === 'SYSCOHADA') && /^47/.test(s.compte) && Math.abs(s.solde) >= 0.01) sens.push({ libelle: `Compte d'attente ${s.compte} non soldé`, montant: s.solde });
+  }
+  res.push(anomalie('sens_anormal', 'a_verifier', 'Compte dans un sens inhabituel',
+    "Le solde de ces comptes est dans le sens contraire de l'habitude : à expliquer ou corriger.", sens));
+
+  const moisCourant = x.aujourdhui.slice(0, 7);
+  const d = new Date(`${moisCourant}-01T00:00:00`); d.setMonth(d.getMonth() - 1);
+  const moisPrecedent = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  const ouverts = [...new Set(x.ecritures.map(e => String(e.periode)))].filter(p => p < moisPrecedent && !x.periodesVerrouillees.has(p)).sort();
+  res.push(anomalie('mois_non_verrouille', 'a_verifier', 'Mois terminé non verrouillé',
+    'Un mois terminé depuis plus d’un mois peut encore changer. Verrouillez-le une fois vérifié.',
+    ouverts.map(p => ({ libelle: p }))));
+
+  return res.filter((a): a is Anomalie => !!a);
+}
+
+export function resumeControles(anomalies: Anomalie[]) {
+  const bloquants = anomalies.filter(a => a.niveau === 'bloquant').reduce((s, a) => s + a.nb, 0);
+  const aVerifier = anomalies.filter(a => a.niveau === 'a_verifier').reduce((s, a) => s + a.nb, 0);
+  const ecartBanque = anomalies.some(a => a.code === 'ecart_banque');
+  const piecesManquantes = anomalies.find(a => a.code === 'justificatif_absent')?.nb || 0;
+  return { bloquants, aVerifier, ecartBanque, piecesManquantes, statut: bloquants > 0 ? 'bloque' : 'pre_revise' as 'bloque' | 'pre_revise' };
+}
+
+/** Avancement de l'exercice en cours : mois termines verrouilles. */
+export function avancement(periodesVerrouillees: Set<string>, aujourdhui: string) {
+  const annee = aujourdhui.slice(0, 4), moisCourant = Number(aujourdhui.slice(5, 7));
+  const termines = Array.from({ length: moisCourant - 1 }, (_, i) => `${annee}-${String(i + 1).padStart(2, '0')}`);
+  const verrouilles = termines.filter(p => periodesVerrouillees.has(p)).length;
+  return { annee: Number(annee), termines: termines.length, verrouilles, pourcent: termines.length ? Math.round((verrouilles / termines.length) * 100) : null, cloture: `${annee}-12-31` };
+}
+
+/** Ce qui a change depuis la derniere revue (toutes les ecritures si jamais revu). */
+export function nouveautes(ecritures: EcritureBase[], periodes: Ligne[], depuis: string | null) {
+  const apres = (v: unknown) => !depuis || (!!v && String(v) > depuis);
+  const elements: { type: 'nouvelle' | 'modifiee' | 'contrepassation'; ecriture: EcritureBase }[] = [];
+  for (const e of ecritures) {
+    if (apres(e.created_at)) elements.push({ type: e.source_type === 'contrepassation' ? 'contrepassation' : 'nouvelle', ecriture: e });
+    else if (apres(e.updated_at) && String(e.updated_at) !== String(e.created_at)) elements.push({ type: 'modifiee', ecriture: e });
+  }
+  elements.sort((a, b) => String(b.ecriture.updated_at || b.ecriture.created_at).localeCompare(String(a.ecriture.updated_at || a.ecriture.created_at)));
+  const moisVerrouilles = periodes.filter(p => p.statut === 'verrouillee' && apres(p.verrouillee_le)).map(p => String(p.periode)).sort();
+  return {
+    depuis,
+    nb: elements.length,
+    nouvelles: elements.filter(x => x.type === 'nouvelle').length,
+    modifiees: elements.filter(x => x.type === 'modifiee').length,
+    contrepassations: elements.filter(x => x.type === 'contrepassation').length,
+    moisVerrouilles,
+    elements: elements.slice(0, 200).map(x => ({ type: x.type, id: x.ecriture.id, date: x.ecriture.date_ecriture, journal: x.ecriture.journal, libelle: x.ecriture.libelle, montant: totalDebit(x.ecriture), statut: x.ecriture.statut })),
+  };
+}
+
+const estCompteDeBilan = (compte: string) => /^[1-5]/.test(compte);
+
+/** Balance de l'annee, mois par mois (mouvement debit - credit), avec report des comptes de bilan. */
+export function balanceMensuelle(ecritures: EcritureBase[], annee: number) {
+  const a = String(annee);
+  const comptes = new Map<string, { compte: string; libelle: string; report: number; mois: number[]; debit: number; credit: number; solde: number }>();
+  for (const e of ecritures) {
+    const p = String(e.periode || '');
+    if (p.slice(0, 4) > a) continue;
+    for (const l of lignesDe(e)) {
+      const c = String(l.compte);
+      const avant = p.slice(0, 4) < a;
+      if (avant && !estCompteDeBilan(c)) continue;
+      const ligne = comptes.get(c) || { compte: c, libelle: String(l.lib_compte || ''), report: 0, mois: Array(12).fill(0), debit: 0, credit: 0, solde: 0 };
+      const mvt = n(l.debit) - n(l.credit);
+      if (avant) ligne.report = r2(ligne.report + mvt);
+      else {
+        const m = Number(p.slice(5, 7)) - 1;
+        ligne.mois[m] = r2(ligne.mois[m] + mvt);
+        ligne.debit = r2(ligne.debit + n(l.debit));
+        ligne.credit = r2(ligne.credit + n(l.credit));
+      }
+      comptes.set(c, ligne);
+    }
+  }
+  const lignes = [...comptes.values()].map(l => ({ ...l, solde: r2(l.report + l.debit - l.credit) }))
+    .filter(l => l.report !== 0 || l.debit !== 0 || l.credit !== 0).sort((x, y) => x.compte.localeCompare(y.compte));
+  const totaux = { debit: r2(lignes.reduce((s, l) => s + l.debit, 0)), credit: r2(lignes.reduce((s, l) => s + l.credit, 0)), mois: Array.from({ length: 12 }, (_, i) => r2(lignes.reduce((s, l) => s + l.mois[i], 0))) };
+  return { annee, lignes, totaux };
+}
+
+/** Grand livre d'un compte (ou de tous) sur l'annee, avec solde cumule. */
+export function grandLivre(ecritures: EcritureBase[], annee: number, compte?: string | null) {
+  const a = String(annee);
+  const parCompte = new Map<string, { compte: string; libelle: string; report: number; lignes: Ligne[] }>();
+  const tri = [...ecritures].sort((x, y) => String(x.date_ecriture).localeCompare(String(y.date_ecriture)) || String(x.created_at).localeCompare(String(y.created_at)));
+  for (const e of tri) {
+    const p = String(e.periode || '');
+    if (p.slice(0, 4) > a) continue;
+    for (const l of lignesDe(e)) {
+      const c = String(l.compte);
+      if (compte && c !== compte) continue;
+      const avant = p.slice(0, 4) < a;
+      if (avant && !estCompteDeBilan(c)) continue;
+      const g = parCompte.get(c) || { compte: c, libelle: String(l.lib_compte || ''), report: 0, lignes: [] };
+      if (avant) g.report = r2(g.report + n(l.debit) - n(l.credit));
+      else g.lignes.push({ ecritureId: e.id, date: e.date_ecriture, journal: e.journal, numero: e.numero || null, piece: e.piece_ref, libelle: e.libelle, aux: l.compte_aux ? `${l.compte_aux} ${l.lib_aux || ''}`.trim() : '', debit: r2(l.debit), credit: r2(l.credit) });
+      parCompte.set(c, g);
+    }
+  }
+  return [...parCompte.values()].sort((x, y) => x.compte.localeCompare(y.compte)).map(g => {
+    let solde = g.report;
+    const lignes = g.lignes.map(l => { solde = r2(solde + n(l.debit) - n(l.credit)); return { ...l, solde } as Ligne; });
+    return { compte: g.compte, libelle: g.libelle, report: g.report, lignes, debit: r2(lignes.reduce((s, l) => s + l.debit, 0)), credit: r2(lignes.reduce((s, l) => s + l.credit, 0)), solde };
+  });
+}
+
+const champ = (s: unknown) => String(s ?? '').replace(/[\t\r\n|]+/g, ' ').trim();
+const montantFEC = (v: unknown) => r2(v).toFixed(2).replace('.', ',');
+const dateFEC = (iso: unknown) => String(iso || '').slice(0, 10).replace(/-/g, '');
+
+/**
+ * FEC tire de la compta enregistree. Mois verrouilles : numeros definitifs ; mois ouverts : numeros
+ * provisoires a la suite (ils changeront si une ecriture du mois est modifiee avant le verrouillage).
+ */
+export function fecDepuisBase(ecritures: EcritureBase[], annee: number, verrouilleesLe: Map<string, string>, siren: string | null, plan: PlanComptable, nomSociete?: string | null) {
+  const a = String(annee);
+  const duMois = ecritures.filter(e => String(e.periode || '').slice(0, 4) === a && lignesDe(e).length >= 2)
+    .sort((x, y) => String(x.date_ecriture).localeCompare(String(y.date_ecriture)) || String(x.created_at).localeCompare(String(y.created_at)));
+  let dernier = duMois.map(e => Number(String(e.numero || '').slice(6)) || 0).reduce((s, v) => Math.max(s, v), 0);
+  let provisoires = 0;
+  const lignes = [ENTETE_FEC.join('\t')];
+  const numeros = new Map<string, string>();
+  for (const e of duMois) {
+    let num = e.numero ? String(e.numero) : '';
+    if (!num) { dernier++; provisoires++; num = `EC${a}${String(dernier).padStart(6, '0')}`; }
+    numeros.set(String(e.id), num);
+    const valid = verrouilleesLe.get(String(e.periode)) || e.date_ecriture;
+    for (const l of [...lignesDe(e)].sort((x, y) => n(x.ordre) - n(y.ordre))) {
+      lignes.push([e.journal, JOURNAUX[e.journal] || e.journal, num, dateFEC(e.date_ecriture), l.compte, l.lib_compte, l.compte_aux || '', l.lib_aux || '', e.piece_ref || '', dateFEC(e.date_piece || e.date_ecriture), e.libelle, montantFEC(l.debit), montantFEC(l.credit), '', '', dateFEC(valid), l.montant_devise != null && l.devise_origine ? montantFEC(l.montant_devise) : '', l.devise_origine || ''].map(champ).join('\t'));
+    }
+  }
+  const sirenPropre = String(siren || '').replace(/\D/g, '').slice(0, 9);
+  return {
+    contenu: lignes.join('\r\n') + '\r\n',
+    nomFichier: plan === 'PCG'
+      ? `${sirenPropre.length === 9 ? sirenPropre : '000000000'}FEC${annee}1231.txt`
+      : `Journal-${plan}-${String(nomSociete || 'societe').normalize('NFD').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'societe'}-${annee}.txt`,
+    nbEcritures: duMois.length, provisoires, numeros,
+  };
+}

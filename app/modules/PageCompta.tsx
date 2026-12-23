@@ -67,7 +67,7 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
     setVerrouEnCours(false);
   };
 
-  const tabs=[{id:"journal",label:"📋 Journal"},{id:"bilan",label:"📊 Bilan"},{id:"tva",label:"💶 TVA"},{id:"charges",label:"💸 Charges"},{id:"fournisseurs",label:"🏭 Fournisseurs"},{id:"ia",label:"🤖 IA Fiscale"},{id:"export",label:"📤 Export"}];
+  const tabs=[{id:"journal",label:"📋 Journal"},{id:"bilan",label:"📊 Bilan"},{id:"tva",label:"💶 TVA"},{id:"charges",label:"💸 Charges"},{id:"fournisseurs",label:"🏭 Fournisseurs"},{id:"ia",label:"🤖 IA Fiscale"},{id:"export",label:"📤 Export"},{id:"cabinet",label:"🧑‍💼 Mon cabinet"}];
   if(!hasAccess(plan,"compta",modulesActifs))return <div style={{padding:20}}><UpgradeWall page="compta" plan={plan}/></div>;
 
   // Journal hors taxes, chaque mouvement une seule fois : factures payées (HT), encaissements sans
@@ -185,6 +185,7 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
     </Card>}
     {onglet==="charges"&&<TabCharges showToast={showToast} activeCompany={activeCompany}/>}
     {onglet==="fournisseurs"&&<TabFournisseurs showToast={showToast} activeCompany={activeCompany}/>}
+    {onglet==="cabinet"&&<TabCabinet showToast={showToast} activeCompany={activeCompany}/>}
     {onglet==="ia"&&<Card><STitle>🤖 Conseils IA Fiscale — Claude</STitle>
       <div style={{display:"flex",flexDirection:"column",gap:10}}>
         {[{t:"Marge actuelle",c:`Ta marge nette est de ${marge}% sur la période. ${marge<20?"C'est en dessous de la moyenne du secteur services (25-35%) — vérifie tes charges fixes.":"C'est une bonne marge pour ton secteur."}`,col:marge<20?C.orange:C.green},{t:"TVA à anticiper",c:`Tu as ${fmt(tvaAReverser,deviseCompta)} de TVA à reverser sur la période. Mets cette somme de côté pour ta prochaine déclaration.`,col:C.gold},{t:"Créances en attente",c:creancesClients>0?`Tu as ${fmt(creancesClients,deviseCompta)} de factures non encore payées. Pense à relancer les clients en retard depuis le module Facturation.`:"Aucune créance en attente, bien joué.",col:C.blue}].map((a,i)=><div key={i} style={{background:`${a.col}11`,border:`1px solid ${a.col}33`,borderRadius:8,padding:12}}>
@@ -215,6 +216,79 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
       </div>
       <div style={{marginTop:12,fontSize:10,color:C.muted}}>FEC par année civile : ventes (411/706/44571), encaissements (512, frais 6278), paiements (622/604/628), notes de frais (6xx/44566/421). Montants HT, TVA sur les encaissements. Communique-le à ton expert-comptable pour vérification avant déclaration officielle.</div>
     </Card>}
+  </div>;
+};
+
+// Mon cabinet (etape 2a) : invitation de l'expert-comptable et auto-revue par le robot
+// (les memes controles que ceux que voit le cabinet dans /cabinet).
+const TabCabinet=({showToast,activeCompany})=>{
+  const[d,setD]=useState<any>(null); // eslint-disable-line @typescript-eslint/no-explicit-any
+  const[form,setForm]=useState({email:"",nom_cabinet:""});
+  const[envoi,setEnvoi]=useState(false);
+  const charger=async()=>{
+    try{
+      const r=await fetch(`/api/comptabilite?action=cabinet${activeCompany?.id?`&company_id=${activeCompany.id}`:""}`);
+      const x=await r.json().catch(()=>({}));
+      setD(r.ok?x:{erreur:x.error||"Indisponible pour le moment"});
+    }catch{setD({erreur:"Indisponible pour le moment"});}
+  };
+  useEffect(()=>{charger();},[activeCompany?.id]);
+  const poster=async(corps)=>{
+    if(envoi)return;
+    setEnvoi(true);
+    try{
+      const r=await fetch('/api/comptabilite',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...corps,company_id:activeCompany?.id||null})});
+      const x=await r.json().catch(()=>({}));
+      if(!r.ok)showToast(`⚠️ ${x.error||"Action impossible"}`);
+      else{
+        showToast(corps.action==="retirer_cabinet"?"✅ Accès du cabinet retiré":x.renvoi?"✅ Invitation renvoyée":"✅ Invitation envoyée à votre cabinet");
+        setForm({email:"",nom_cabinet:""});
+        setD(null);
+        await charger();
+      }
+    }catch{showToast("⚠️ Action impossible");}
+    setEnvoi(false);
+  };
+  const dev=d?.devise||"EUR";
+  const dateFr=(v)=>v?new Date(v).toLocaleDateString("fr-FR"):"—";
+  if(!d)return <Card><div style={{fontSize:12,color:C.muted}}>Le robot met à jour et contrôle la comptabilité…</div></Card>;
+  if(d.erreur)return <Card><div style={{fontSize:12,color:C.muted}}>{d.erreur}</div></Card>;
+  const a=d.acces;
+  const champ={background:C.card2,border:`1px solid ${C.border}`,borderRadius:6,color:C.text,fontSize:12,padding:"8px 10px",fontFamily:"inherit"};
+  return <div style={{display:"flex",flexDirection:"column",gap:12}}>
+    <Card><STitle>🧑‍💼 Mon expert-comptable</STitle>
+      {!a&&<>
+        <div style={{fontSize:12,color:C.muted,lineHeight:1.6,marginBottom:10}}>Invitez votre cabinet : il voit votre comptabilité en lecture seule (journal, balance mois par mois, grand livre, FEC avec les justificatifs) et les contrôles du robot Xyra. Il ne voit rien d&apos;autre de votre compte. C&apos;est gratuit pour le cabinet.{activeCompany?.nom?<> Dossier : <b style={{color:C.text}}>{activeCompany.nom}</b>.</>:null}</div>
+        {d.peutGerer?<div style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"center"}}>
+          <input value={form.email} onChange={e=>setForm({...form,email:e.target.value})} placeholder="Email de l'expert-comptable" style={{...champ,minWidth:240}}/>
+          <input value={form.nom_cabinet} onChange={e=>setForm({...form,nom_cabinet:e.target.value})} placeholder="Nom du cabinet (facultatif)" style={{...champ,minWidth:200}}/>
+          <BtnGhost onClick={()=>poster({action:"inviter_cabinet",...form})}>{envoi?"Envoi…":"📩 Inviter mon cabinet"}</BtnGhost>
+        </div>:<div style={{fontSize:12,color:C.muted}}>Seul le propriétaire ou un Admin peut inviter le cabinet.</div>}
+      </>}
+      {a?.statut==="invitee"&&<div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:10,flexWrap:"wrap",fontSize:12}}>
+        <span>📩 Invitation envoyée à <b>{a.email}</b>{a.nom?` (${a.nom})`:""} le {dateFr(a.invite_le)} — <span style={{color:C.orange}}>en attente</span></span>
+        {d.peutGerer&&<div style={{display:"flex",gap:6}}><BtnGhost onClick={()=>poster({action:"inviter_cabinet",email:a.email})}>Renvoyer l&apos;invitation</BtnGhost><BtnGhost onClick={()=>window.confirm("Annuler l'invitation du cabinet ?")&&poster({action:"retirer_cabinet"})}>Annuler l&apos;invitation</BtnGhost></div>}
+      </div>}
+      {a?.statut==="active"&&<div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:10,flexWrap:"wrap",fontSize:12}}>
+        <span>✅ <b>{a.nom||a.email}</b> a accès à votre comptabilité depuis le {dateFr(a.accepte_le)} · {a.derniere_revue?`dernière revue le ${dateFr(a.derniere_revue)}`:"pas encore de revue"}{a.mode?` · ${a.mode==="equipe"?"cabinet en équipe":"expert seul"}`:""}</span>
+        {d.peutGerer&&<BtnGhost onClick={()=>window.confirm("Retirer l'accès du cabinet à votre comptabilité ?")&&poster({action:"retirer_cabinet"})}>Retirer l&apos;accès</BtnGhost>}
+      </div>}
+    </Card>
+    <Card><STitle>🤖 Ce que votre cabinet verra</STitle>
+      <div style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"center",marginBottom:10}}>
+        {d.resume.bloquants>0?<Pill color={C.red}>🔴 {d.resume.bloquants} anomalie(s) bloquante(s)</Pill>:<Pill color={C.green}>🤖 Pré-révisé par le robot</Pill>}
+        {d.resume.aVerifier>0&&<Pill color={C.orange}>🟠 {d.resume.aVerifier} point(s) à vérifier</Pill>}
+        <Pill color={d.resume.ecartBanque?C.red:C.green}>{d.resume.ecartBanque?"⚠️ Compta ≠ Wallet":"✅ Compta = Wallet au centime"}</Pill>
+        <span style={{fontSize:11,color:C.muted}}>{d.avancement.termines?`${d.avancement.verrouilles}/${d.avancement.termines} mois de ${d.avancement.annee} verrouillé(s)`:""}</span>
+      </div>
+      {d.anomalies.length===0&&<div style={{fontSize:12,color:C.muted}}>Aucun point : votre comptabilité est prête pour votre cabinet.</div>}
+      {d.anomalies.map(x=><details key={x.code} style={{borderTop:`1px solid ${C.border}`,padding:"8px 0"}}>
+        <summary style={{cursor:"pointer",fontSize:12}}><span style={{color:x.niveau==="bloquant"?C.red:C.orange}}>{x.niveau==="bloquant"?"🔴":"🟠"}</span> <b>{x.titre}</b> <Pill color={x.niveau==="bloquant"?C.red:C.orange}>{x.nb}</Pill></summary>
+        <div style={{fontSize:11,color:C.muted,margin:"6px 0"}}>{x.explication}</div>
+        {x.elements.map((el,i)=><div key={i} style={{display:"flex",justifyContent:"space-between",gap:10,fontSize:11,padding:"3px 0"}}><span>{el.libelle}{el.date?<span style={{color:C.muted}}> · {dateFr(el.date)}</span>:null}</span><span>{el.montant!=null?fmt(el.montant,dev):""}</span></div>)}
+        {x.nb>x.elements.length&&<div style={{fontSize:11,color:C.muted}}>… et {x.nb-x.elements.length} autre(s)</div>}
+      </details>)}
+    </Card>
   </div>;
 };
 
