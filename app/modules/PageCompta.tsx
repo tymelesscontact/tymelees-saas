@@ -280,6 +280,7 @@ const TabCabinet=({showToast,activeCompany})=>{
         {d.resume.aVerifier>0&&<Pill color={C.orange}>🟠 {d.resume.aVerifier} point(s) à vérifier</Pill>}
         <Pill color={d.resume.ecartBanque?C.red:C.green}>{d.resume.ecartBanque?"⚠️ Compta ≠ Wallet":"✅ Compta = Wallet au centime"}</Pill>
         <span style={{fontSize:11,color:C.muted}}>{d.avancement.termines?`${d.avancement.verrouilles}/${d.avancement.termines} mois de ${d.avancement.annee} verrouillé(s)`:""}</span>
+        {a?.statut==="active"&&d.resumeCycles?.total>0&&<Pill color={d.resumeCycles.aRevoir?C.red:C.gold}>🗂 Votre cabinet a validé {d.resumeCycles.supervises}/{d.resumeCycles.total} bloc(s){d.resumeCycles.aRevoir?` · ${d.resumeCycles.aRevoir} à revoir`:""}</Pill>}
       </div>
       {d.anomalies.length===0&&<div style={{fontSize:12,color:C.muted}}>Aucun point : votre comptabilité est prête pour votre cabinet.</div>}
       {d.anomalies.map(x=><details key={x.code} style={{borderTop:`1px solid ${C.border}`,padding:"8px 0"}}>

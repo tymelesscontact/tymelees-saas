@@ -29,6 +29,8 @@ const StatutRobot = ({ resume }: any) => !resume ? null : resume.bloquants > 0
   ? <Pill color={C.red}>🔴 Bloqué : {resume.bloquants} anomalie(s) bloquante(s)</Pill>
   : resume.aVerifier > 0 ? <Pill color={C.green}>🤖 Pré-révisé · {resume.aVerifier} point(s) à vérifier</Pill> : <Pill color={C.green}>🤖 Pré-révisé · aucun point</Pill>;
 
+const STATUT_BLOC: Record<string, [string, string]> = { bloque: ["🔴 Bloqué", C.red], pre_revise: ["🤖 Pré-révisé", C.green], revise: ["👤 Révisé", C.blue], supervise: ["✅ Supervisé", C.gold], a_revoir: ["⚠️ À revoir", C.red] };
+
 export default function EspaceCabinet() {
   const [moi, setMoi] = useState<any>(null);
   const [erreur, setErreur] = useState<string | null>(null);
@@ -37,6 +39,7 @@ export default function EspaceCabinet() {
   const [form, setForm] = useState({ nom: "", mode: "solo" });
   const [enCours, setEnCours] = useState(false);
   const [dossierId, setDossierId] = useState<string | null>(null);
+  const [emailMembre, setEmailMembre] = useState("");
 
   const showToast = (m: string) => { setToast(m); setTimeout(() => setToast(null), 4000); };
 
@@ -82,6 +85,20 @@ export default function EspaceCabinet() {
     const cab = moi?.cabinets?.[0];
     if (!cab || cab.mode === mode) return;
     try { await poster({ action: "mode", cabinet_id: cab.id, mode }); showToast("✅ Mode de travail enregistré"); await chargerMoi(); }
+    catch (e: any) { showToast(`⚠️ ${e.message}`); }
+  };
+  const ajouterMembre = async () => {
+    const cab = moi?.cabinets?.[0];
+    if (!cab || enCours) return;
+    setEnCours(true);
+    try { await poster({ action: "inviter_membre", cabinet_id: cab.id, email: emailMembre }); showToast("✅ Collaborateur ajouté : il reçoit un email pour se connecter"); setEmailMembre(""); await chargerMoi(); }
+    catch (e: any) { showToast(`⚠️ ${e.message}`); }
+    setEnCours(false);
+  };
+  const retirerMembre = async (membre: any) => {
+    const cab = moi?.cabinets?.[0];
+    if (!cab || !window.confirm(`Retirer ${membre.email} du cabinet ? Il n'aura plus accès aux dossiers.`)) return;
+    try { await poster({ action: "retirer_membre", cabinet_id: cab.id, membre_id: membre.id }); showToast("Collaborateur retiré"); await chargerMoi(); }
     catch (e: any) { showToast(`⚠️ ${e.message}`); }
   };
   const deconnexion = async () => { try { await fetch("/api/session", { method: "DELETE" }); } catch { /* redirection quand meme */ } window.location.assign("/login"); };
@@ -138,6 +155,19 @@ export default function EspaceCabinet() {
           </div>
         </Card>
 
+        {cabinet.mode === "equipe" && cabinet.role === "expert" && <Card style={{ marginBottom: 14 }}>
+          <div style={{ fontSize: 14, fontWeight: 700, marginBottom: 4 }}>👥 Mon équipe</div>
+          <div style={{ fontSize: 11, color: C.muted, marginBottom: 10 }}>Vos collaborateurs révisent les blocs ; vous supervisez. Une même personne ne peut pas réviser puis superviser le même bloc.</div>
+          {(cabinet.membres || []).map((mb: any) => <div key={mb.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, padding: "6px 0", borderTop: `1px solid ${C.border}`, flexWrap: "wrap" }}>
+            <div style={{ fontSize: 13 }}>{mb.email} {mb.moi && <span style={{ color: C.muted, fontSize: 11 }}>(vous)</span>} <Pill color={mb.role === "expert" ? C.gold : C.blue}>{mb.role === "expert" ? "Expert-comptable" : "Collaborateur"}</Pill></div>
+            {mb.role === "collaborateur" && <BtnGhost onClick={() => retirerMembre(mb)}>Retirer</BtnGhost>}
+          </div>)}
+          <div style={{ display: "flex", gap: 8, marginTop: 10, flexWrap: "wrap" }}>
+            <input value={emailMembre} onChange={e => setEmailMembre(e.target.value)} placeholder="email@cabinet.fr" style={{ ...champ, minWidth: 240 }} />
+            <Btn onClick={ajouterMembre} disabled={enCours || !emailMembre.includes("@")}>Ajouter un collaborateur</Btn>
+          </div>
+        </Card>}
+
         <Card>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
             <div style={{ fontSize: 15, fontWeight: 700 }}>Mes clients</div>
@@ -146,12 +176,13 @@ export default function EspaceCabinet() {
           {clients === null && <div style={{ fontSize: 12, color: C.muted }}>Le robot met à jour et contrôle chaque dossier…</div>}
           {clients?.length === 0 && <div style={{ fontSize: 12, color: C.muted, padding: 12 }}>Aucun client pour le moment. Vos clients vous invitent depuis Xyra : Comptabilité &gt; Mon cabinet.</div>}
           {!!clients?.length && <div style={{ overflowX: "auto" }}><table style={{ width: "100%", borderCollapse: "collapse" }}>
-            <thead><tr><th style={th}>Client</th><th style={th}>Contrôle du robot</th><th style={th}>Avancement {new Date().getFullYear()}</th><th style={th}>Compta = Wallet</th><th style={th}>Pièces manquantes</th><th style={th}>Nouveautés</th><th style={th}>Clôture</th><th style={th}></th></tr></thead>
+            <thead><tr><th style={th}>Client</th><th style={th}>Contrôle du robot</th><th style={th}>Avancement {new Date().getFullYear()}</th><th style={th}>Blocs validés</th><th style={th}>Compta = Wallet</th><th style={th}>Pièces manquantes</th><th style={th}>Nouveautés</th><th style={th}>Clôture</th><th style={th}></th></tr></thead>
             <tbody>{clients.map(c => <tr key={c.id}>
               <td style={td}><b>{c.societe || c.entreprise}</b>{c.societe && <div style={{ fontSize: 10, color: C.muted }}>{c.entreprise}</div>}</td>
-              {c.erreur ? <td style={{ ...td, color: C.orange }} colSpan={6}>{c.erreur}</td> : <>
+              {c.erreur ? <td style={{ ...td, color: C.orange }} colSpan={7}>{c.erreur}</td> : <>
                 <td style={td}><StatutRobot resume={c.resume} /></td>
                 <td style={td}>{c.avancement?.termines ? <><b>{c.avancement.pourcent} %</b> <span style={{ fontSize: 10, color: C.muted }}>({c.avancement.verrouilles}/{c.avancement.termines} mois verrouillés)</span></> : <span style={{ color: C.muted }}>Exercice commencé</span>}</td>
+                <td style={td}>{c.resumeCycles?.total ? <><b>{c.resumeCycles.supervises}/{c.resumeCycles.total}</b>{c.resumeCycles.aRevoir > 0 && <> <Pill color={C.red}>{c.resumeCycles.aRevoir} à revoir</Pill></>}</> : <span style={{ color: C.muted }}>—</span>}</td>
                 <td style={td}>{c.resume?.ecartBanque ? <Pill color={C.red}>⚠️ Écart</Pill> : <Pill color={C.green}>✅ Au centime</Pill>}</td>
                 <td style={td}>{c.resume?.piecesManquantes ? <Pill color={C.orange}>{c.resume.piecesManquantes}</Pill> : <span style={{ color: C.muted }}>0</span>}</td>
                 <td style={td}>{c.nouveautes ? <Pill color={C.blue}>{c.nouveautes} {c.depuis ? "depuis votre revue" : "(première visite)"}</Pill> : <span style={{ color: C.muted }}>Rien de neuf</span>}</td>
@@ -180,16 +211,18 @@ function Dossier({ accesId, onRetour, showToast }: any) {
   const [balanceChargee, setBalanceChargee] = useState<{ cle: string; donnees: any } | null>(null);
   const [glCharge, setGlCharge] = useState<{ cle: string; liste: any[] } | null>(null);
   const [compteGL, setCompteGL] = useState("");
+  const [revueChargee, setRevueChargee] = useState<{ cle: string; donnees: any } | null>(null);
+  const [actionBloc, setActionBloc] = useState<string | null>(null);
   const [telechargement, setTelechargement] = useState<string | null>(null);
   const base = `/api/cabinet?acces=${encodeURIComponent(accesId)}`;
 
   const charger = useCallback(async () => {
-    const r = await fetch(`${base}&action=dossier`);
+    const r = await fetch(`${base}&action=dossier&annee=${annee}`);
     const x = await r.json().catch(() => ({}));
     if (!r.ok) { setErreur(x.error || "Dossier indisponible"); return; }
     setErreur(null);
     setD(x);
-  }, [base]);
+  }, [base, annee]);
   useEffect(() => { charger(); }, [charger]);
   useEffect(() => {
     if (onglet !== "journal") return;
@@ -203,6 +236,11 @@ function Dossier({ accesId, onRetour, showToast }: any) {
     if (onglet !== "grandlivre") return;
     fetch(`${base}&action=grandlivre&annee=${annee}${compteGL ? `&compte=${compteGL}` : ""}`).then(r => r.json()).then(x => setGlCharge({ cle: `${annee}|${compteGL}`, liste: x.comptes || [] })).catch(() => setGlCharge({ cle: `${annee}|${compteGL}`, liste: [] }));
   }, [onglet, annee, compteGL, base]);
+  useEffect(() => {
+    if (onglet !== "mois") return;
+    fetch(`${base}&action=revue_mois&periode=${periode}`).then(r => r.json()).then(x => setRevueChargee({ cle: periode, donnees: x })).catch(() => setRevueChargee({ cle: periode, donnees: { etapes: [] } }));
+  }, [onglet, periode, base]);
+  const revueMois = revueChargee?.cle === periode ? revueChargee.donnees : null;
   const ecritures = journalCharge?.cle === periode ? journalCharge.liste : null;
   const balance = balanceChargee?.cle === String(annee) ? balanceChargee.donnees : null;
   const comptes = glCharge?.cle === `${annee}|${compteGL}` ? glCharge.liste : null;
@@ -226,7 +264,17 @@ function Dossier({ accesId, onRetour, showToast }: any) {
     fenetre?.close();
     showToast(`⚠️ ${x.error || "Pièce introuvable"}`);
   };
-  const telecharger = async (action: "fec" | "fec_zip") => {
+  const actionSurBloc = async (cycle: string, corps: any, message: string) => {
+    if (actionBloc) return;
+    setActionBloc(cycle);
+    try {
+      const r = await fetch("/api/cabinet", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ acces_id: accesId, annee, cycle, ...corps }) });
+      const x = await r.json().catch(() => ({}));
+      if (!r.ok) showToast(`⚠️ ${x.error || "Action impossible"}`); else { showToast(message); await charger(); }
+    } catch { showToast("⚠️ Action impossible"); }
+    finally { setActionBloc(null); }
+  };
+  const telecharger = async (action: "fec" | "fec_zip" | "pdf") => {
     if (telechargement) return;
     setTelechargement(action);
     try {
@@ -247,7 +295,7 @@ function Dossier({ accesId, onRetour, showToast }: any) {
   const bloquants = d.anomalies.filter((a: any) => a.niveau === "bloquant");
   const aVerifier = d.anomalies.filter((a: any) => a.niveau === "a_verifier");
   const nv = d.nouveautes;
-  const onglets = [["controles", `🤖 Contrôles (${d.resume.bloquants + d.resume.aVerifier})`], ["nouveautes", `🆕 Nouveautés (${nv.nb})`], ["journal", "📋 Journal"], ["balance", "⚖️ Balance mois par mois"], ["grandlivre", "📒 Grand livre"], ["exports", "📤 Exports"]];
+  const onglets = [["controles", `🤖 Contrôles (${d.resume.bloquants + d.resume.aVerifier})`], ["blocs", `🗂 Révision par blocs (${d.resumeCycles?.supervises || 0}/${d.resumeCycles?.total || 0})`], ["mois", "📅 Revue du mois"], ["nouveautes", `🆕 Nouveautés (${nv.nb})`], ["journal", "📋 Journal"], ["balance", "⚖️ Balance mois par mois"], ["grandlivre", "📒 Grand livre"], ["exports", "📤 Exports"]];
   const selAnnee = <select value={annee} onChange={e => setAnnee(Number(e.target.value))} style={champ}>{[0, 1, 2].map(k => new Date().getFullYear() - k).map(y => <option key={y} value={y}>Exercice {y}</option>)}</select>;
 
   return <div>
@@ -288,6 +336,90 @@ function Dossier({ accesId, onRetour, showToast }: any) {
         </details>)}
       </Card>)}
     </>}
+
+    {onglet === "blocs" && <>
+      <Card style={{ marginBottom: 10 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+          <div style={{ fontSize: 12, color: C.muted, lineHeight: 1.6 }}>
+            {d.acces.mode === "equipe" ? <>Mode <b style={{ color: C.text }}>en équipe</b> : le robot pré-révise, un collaborateur <b style={{ color: C.text }}>révise</b>, l&apos;expert-comptable <b style={{ color: C.text }}>supervise</b>.</> : <>Mode <b style={{ color: C.text }}>seul</b> : le robot fait la première validation, vous faites la validation finale.</>}
+            <br />Un bloc ne peut pas être validé tant qu&apos;il reste une anomalie bloquante. S&apos;il change après validation, il repasse <b style={{ color: C.red }}>À revoir</b> et les comptes touchés sont en rouge.
+          </div>
+          {selAnnee}
+        </div>
+        {d.resumeCycles && <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 10 }}>
+          <Pill color={C.gold}>✅ {d.resumeCycles.supervises} supervisé(s)</Pill>
+          {d.acces.mode === "equipe" && <Pill color={C.blue}>👤 {d.resumeCycles.revises} révisé(s)</Pill>}
+          {d.resumeCycles.aRevoir > 0 && <Pill color={C.red}>⚠️ {d.resumeCycles.aRevoir} à revoir</Pill>}
+          {d.resumeCycles.bloques > 0 && <Pill color={C.red}>🔴 {d.resumeCycles.bloques} bloqué(s)</Pill>}
+          <Pill color={C.muted}>{d.resumeCycles.total} bloc(s)</Pill>
+        </div>}
+      </Card>
+      {!d.cycles?.length && <Card><div style={{ fontSize: 12, color: C.muted }}>Aucune écriture en {annee}.</div></Card>}
+      {(d.cycles || []).map((c: any) => { const [lib, coul] = STATUT_BLOC[c.statut] || [c.statut, C.muted]; return <Card key={c.id} style={{ marginBottom: 10, borderColor: c.statut === "a_revoir" ? C.red + "88" : C.border }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10, flexWrap: "wrap" }}>
+          <div>
+            <div style={{ fontSize: 14, fontWeight: 700 }}>{c.nom} <Pill color={coul}>{lib}</Pill></div>
+            <div style={{ fontSize: 11, color: C.muted, marginTop: 4 }}>
+              {c.validation?.revise_par && <>Révisé par {c.validation.revise_par}{c.validation.revise_le ? ` le ${dateFr(c.validation.revise_le)}` : ""}. </>}
+              {c.validation?.supervise_par && <>Supervisé par {c.validation.supervise_par}{c.validation.supervise_le ? ` le ${dateFr(c.validation.supervise_le)}` : ""}.</>}
+              {!c.validation && (c.bloque ? (c.bloquantsGlobaux ? "Anomalie bloquante sur tout le dossier : voir l'onglet Contrôles." : "Corrigez d'abord les anomalies bloquantes de ce bloc.") : "Le robot n'a trouvé aucune anomalie bloquante : prêt à valider.")}
+              {c.anomalies.aVerifier > 0 && <> · {c.anomalies.aVerifier} point(s) à vérifier</>}
+            </div>
+          </div>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            {c.peutReviser && <Btn color={C.blue} disabled={!!actionBloc} onClick={() => actionSurBloc(c.id, { action: "valider_cycle", niveau: "revision" }, "✅ Bloc marqué comme révisé")}>👤 Marquer comme révisé</Btn>}
+            {c.peutSuperviser && <Btn disabled={!!actionBloc} onClick={() => actionSurBloc(c.id, { action: "valider_cycle", niveau: "supervision" }, d.acces.mode === "equipe" ? "✅ Bloc supervisé" : "✅ Bloc validé")}>{d.acces.mode === "equipe" ? "✅ Superviser" : "✅ Valider le bloc"}</Btn>}
+            {c.peutAnnuler && <BtnGhost disabled={!!actionBloc} onClick={() => { if (window.confirm(`Annuler la validation du bloc « ${c.nom} » ?`)) actionSurBloc(c.id, { action: "annuler_validation" }, "Validation annulée"); }}>Annuler la validation</BtnGhost>}
+          </div>
+        </div>
+        {c.statut === "a_revoir" && c.ecrituresModifiees?.length > 0 && <div style={{ marginTop: 10, border: `1px solid ${C.red}55`, borderRadius: 8, padding: 10 }}>
+          <div style={{ fontSize: 12, fontWeight: 700, color: C.red, marginBottom: 6 }}>Écritures ajoutées ou modifiées depuis la validation</div>
+          <table style={{ width: "100%", borderCollapse: "collapse" }}><tbody>{c.ecrituresModifiees.map((e: any) => <tr key={e.id}>
+            <td style={{ ...td, whiteSpace: "nowrap" }}>{dateFr(e.date)}</td><td style={td}>{e.journal}</td><td style={td}>{e.libelle}{e.statut !== "active" && <> <Pill color={C.muted}>{e.statut === "remplacee" ? "remplacée" : "annulée"}</Pill></>}</td><td style={tdN}>{m(e.montant)}</td>
+          </tr>)}</tbody></table>
+        </div>}
+        <details style={{ marginTop: 10 }} open={c.statut === "a_revoir"}>
+          <summary style={{ cursor: "pointer", fontSize: 12, color: C.gold }}>Comptes du bloc ({c.comptes.length}){c.anomalies.liste.length ? ` et ${c.anomalies.liste.length} point(s) du robot` : ""}</summary>
+          <div style={{ overflowX: "auto", marginTop: 6 }}><table style={{ width: "100%", borderCollapse: "collapse" }}>
+            <thead><tr><th style={th}>Compte</th><th style={th}>Libellé</th><th style={{ ...th, textAlign: "right" }}>Solde {annee}</th><th style={{ ...th, textAlign: "right" }}>Solde {annee - 1}</th><th style={{ ...th, textAlign: "right" }}>Variation</th></tr></thead>
+            <tbody>{c.comptes.map((l: any) => <tr key={l.compte} style={l.modifie ? { color: C.red } : {}}>
+              <td style={td}><button onClick={() => { setCompteGL(l.compte); setOnglet("grandlivre"); }} style={{ background: "none", border: "none", color: l.modifie ? C.red : C.gold, cursor: "pointer", padding: 0, fontFamily: "inherit", fontSize: 12 }}>{l.compte}</button>{l.modifie && " ●"}</td>
+              <td style={td}>{l.libelle}</td><td style={tdN}>{m(l.solde)}</td><td style={{ ...tdN, color: l.modifie ? C.red : C.muted }}>{m(l.soldeN1)}</td><td style={tdN}>{m(l.variation)}</td>
+            </tr>)}</tbody>
+          </table></div>
+          {c.comptesModifies?.length > 0 && <div style={{ fontSize: 11, color: C.red, marginTop: 4 }}>● Compte dont le solde a changé depuis la validation.</div>}
+          {c.anomalies.liste.length > 0 && <table style={{ width: "100%", borderCollapse: "collapse", marginTop: 8 }}><tbody>{c.anomalies.liste.map((x: any, i: number) => <tr key={i}>
+            <td style={td}><Pill color={x.niveau === "bloquant" ? C.red : C.orange}>{x.niveau === "bloquant" ? "Bloquant" : "À vérifier"}</Pill></td><td style={td}><b>{x.titre}</b> : {x.element.libelle}</td><td style={tdN}>{x.element.montant != null ? m(x.element.montant) : ""}</td>
+          </tr>)}</tbody></table>}
+        </details>
+      </Card>; })}
+    </>}
+
+    {onglet === "mois" && <Card>
+      <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 12, flexWrap: "wrap" }}>
+        <span style={{ fontSize: 12, color: C.muted }}>Mois</span>
+        <input type="month" value={periode} onChange={e => setPeriode(e.target.value)} style={champ} />
+        <span style={{ fontSize: 11, color: C.muted }}>Revue guidée en 5 étapes, préparée par le robot. Facultative : la validation obligatoire reste celle du bilan.</span>
+      </div>
+      {!revueMois ? <div style={{ fontSize: 12, color: C.muted }}>Le robot prépare la revue…</div> : revueMois.error ? <div style={{ fontSize: 12, color: C.red }}>{revueMois.error}</div> :
+        (revueMois.etapes || []).map((et: any, i: number) => <div key={et.id} style={{ display: "flex", gap: 12, borderTop: i ? `1px solid ${C.border}` : "none", padding: "12px 0" }}>
+          <div style={{ width: 28, height: 28, borderRadius: 14, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 700, fontSize: 13, background: (et.ok ? C.green : C.orange) + "22", color: et.ok ? C.green : C.orange }}>{i + 1}</div>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontSize: 13, fontWeight: 700 }}>{et.titre} {et.ok ? <Pill color={C.green}>✅ OK</Pill> : <Pill color={C.orange}>À regarder</Pill>}</div>
+            <div style={{ fontSize: 12, color: C.muted, marginTop: 3 }}>{et.detail}</div>
+            {et.id === "banque" && <div style={{ fontSize: 12, marginTop: 4 }}>Encaissé : <b style={{ color: C.green }}>{m(et.entrees)}</b> · Payé : <b style={{ color: C.red }}>{m(et.sorties)}</b></div>}
+            {et.id === "a_jour" && revueMois.nbEcritures > 0 && <BtnGhost onClick={() => setOnglet("journal")} style={{ marginTop: 6 }}>Voir le journal du mois</BtnGhost>}
+            {et.anomalies?.length > 0 && <table style={{ width: "100%", borderCollapse: "collapse", marginTop: 6 }}><tbody>{et.anomalies.flatMap((a: any) => a.elements.map((el: any, k: number) => <tr key={a.code + k}>
+              <td style={td}><Pill color={a.niveau === "bloquant" ? C.red : C.orange}>{a.titre}</Pill></td><td style={td}>{el.libelle}</td><td style={tdN}>{el.montant != null ? m(el.montant) : ""}</td>
+            </tr>))}</tbody></table>}
+            {et.variations?.length > 0 && <table style={{ width: "100%", borderCollapse: "collapse", marginTop: 6 }}>
+              <thead><tr><th style={th}>Compte</th><th style={th}>Libellé</th><th style={{ ...th, textAlign: "right" }}>Ce mois</th><th style={{ ...th, textAlign: "right" }}>Moyenne 3 mois</th></tr></thead>
+              <tbody>{et.variations.map((v: any) => <tr key={v.compte}><td style={td}>{v.compte}</td><td style={td}>{v.libelle}</td><td style={{ ...tdN, color: C.orange }}>{m(v.mois)}</td><td style={tdN}>{m(v.moyenne)}</td></tr>)}</tbody>
+            </table>}
+            {et.sens?.length > 0 && <div style={{ fontSize: 11, color: C.orange, marginTop: 4 }}>Sens inhabituel : {et.sens.map((x: any) => x.libelle).join(" · ")}</div>}
+          </div>
+        </div>)}
+    </Card>}
 
     {onglet === "nouveautes" && <Card>
       {nv.moisVerrouilles.length > 0 && <div style={{ fontSize: 12, marginBottom: 10 }}>🔒 Mois verrouillé(s) depuis : {nv.moisVerrouilles.map(nomMois).join(", ")}</div>}
@@ -370,6 +502,11 @@ function Dossier({ accesId, onRetour, showToast }: any) {
           <div style={{ fontSize: 13, fontWeight: 700, color: C.gold }}>FEC + justificatifs (.zip)</div>
           <div style={{ fontSize: 11, color: C.muted, margin: "4px 0 10px" }}>Le FEC, les factures en PDF, les justificatifs des notes de frais et un index qui relie chaque écriture à sa pièce.</div>
           <Btn onClick={() => telecharger("fec_zip")} disabled={!!telechargement}>{telechargement === "fec_zip" ? "Préparation…" : "Télécharger"}</Btn>
+        </div>
+        <div style={{ border: `1px solid ${C.border}`, borderRadius: 8, padding: 12 }}>
+          <div style={{ fontSize: 13, fontWeight: 700, color: C.gold }}>Dossier de révision (PDF)</div>
+          <div style={{ fontSize: 11, color: C.muted, margin: "4px 0 10px" }}>Synthèse, blocs avec qui les a validés et quand, contrôles du robot, balance et index des pièces avec un lien vers chacune.</div>
+          <Btn onClick={() => telecharger("pdf")} disabled={!!telechargement}>{telechargement === "pdf" ? "Préparation…" : "Télécharger"}</Btn>
         </div>
       </div>
     </Card>}

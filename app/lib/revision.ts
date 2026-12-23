@@ -20,7 +20,7 @@ const STATUTS_SORTIE_PAYEE = ['viré', 'confirmé'];
 const lignesDe = (e: EcritureBase) => (e.lignes_ecriture || []) as Ligne[];
 
 export type Niveau = 'bloquant' | 'a_verifier';
-export type Element = { libelle: string; date?: string | null; montant?: number | null; ecritureId?: string | null };
+export type Element = { libelle: string; date?: string | null; montant?: number | null; ecritureId?: string | null; compte?: string | null };
 export type Anomalie = { code: string; niveau: Niveau; titre: string; explication: string; nb: number; elements: Element[] };
 
 export type EntreeControles = {
@@ -60,7 +60,7 @@ export function controler(x: EntreeControles): Anomalie[] {
   res.push(anomalie('compte_invalide', 'bloquant', 'Compte hors du plan comptable',
     'Chaque ligne doit être imputée sur un compte numérique du plan comptable (classes 1 à 8).',
     x.ecritures.flatMap(e => lignesDe(e).filter(l => !/^[1-8]\d{2,}$/.test(String(l.compte || '')))
-      .map(l => ({ libelle: `${l.compte || '(vide)'} — ${e.libelle || ''}`, date: e.date_ecriture, montant: r2(n(l.debit) || n(l.credit)), ecritureId: e.id })))));
+      .map(l => ({ libelle: `${l.compte || '(vide)'} — ${e.libelle || ''}`, date: e.date_ecriture, montant: r2(n(l.debit) || n(l.credit)), compte: String(l.compte || '') })))));
 
   const clesEnBase = new Set(actNormales.map(e => String(e.cle)));
   res.push(anomalie('non_enregistre', 'bloquant', 'Document absent de la comptabilité',
@@ -149,10 +149,10 @@ export function controler(x: EntreeControles): Anomalie[] {
   }
   const sens: Element[] = [];
   for (const s of soldes.values()) {
-    if (s.compte === banque && s.solde <= -0.01) sens.push({ libelle: `Banque ${s.compte} créditrice (découvert ?)`, montant: s.solde });
-    if (s.compte === clients && s.solde <= -0.01) sens.push({ libelle: `Client ${s.lib} créditeur : trop-perçu ou avoir à rembourser`, montant: s.solde });
-    if (s.compte === personnel && s.solde >= 0.01) sens.push({ libelle: `Salarié ${s.lib} débiteur : remboursement supérieur à ses notes de frais`, montant: s.solde });
-    if ((x.plan === 'PCG' || x.plan === 'SYSCOHADA') && /^47/.test(s.compte) && Math.abs(s.solde) >= 0.01) sens.push({ libelle: `Compte d'attente ${s.compte} non soldé`, montant: s.solde });
+    if (s.compte === banque && s.solde <= -0.01) sens.push({ libelle: `Banque ${s.compte} créditrice (découvert ?)`, montant: s.solde, compte: s.compte });
+    if (s.compte === clients && s.solde <= -0.01) sens.push({ libelle: `Client ${s.lib} créditeur : trop-perçu ou avoir à rembourser`, montant: s.solde, compte: s.compte });
+    if (s.compte === personnel && s.solde >= 0.01) sens.push({ libelle: `Salarié ${s.lib} débiteur : remboursement supérieur à ses notes de frais`, montant: s.solde, compte: s.compte });
+    if ((x.plan === 'PCG' || x.plan === 'SYSCOHADA') && /^47/.test(s.compte) && Math.abs(s.solde) >= 0.01) sens.push({ libelle: `Compte d'attente ${s.compte} non soldé`, montant: s.solde, compte: s.compte });
   }
   res.push(anomalie('sens_anormal', 'a_verifier', 'Compte dans un sens inhabituel',
     "Le solde de ces comptes est dans le sens contraire de l'habitude : à expliquer ou corriger.", sens));
@@ -294,5 +294,157 @@ export function fecDepuisBase(ecritures: EcritureBase[], annee: number, verrouil
       ? `${sirenPropre.length === 9 ? sirenPropre : '000000000'}FEC${annee}1231.txt`
       : `Journal-${plan}-${String(nomSociete || 'societe').normalize('NFD').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'societe'}-${annee}.txt`,
     nbEcritures: duMois.length, provisoires, numeros,
+  };
+}
+
+// ── Revision par blocs (etape 2b) ───────────────────────────────────────────
+// Les comptes sont regroupes en blocs (cycles de revision). Un bloc sans mouvement ni anomalie
+// n'apparait pas (pas de stock = pas de bloc stock). Statut d'un bloc :
+// bloque (anomalie bloquante) / pre_revise (robot) / revise (collaborateur) / supervise (expert)
+// / a_revoir (valide puis modifie : ses comptes ont bouge depuis la validation).
+
+export type CycleId = 'tresorerie' | 'ventes' | 'achats' | 'personnel' | 'etat' | 'groupe' | 'capitaux' | 'autres';
+export const NOMS_CYCLES: Record<CycleId, string> = {
+  tresorerie: 'Trésorerie', ventes: 'Ventes et clients', achats: 'Achats et charges', personnel: 'Personnel',
+  etat: 'TVA et impôts', groupe: 'Groupe et associés', capitaux: 'Capitaux et immobilisations', autres: 'Autres comptes',
+};
+const PREFIXES: Record<string, Partial<Record<CycleId, string[]>>> = {
+  PCG: { tresorerie: ['5'], ventes: ['41', '7'], achats: ['40', '6'], personnel: ['42', '43', '64'], etat: ['44', '63', '69'], groupe: ['45'], capitaux: ['1', '2', '3'] },
+  SYSCOHADA: { tresorerie: ['5'], ventes: ['41', '7'], achats: ['40', '6'], personnel: ['42', '43', '66'], etat: ['44', '64', '89'], groupe: ['45', '46'], capitaux: ['1', '2', '3'] },
+  CGNC: { tresorerie: ['5'], ventes: ['34', '7'], achats: ['44', '6'], personnel: ['443', '617'], etat: ['345', '445'], groupe: ['446'], capitaux: ['1', '2', '3'] },
+};
+const ORDRE_CYCLES: CycleId[] = ['tresorerie', 'ventes', 'achats', 'personnel', 'etat', 'groupe', 'capitaux', 'autres'];
+
+/** Bloc d'un compte : le prefixe le plus long l'emporte (ex. CGNC 443 personnel avant 44 achats). */
+export function cycleDuCompte(compte: string, plan: PlanComptable): CycleId {
+  const table = PREFIXES[plan] || PREFIXES.PCG;
+  let meilleur: CycleId = 'autres', long = 0;
+  for (const [cycle, prefixes] of Object.entries(table) as [CycleId, string[]][]) {
+    for (const p of prefixes) if (String(compte).startsWith(p) && p.length > long) { meilleur = cycle; long = p.length; }
+  }
+  return meilleur;
+}
+
+// Bloc des anomalies qui ne portent pas sur une ecriture ou un compte precis
+const CYCLE_ANOMALIE: Record<string, CycleId> = { ecart_banque: 'tresorerie', reglement_hors_wallet: 'tresorerie', justificatif_absent: 'achats', echeance_absente: 'ventes', creance_ancienne: 'ventes' };
+// Anomalies qui concernent tout le dossier : elles bloquent tous les blocs
+const ANOMALIES_GLOBALES = ['non_enregistre', 'mois_non_verrouille'];
+
+/** Instantane d'un bloc sur l'exercice : empreinte (change si une ligne bouge) et soldes par compte. */
+export function instantaneCycle(ecritures: EcritureBase[], annee: number, cycle: CycleId, plan: PlanComptable) {
+  const a = String(annee);
+  const parts: string[] = [];
+  const soldes: Record<string, number> = {};
+  for (const e of ecritures) {
+    if (String(e.periode || '').slice(0, 4) !== a) continue;
+    for (const l of lignesDe(e)) {
+      const c = String(l.compte);
+      if (cycleDuCompte(c, plan) !== cycle) continue;
+      parts.push([e.id, c, l.compte_aux || '', r2(l.debit), r2(l.credit)].join(':'));
+      soldes[c] = r2((soldes[c] || 0) + n(l.debit) - n(l.credit));
+    }
+  }
+  parts.sort();
+  let h1 = 0x811c9dc5, h2 = 0x01000193;
+  const s = parts.join('|');
+  for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0; h2 = Math.imul(h2 ^ c, 0x5bd1e995) >>> 0; }
+  return { empreinte: `${parts.length}-${h1.toString(16)}${h2.toString(16)}`, soldes };
+}
+
+export type Validation = Ligne & { cycle: string; statut: 'revise' | 'supervise'; empreinte: string; soldes?: Record<string, number> | null; revise_le?: string | null; supervise_le?: string | null };
+export type StatutCycle = 'bloque' | 'pre_revise' | 'revise' | 'supervise' | 'a_revoir';
+
+/**
+ * Etat de chaque bloc de l'exercice. mode : 'solo' (robot puis expert) ou 'equipe'
+ * (robot, collaborateur, puis expert). Les droits d'action dependent du role de la personne.
+ */
+export function etatCycles(x: { ecritures: EcritureBase[]; anomalies: Anomalie[]; validations: Validation[]; annee: number; plan: PlanComptable; mode: 'solo' | 'equipe'; role?: 'expert' | 'collaborateur' | null; userId?: string | null }) {
+  const parId = new Map(x.ecritures.map(e => [String(e.id), e]));
+  const balN = balanceMensuelle(x.ecritures, x.annee), balN1 = balanceMensuelle(x.ecritures, x.annee - 1);
+  const soldeN1 = new Map(balN1.lignes.map(l => [l.compte, l.solde]));
+  // Anomalies rangees par bloc
+  const parCycle = new Map<CycleId, { bloquants: number; aVerifier: number; liste: { code: string; titre: string; niveau: Niveau; element: Element }[] }>();
+  const ajouter = (c: CycleId, a: Anomalie, el: Element) => {
+    const v = parCycle.get(c) || { bloquants: 0, aVerifier: 0, liste: [] };
+    if (a.niveau === 'bloquant') v.bloquants++; else v.aVerifier++;
+    v.liste.push({ code: a.code, titre: a.titre, niveau: a.niveau, element: el });
+    parCycle.set(c, v);
+  };
+  let bloquantsGlobaux = 0;
+  for (const a of x.anomalies) {
+    if (ANOMALIES_GLOBALES.includes(a.code)) { if (a.niveau === 'bloquant') bloquantsGlobaux += a.nb; continue; }
+    for (const el of a.elements) {
+      const cycles = new Set<CycleId>();
+      if (el.compte) cycles.add(cycleDuCompte(el.compte, x.plan));
+      else if (el.ecritureId && parId.has(String(el.ecritureId))) lignesDe(parId.get(String(el.ecritureId))!).forEach(l => cycles.add(cycleDuCompte(String(l.compte), x.plan)));
+      else cycles.add(CYCLE_ANOMALIE[a.code] || 'autres');
+      cycles.forEach(c => ajouter(c, a, el));
+    }
+  }
+  const a = String(x.annee);
+  return ORDRE_CYCLES.map(id => {
+    const comptes = balN.lignes.filter(l => cycleDuCompte(l.compte, x.plan) === id);
+    const anomalies = parCycle.get(id) || { bloquants: 0, aVerifier: 0, liste: [] };
+    const val = x.validations.find(v => v.cycle === id) || null;
+    if (!comptes.length && !anomalies.liste.length && !val) return null;
+    const inst = instantaneCycle(x.ecritures, x.annee, id, x.plan);
+    const change = !!val && val.empreinte !== inst.empreinte;
+    const dateVisa = val ? String(val.supervise_le || val.revise_le || '') : '';
+    // Comptes et ecritures qui ont bouge depuis la validation
+    const comptesModifies = change ? [...new Set([...Object.keys(inst.soldes), ...Object.keys(val?.soldes || {})])].filter(c => r2(inst.soldes[c] || 0) !== r2(val?.soldes?.[c] || 0)) : [];
+    const ecrituresModifiees = change ? x.ecritures.filter(e => String(e.periode || '').slice(0, 4) === a && (String(e.created_at) > dateVisa || String(e.updated_at) > dateVisa) && lignesDe(e).some(l => cycleDuCompte(String(l.compte), x.plan) === id))
+      .slice(0, 100).map(e => ({ id: e.id, date: e.date_ecriture, journal: e.journal, libelle: e.libelle, montant: totalDebit(e), statut: e.statut })) : [];
+    const bloque = anomalies.bloquants + bloquantsGlobaux > 0;
+    const statut: StatutCycle = change ? 'a_revoir' : val ? val.statut : bloque ? 'bloque' : 'pre_revise';
+    // Droits : rien tant qu'une anomalie bloquante reste ; en equipe, revision puis supervision par une autre personne
+    const role = x.role || null;
+    const pret = !bloque && (statut === 'pre_revise' || statut === 'a_revoir');
+    const peutReviser = x.mode === 'equipe' && !!role && pret;
+    const peutSuperviser = role === 'expert' && !bloque && (x.mode === 'solo' ? pret || statut === 'revise' : statut === 'revise' && val?.revise_par !== x.userId);
+    return {
+      id, nom: NOMS_CYCLES[id], statut, bloque, bloquantsGlobaux,
+      anomalies: { bloquants: anomalies.bloquants, aVerifier: anomalies.aVerifier, liste: anomalies.liste.slice(0, 100) },
+      comptes: comptes.map(l => ({ compte: l.compte, libelle: l.libelle, solde: l.solde, soldeN1: r2(soldeN1.get(l.compte) || 0), variation: r2(l.solde - (soldeN1.get(l.compte) || 0)), modifie: comptesModifies.includes(l.compte) })),
+      validation: val ? { statut: val.statut, revise_par: val.revise_par_email || null, revise_le: val.revise_le || null, supervise_par: val.supervise_par_email || null, supervise_le: val.supervise_le || null } : null,
+      comptesModifies, ecrituresModifiees,
+      peutReviser, peutSuperviser, peutAnnuler: role === 'expert' && !!val,
+      instantane: inst,
+    };
+  }).filter((c): c is NonNullable<typeof c> => !!c);
+}
+
+export function resumeCycles(cycles: { statut: StatutCycle }[]) {
+  return { total: cycles.length, supervises: cycles.filter(c => c.statut === 'supervise').length, revises: cycles.filter(c => c.statut === 'revise').length, aRevoir: cycles.filter(c => c.statut === 'a_revoir').length, bloques: cycles.filter(c => c.statut === 'bloque').length };
+}
+
+/** Revue guidee d'un mois : 5 etapes, chacune avec son resultat. */
+export function revueDuMois(x: { ecritures: EcritureBase[]; anomalies: Anomalie[]; periode: string; plan: PlanComptable; periodesVerrouillees: Set<string> }) {
+  const { periode } = x;
+  const duMois = x.ecritures.filter(e => String(e.periode) === periode);
+  const dansLeMois = (el: Element) => (el.date ? String(el.date).slice(0, 7) === periode : el.ecritureId ? duMois.some(e => e.id === el.ecritureId) : false);
+  const anomaliesMois = x.anomalies.filter(a => a.code !== 'mois_non_verrouille' && a.code !== 'ecart_banque' && a.code !== 'sens_anormal')
+    .map(a => ({ ...a, elements: a.elements.filter(dansLeMois) })).filter(a => a.elements.length).map(a => ({ ...a, nb: a.elements.length }));
+  const banque = comptesDuPlan(x.plan).banque[0];
+  let entrees = 0, sorties = 0, nbBanque = 0;
+  for (const e of duMois) for (const l of lignesDe(e)) if (String(l.compte) === banque) { entrees = r2(entrees + n(l.debit)); sorties = r2(sorties + n(l.credit)); nbBanque++; }
+  // Variations inhabituelles : charges et produits du mois a plus de 2 fois leur moyenne des 3 mois precedents
+  const mvt = (p: string) => { const m = new Map<string, { lib: string; v: number }>(); for (const e of x.ecritures) if (String(e.periode) === p) for (const l of lignesDe(e)) { const c = String(l.compte); if (!/^[67]/.test(c)) continue; const v = m.get(c) || { lib: String(l.lib_compte || ''), v: 0 }; v.v = r2(v.v + Math.abs(n(l.debit) - n(l.credit))); m.set(c, v); } return m; };
+  const precedents = [1, 2, 3].map(k => { const d = new Date(`${periode}-01T00:00:00`); d.setMonth(d.getMonth() - k); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; });
+  const actuel = mvt(periode), avant = precedents.map(mvt);
+  const variations = [...actuel.entries()].map(([c, { lib, v }]) => { const moy = r2(avant.reduce((s, m) => s + (m.get(c)?.v || 0), 0) / 3); return { compte: c, libelle: lib, mois: v, moyenne: moy }; })
+    .filter(x2 => x2.moyenne > 0 && x2.mois > 2 * x2.moyenne && x2.mois - x2.moyenne >= 50).sort((p, q) => (q.mois - q.moyenne) - (p.mois - p.moyenne));
+  const bloquants = anomaliesMois.filter(a => a.niveau === 'bloquant').reduce((s, a) => s + a.nb, 0);
+  const ecartBanque = x.anomalies.find(a => a.code === 'ecart_banque') || null;
+  const sens = x.anomalies.find(a => a.code === 'sens_anormal') || null;
+  const verrouille = x.periodesVerrouillees.has(periode);
+  return {
+    periode, nbEcritures: duMois.length,
+    etapes: [
+      { id: 'a_jour', titre: 'Comptabilité à jour', ok: true, detail: `${duMois.length} écriture(s) ce mois-ci, enregistrées depuis les documents à l'ouverture du dossier.` },
+      { id: 'operations', titre: 'Opérations à vérifier', ok: anomaliesMois.length === 0, detail: anomaliesMois.length ? `${anomaliesMois.reduce((s, a) => s + a.nb, 0)} point(s) dont ${bloquants} bloquant(s).` : 'Aucun point sur les écritures du mois.', anomalies: anomaliesMois },
+      { id: 'banque', titre: 'Banque', ok: !ecartBanque, entrees, sorties, detail: `${nbBanque} mouvement(s) sur le compte de banque. ${ecartBanque ? 'Écart entre la compta et le Wallet : voir les contrôles.' : 'Compta = Wallet au centime (sur tout le dossier).'}` },
+      { id: 'soldes', titre: 'Soldes et variations inhabituels', ok: !variations.length && !sens, detail: `${variations.length} variation(s) de plus du double de la moyenne des 3 mois précédents${sens ? `, ${sens.nb} compte(s) dans un sens inhabituel` : ''}.`, variations, sens: sens?.elements || [] },
+      { id: 'cloture', titre: 'Clôture du mois', ok: verrouille, detail: verrouille ? 'Mois verrouillé par l’entreprise : il ne peut plus changer.' : 'Mois encore ouvert : l’entreprise le verrouille dans Comptabilité (bouton « Verrouiller le mois ») une fois la revue faite.' },
+    ],
   };
 }

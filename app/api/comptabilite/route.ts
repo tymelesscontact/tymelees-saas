@@ -43,7 +43,7 @@ export async function GET(req: NextRequest) {
         const { data: v } = await sb.from('cabinet_visites').select('vu_le').eq('acces_id', acces.id).order('vu_le', { ascending: false }).limit(1).maybeSingle();
         derniereRevue = v?.vu_le || null;
       }
-      const revue = await revueDossier(sb, tenantId, dossier, null);
+      const revue = await revueDossier(sb, tenantId, dossier, null, { mode: cabinet?.mode === 'equipe' ? 'equipe' : 'solo' });
       const { nouveautes: _n, ...sansNouveautes } = revue; // eslint-disable-line @typescript-eslint/no-unused-vars
       return NextResponse.json({
         acces: acces ? { statut: acces.statut, email: acces.email_invite, nom: cabinet?.nom || acces.nom_cabinet_invite || null, mode: cabinet?.mode || null, invite_le: acces.invite_le, accepte_le: acces.accepte_le, derniere_revue: derniereRevue } : null,

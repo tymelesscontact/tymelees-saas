@@ -1,8 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminClient } from '../../lib/supabaseServer';
 import { tout, duDossier, PERIODE_RE, UUID_RE } from '../../lib/comptaEnregistree';
-import { personneConnectee, situation, avecNoms, accesDuDossier, ecrituresDuDossier, periodesDuDossier, revueDossier, derniereVisite, dossierDeLAcces, aujourdhui } from '../../lib/cabinet';
-import { balanceMensuelle, grandLivre, fecDepuisBase } from '../../lib/revision';
+import { personneConnectee, situation, avecNoms, accesDuDossier, ecrituresDuDossier, periodesDuDossier, revueDossier, derniereVisite, dossierDeLAcces, aujourdhui, analyserDossier, cyclesDuDossier, EMAIL_RE } from '../../lib/cabinet';
+import { balanceMensuelle, grandLivre, fecDepuisBase, revueDuMois, resumeControles, avancement, NOMS_CYCLES, type CycleId } from '../../lib/revision';
+import { genererPdfDossier } from '../../lib/pdfDossier';
+import { urlRetourInvitation } from '../../lib/invitation';
+import { echapHtml } from '../../lib/walletValidation';
 import { aIdentiteLegale } from '../../lib/pays';
 import { genererPdfFacture } from '../../lib/pdfFacture';
 import { origineAvoir } from '../../lib/facturx';
@@ -36,7 +39,16 @@ export async function GET(req: NextRequest) {
   const action = searchParams.get('action') || 'moi';
 
   try {
-    if (action === 'moi') return NextResponse.json({ email: moi.email, ...(await situation(sb, moi)) });
+    if (action === 'moi') {
+      const sit = await situation(sb, moi);
+      // L'expert voit les personnes de son cabinet
+      const cabinets = await Promise.all(sit.cabinets.map(async (c: { id: string; role: string }) => {
+        if (c.role !== 'expert') return c;
+        const { data: membres } = await sb.from('cabinet_membres').select('id,user_id,email,role,created_at').eq('cabinet_id', c.id).order('created_at');
+        return { ...c, membres: (membres || []).map((m: { user_id: string }) => ({ ...m, moi: m.user_id === moi.userId })) };
+      }));
+      return NextResponse.json({ email: moi.email, cabinets, invitations: sit.invitations });
+    }
 
     if (action === 'clients') {
       const { cabinets } = await situation(sb, moi);
@@ -48,8 +60,8 @@ export async function GET(req: NextRequest) {
         try {
           const dossier = await dossierDeLAcces(sb, a);
           if (!dossier) { clients.push({ ...a, erreur: 'Société introuvable' }); continue; }
-          const r = await revueDossier(sb, a.tenant_id, dossier, await derniereVisite(sb, a.id, moi.userId));
-          clients.push({ id: a.id, entreprise: a.entreprise, societe: a.societe, accepte_le: a.accepte_le, devise: r.devise, nbEcritures: r.nbEcritures, resume: r.resume, avancement: r.avancement, nouveautes: r.nouveautes.nb, depuis: r.nouveautes.depuis });
+          const r = await revueDossier(sb, a.tenant_id, dossier, await derniereVisite(sb, a.id, moi.userId), { mode: cabinet.mode === 'equipe' ? 'equipe' : 'solo', role: cabinet.role, userId: moi.userId });
+          clients.push({ id: a.id, entreprise: a.entreprise, societe: a.societe, accepte_le: a.accepte_le, devise: r.devise, nbEcritures: r.nbEcritures, resume: r.resume, avancement: r.avancement, nouveautes: r.nouveautes.nb, depuis: r.nouveautes.depuis, resumeCycles: r.resumeCycles });
         } catch (e) {
           console.error('cabinet clients', e);
           clients.push({ id: a.id, entreprise: a.entreprise, societe: a.societe, erreur: 'Revue impossible pour le moment' });
@@ -69,7 +81,35 @@ export async function GET(req: NextRequest) {
     if (action === 'dossier') {
       const [noms] = await avecNoms(sb, [acces]);
       const depuis = await derniereVisite(sb, String(acces.id), moi.userId);
-      return NextResponse.json({ acces: { id: acces.id, entreprise: noms.entreprise, societe: noms.societe, accepte_le: acces.accepte_le }, ...(await revueDossier(sb, tenantId, dossier, depuis)) });
+      const opts = { annee: anneeDe(searchParams.get('annee')), mode: acces.mode, role: acces.role, userId: moi.userId };
+      return NextResponse.json({ acces: { id: acces.id, entreprise: noms.entreprise, societe: noms.societe, accepte_le: acces.accepte_le, role: acces.role, mode: acces.mode }, ...(await revueDossier(sb, tenantId, dossier, depuis, opts)) });
+    }
+
+    if (action === 'revue_mois') {
+      const periode = searchParams.get('periode') || '';
+      if (!PERIODE_RE.test(periode)) return NextResponse.json({ error: 'Période invalide (AAAA-MM)' }, { status: 400 });
+      const an = await analyserDossier(sb, tenantId, dossier);
+      return NextResponse.json(revueDuMois({ ecritures: an.ecritures, anomalies: an.anomalies, periode, plan: dossier.plan, periodesVerrouillees: an.verrous }));
+    }
+
+    if (action === 'pdf') {
+      const annee = anneeDe(searchParams.get('annee'));
+      const an = await analyserDossier(sb, tenantId, dossier);
+      const { cycles } = await cyclesDuDossier(sb, tenantId, dossier, an, { annee, mode: acces.mode, role: acces.role, userId: moi.userId });
+      const [noms] = await avecNoms(sb, [acces]);
+      const { data: cab } = await sb.from('cabinets').select('nom').eq('id', acces.cabinet_id).maybeSingle();
+      const verrouLe = new Map(an.periodes.filter(p => p.statut === 'verrouillee' && p.verrouillee_le).map(p => [String(p.periode), String(p.verrouillee_le).slice(0, 10)]));
+      const fec = fecDepuisBase(an.ecritures, annee, verrouLe, null, dossier.plan);
+      const origine = req.nextUrl.origin;
+      const pieces = an.ecritures.filter(e => String(e.periode || '').slice(0, 4) === String(annee) && ['facture', 'reglement', 'note'].includes(String(e.source_type)))
+        .slice(0, 500).map(e => ({ numero: fec.numeros.get(String(e.id)) || '', date: String(e.date_ecriture), libelle: String(e.libelle || ''), url: `${origine}/api/cabinet?action=piece&acces=${acces.id}&ecriture=${e.id}` }));
+      const pdf = await genererPdfDossier({
+        client: noms.societe || noms.entreprise, cabinet: cab?.nom || 'Cabinet', annee, devise: dossier.devise, plan: dossier.plan, editeLe: new Date().toISOString(),
+        resume: resumeControles(an.anomalies), avancement: avancement(an.verrous, an.jour), cycles, anomalies: an.anomalies,
+        balance: balanceMensuelle(an.ecritures, annee), pieces,
+      });
+      const nom = `Dossier-revision-${String(noms.societe || noms.entreprise).normalize('NFD').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '')}-${annee}.pdf`;
+      return new NextResponse(new Uint8Array(pdf), { headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="${nom}"` } });
     }
 
     if (action === 'ecritures') {
@@ -216,6 +256,91 @@ export async function POST(req: NextRequest) {
       const { error } = await sb.from('cabinets').update({ mode }).eq('id', body.cabinet_id);
       if (error) throw error;
       return NextResponse.json({ success: true, mode });
+    }
+
+    if (body.action === 'valider_cycle' || body.action === 'annuler_validation') {
+      const acces = await accesDuDossier(sb, moi, body.acces_id);
+      if (!acces) return NextResponse.json({ error: 'Dossier introuvable' }, { status: 404 });
+      const annee = Number(body.annee);
+      const cycleId = String(body.cycle || '') as CycleId;
+      if (!Number.isInteger(annee) || annee < 2000 || annee > 2100 || !(cycleId in NOMS_CYCLES)) return NextResponse.json({ error: 'Bloc introuvable' }, { status: 400 });
+      const tenantId = String(acces.tenant_id);
+      const dossier = await dossierDeLAcces(sb, acces);
+      if (!dossier) return NextResponse.json({ error: 'Société introuvable' }, { status: 404 });
+      const filtre = (q: any) => (dossier.companyId ? q.eq('company_id', dossier.companyId) : q.is('company_id', null)); // eslint-disable-line @typescript-eslint/no-explicit-any
+      if (body.action === 'annuler_validation') {
+        if (acces.role !== 'expert') return NextResponse.json({ error: "Réservé à l'expert-comptable" }, { status: 403 });
+        const { error } = await filtre(sb.from('revision_cycles').delete().eq('tenant_id', tenantId).eq('annee', annee).eq('cycle', cycleId));
+        if (error) throw error;
+        return NextResponse.json({ success: true });
+      }
+      // Etat du bloc recalcule maintenant : la decision ne repose jamais sur ce que l'ecran affichait
+      const an = await analyserDossier(sb, tenantId, dossier);
+      const { cycles } = await cyclesDuDossier(sb, tenantId, dossier, an, { annee, mode: acces.mode, role: acces.role, userId: moi.userId });
+      const c = cycles.find(x => x.id === cycleId);
+      if (!c) return NextResponse.json({ error: 'Bloc introuvable sur cet exercice' }, { status: 404 });
+      const niveau = body.niveau === 'supervision' ? 'supervision' : 'revision';
+      if (c.bloque) return NextResponse.json({ error: 'Anomalie bloquante : le bloc ne peut pas être validé' }, { status: 409 });
+      const base = { tenant_id: tenantId, company_id: dossier.companyId, cabinet_id: acces.cabinet_id, annee, cycle: cycleId, empreinte: c.instantane.empreinte, soldes: c.instantane.soldes, updated_at: maintenant };
+      let ligne;
+      if (niveau === 'revision') {
+        if (!c.peutReviser) return NextResponse.json({ error: acces.mode === 'solo' ? "Mode « seul » : validez directement en tant qu'expert" : 'Ce bloc ne peut pas être révisé maintenant' }, { status: 409 });
+        ligne = { ...base, statut: 'revise', revise_par: moi.userId, revise_par_email: moi.email, revise_le: maintenant, supervise_par: null, supervise_par_email: null, supervise_le: null };
+      } else {
+        if (!c.peutSuperviser) return NextResponse.json({ error: acces.role !== 'expert' ? "Réservé à l'expert-comptable" : acces.mode === 'equipe' ? "Le bloc doit d'abord être révisé par une autre personne du cabinet" : 'Ce bloc ne peut pas être validé maintenant' }, { status: 409 });
+        // Seul : le robot tient lieu de premiere validation (sauf bloc deja revise par un collaborateur)
+        ligne = acces.mode === 'solo' && c.statut !== 'revise'
+          ? { ...base, statut: 'supervise', revise_par: null, revise_par_email: 'Robot Xyra', revise_le: maintenant, supervise_par: moi.userId, supervise_par_email: moi.email, supervise_le: maintenant }
+          : { ...base, statut: 'supervise', supervise_par: moi.userId, supervise_par_email: moi.email, supervise_le: maintenant };
+      }
+      const { data: existante } = await filtre(sb.from('revision_cycles').select('id').eq('tenant_id', tenantId).eq('annee', annee).eq('cycle', cycleId)).maybeSingle();
+      const { error } = existante
+        ? await sb.from('revision_cycles').update(ligne).eq('id', existante.id)
+        : await sb.from('revision_cycles').insert(ligne);
+      if (error) throw error;
+      return NextResponse.json({ success: true, statut: ligne.statut });
+    }
+
+    if (body.action === 'inviter_membre' || body.action === 'retirer_membre') {
+      if (!UUID_RE.test(String(body.cabinet_id || ''))) return NextResponse.json({ error: 'Cabinet introuvable' }, { status: 404 });
+      const { data: moiMembre } = await sb.from('cabinet_membres').select('id').eq('cabinet_id', body.cabinet_id).eq('user_id', moi.userId).eq('role', 'expert').maybeSingle();
+      if (!moiMembre) return NextResponse.json({ error: "Réservé à l'expert-comptable du cabinet" }, { status: 403 });
+      if (body.action === 'retirer_membre') {
+        if (!UUID_RE.test(String(body.membre_id || ''))) return NextResponse.json({ error: 'Personne introuvable' }, { status: 404 });
+        const { data: cible } = await sb.from('cabinet_membres').select('id,role').eq('id', body.membre_id).eq('cabinet_id', body.cabinet_id).maybeSingle();
+        if (!cible || cible.role !== 'collaborateur') return NextResponse.json({ error: 'Seul un collaborateur peut être retiré' }, { status: 400 });
+        const { error } = await sb.from('cabinet_membres').delete().eq('id', cible.id);
+        if (error) throw error;
+        return NextResponse.json({ success: true });
+      }
+      const email = String(body.email || '').trim().toLowerCase();
+      if (!EMAIL_RE.test(email)) return NextResponse.json({ error: 'Email invalide' }, { status: 400 });
+      const { data: cab } = await sb.from('cabinets').select('nom').eq('id', body.cabinet_id).maybeSingle();
+      const origine = req.nextUrl.origin;
+      // Compte de connexion : cree par l'invitation, ou compte deja existant (lien de connexion non envoye)
+      let userId: string | null = null, lien: string | null = null;
+      const { data: inv, error: errInv } = await sb.auth.admin.generateLink({ type: 'invite', email, options: { redirectTo: urlRetourInvitation(origine) } });
+      if (!errInv && inv?.user) { userId = inv.user.id; lien = (inv as { properties?: { action_link?: string } }).properties?.action_link || null; }
+      else if (/already|registered|exists/i.test(errInv?.message || '')) {
+        const { data: ml } = await sb.auth.admin.generateLink({ type: 'magiclink', email });
+        userId = ml?.user?.id || null;
+      }
+      if (!userId) return NextResponse.json({ error: "Création de l'accès impossible" }, { status: 500 });
+      const { error } = await sb.from('cabinet_membres').insert({ cabinet_id: body.cabinet_id, user_id: userId, email, role: 'collaborateur' });
+      if (error) {
+        if (error.code === '23505') return NextResponse.json({ error: 'Cette personne fait déjà partie du cabinet' }, { status: 409 });
+        throw error;
+      }
+      try {
+        const { Resend } = await import('resend');
+        const resend = new Resend(process.env.RESEND_API_KEY);
+        await resend.emails.send({
+          from: 'Xyra <notifications@xyraio.fr>', to: email,
+          subject: `${String(cab?.nom || 'Votre cabinet').replace(/[\r\n]+/g, ' ')} vous ajoute à son espace cabinet Xyra`,
+          html: `<div style="font-family:sans-serif;padding:24px;line-height:1.6"><p>Bonjour,</p><p><strong>${echapHtml(cab?.nom || 'Votre cabinet')}</strong> vous ajoute comme collaborateur sur son espace cabinet Xyra : vous pourrez réviser la comptabilité de ses clients.</p>${lien ? `<p>1. <a href="${lien}">Cliquez ici pour créer votre mot de passe</a>.</p><p>2. Connectez-vous : vous arrivez dans l'espace cabinet.</p>` : `<p><a href="${origine}/cabinet">Ouvrez l'espace cabinet</a> avec votre compte Xyra habituel.</p>`}</div>`,
+        });
+      } catch { /* le collaborateur est ajoute ; l'email pourra etre renvoye */ }
+      return NextResponse.json({ success: true });
     }
 
     if (body.action === 'marquer_vu') {

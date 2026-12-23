@@ -8,7 +8,7 @@ import { NextRequest } from 'next/server';
 import { lireDossier, synchroniser, tout, duDossier, UUID_RE, type Sb, type Dossier } from './comptaEnregistree';
 import { donneesEnDevise, ecrituresAEnregistrer } from './comptabilite';
 import { tauxDuJour, convertir } from './tauxChange';
-import { controler, resumeControles, avancement, nouveautes, type EcritureBase } from './revision';
+import { controler, resumeControles, avancement, nouveautes, etatCycles, resumeCycles, type EcritureBase, type Validation } from './revision';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Ligne = Record<string, any>;
@@ -60,8 +60,10 @@ export async function accesDuDossier(sb: Sb, moi: Personne, accesId: unknown) {
   if (typeof accesId !== 'string' || !UUID_RE.test(accesId)) return null;
   const { data: a } = await sb.from('cabinet_acces').select('*').eq('id', accesId).eq('statut', 'active').maybeSingle();
   if (!a?.cabinet_id) return null;
-  const { data: m } = await sb.from('cabinet_membres').select('id').eq('cabinet_id', a.cabinet_id).eq('user_id', moi.userId).maybeSingle();
-  return m ? a as Ligne : null;
+  const { data: m } = await sb.from('cabinet_membres').select('id,role').eq('cabinet_id', a.cabinet_id).eq('user_id', moi.userId).maybeSingle();
+  if (!m) return null;
+  const { data: c } = await sb.from('cabinets').select('mode').eq('id', a.cabinet_id).maybeSingle();
+  return { ...a, role: m.role as 'expert' | 'collaborateur', mode: (c?.mode === 'equipe' ? 'equipe' : 'solo') as 'solo' | 'equipe' } as Ligne;
 }
 
 /** Toutes les ecritures du dossier (tous statuts) avec leurs lignes. */
@@ -78,7 +80,15 @@ export async function periodesDuDossier(sb: Sb, tenantId: string, companyId: str
  * Revue complete d'un dossier : la compta est d'abord mise a jour depuis les documents,
  * puis controlee par le robot. Sert au cabinet comme a l'entreprise (auto-revue).
  */
-export async function revueDossier(sb: Sb, tenantId: string, dossier: Dossier, depuis: string | null) {
+export async function validationsDuDossier(sb: Sb, tenantId: string, companyId: string | null, annee: number): Promise<Validation[]> {
+  const { data } = await duDossier(sb.from('revision_cycles').select('*').eq('tenant_id', tenantId).eq('annee', annee), companyId);
+  return (data || []) as Validation[];
+}
+
+export type OptionsRevue = { annee?: number; mode?: 'solo' | 'equipe'; role?: 'expert' | 'collaborateur' | null; userId?: string | null };
+
+/** Compta mise a jour depuis les documents, puis controlee par le robot (donnees brutes). */
+export async function analyserDossier(sb: Sb, tenantId: string, dossier: Dossier) {
   await synchroniser(sb, tenantId, dossier);
   const { companyId, devise, plan } = dossier;
   const [wallet, factures, notes, ecritures, periodes] = await Promise.all([
@@ -94,8 +104,21 @@ export async function revueDossier(sb: Sb, tenantId: string, dossier: Dossier, d
   const verrous = new Set(periodes.filter(p => p.statut === 'verrouillee').map(p => String(p.periode)));
   const jour = aujourdhui();
   const anomalies = controler({ ecritures, wallet, factures, notes, clesCalculees, periodesVerrouillees: verrous, plan, devise, aujourdhui: jour });
+  return { ecritures, periodes, verrous, anomalies, jour };
+}
+
+export async function cyclesDuDossier(sb: Sb, tenantId: string, dossier: Dossier, analyse: Awaited<ReturnType<typeof analyserDossier>>, opts: OptionsRevue = {}) {
+  const annee = opts.annee || Number(analyse.jour.slice(0, 4));
+  return { annee, cycles: etatCycles({ ecritures: analyse.ecritures, anomalies: analyse.anomalies, validations: await validationsDuDossier(sb, tenantId, dossier.companyId, annee), annee, plan: dossier.plan, mode: opts.mode || 'solo', role: opts.role || null, userId: opts.userId || null }) };
+}
+
+export async function revueDossier(sb: Sb, tenantId: string, dossier: Dossier, depuis: string | null, opts: OptionsRevue = {}) {
+  const analyse = await analyserDossier(sb, tenantId, dossier);
+  const { ecritures, periodes, verrous, anomalies, jour } = analyse;
+  const { annee, cycles } = await cyclesDuDossier(sb, tenantId, dossier, analyse, opts);
   return {
-    devise, plan,
+    annee, cycles: cycles.map(({ instantane: _i, ...c }) => c), resumeCycles: resumeCycles(cycles), // eslint-disable-line @typescript-eslint/no-unused-vars
+    devise: dossier.devise, plan: dossier.plan,
     nbEcritures: ecritures.filter(e => e.statut === 'active').length,
     periodesVerrouillees: [...verrous].sort(),
     anomalies, resume: resumeControles(anomalies),
