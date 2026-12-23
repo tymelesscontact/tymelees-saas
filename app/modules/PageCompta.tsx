@@ -15,14 +15,21 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
   const[siren,setSiren]=useState("");
   const[anneeFEC,setAnneeFEC]=useState(new Date().getFullYear());
   const[loadingCompta,setLoadingCompta]=useState(true);
+  // Societe affichee : une reponse arrivee apres un changement de societe est ignoree
+  // (sinon les chiffres de la societe precedente pouvaient s'afficher sous le nom de la nouvelle)
+  const societeCompta=useRef("");
+  useEffect(()=>{societeCompta.current=activeCompany?.id||"";},[activeCompany?.id]);
 
   const loadCompta=async()=>{
+    const pour=activeCompany?.id||"";
+    const actuelle=()=>societeCompta.current===pour;
     try{
-      const companyParam=activeCompany?.id?`&company_id=${activeCompany.id}`:'';
+      const companyParam=pour?`&company_id=${pour}`:'';
       const[wRes,fRes]=await Promise.all([
         fetch('/api/wallet?action=list'+companyParam).then(r=>r.json()).catch(()=>({})),
         fetch('/api/factures?action=list'+companyParam).then(r=>r.json()).catch(()=>({})),
       ]);
+      if(!actuelle())return;
       if(wRes.transactions)setWallet(wRes.transactions);
       if(wRes.solde!=null)setSoldeReel(wRes.solde);
       if(fRes.factures)setFactures(fRes.factures);
@@ -30,12 +37,12 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
       try{
         // Passe par la route API (filtree par tenant cote serveur) au lieu
         // d'un acces Supabase direct depuis le navigateur.
-        const nfUrl=activeCompany?.id?`/api/notefrais?company_id=${activeCompany.id}`:'/api/notefrais';
+        const nfUrl=pour?`/api/notefrais?company_id=${pour}`:'/api/notefrais';
         const nfRes=await fetch(nfUrl).then(r=>r.json()).catch(()=>({}));
-        setNotesFrais(nfRes.notes||[]);
+        if(actuelle())setNotesFrais(nfRes.notes||[]);
       }catch(e){/* module Notes de Frais optionnel */}
     }catch(e){console.error("Compta:",e);}
-    setLoadingCompta(false);
+    if(actuelle())setLoadingCompta(false);
   };
   useEffect(()=>{loadCompta();},[activeCompany?.id]);
 
@@ -45,11 +52,12 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
   const[moisAVerrouiller,setMoisAVerrouiller]=useState(moisPrecedent);
   const[verrouEnCours,setVerrouEnCours]=useState(false);
   const enregistrerCompta=async()=>{
+    const pour=activeCompany?.id||"";
     try{
-      const r=await fetch('/api/comptabilite',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'synchroniser',company_id:activeCompany?.id||null})});
+      const r=await fetch('/api/comptabilite',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'synchroniser',company_id:pour||null})});
       const d=await r.json().catch(()=>({}));
-      setEtatCompta(r.ok?d:{erreur:d.error||"Comptabilité enregistrée indisponible"});
-    }catch{setEtatCompta({erreur:"Comptabilité enregistrée indisponible"});}
+      if(societeCompta.current===pour)setEtatCompta(r.ok?d:{erreur:d.error||"Comptabilité enregistrée indisponible"});
+    }catch{if(societeCompta.current===pour)setEtatCompta({erreur:"Comptabilité enregistrée indisponible"});}
   };
   useEffect(()=>{enregistrerCompta();},[activeCompany?.id]);
   const nomMois=(p:string)=>{const[a,m]=String(p).split("-");return new Date(Number(a),Number(m)-1,1).toLocaleDateString("fr-FR",{month:"long",year:"numeric"});};
