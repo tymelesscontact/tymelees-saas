@@ -7,6 +7,8 @@ export type DonneesPdfDossier = {
   resume: any; avancement: any; cycles: any[]; anomalies: any[];
   balance: { lignes: any[]; totaux: any };
   pieces: { numero: string; date: string; libelle: string; url: string }[];
+  bilan?: any; moisValides?: { periode: string; statut: string; validation: any }[];
+  demandes?: { titre: string; statut: string; created_at: string; nb_relances?: number }[];
 };
 
 const STATUTS: Record<string, string> = { bloque: 'Bloqué (anomalie bloquante)', pre_revise: 'Pré-révisé par le robot', revise: 'Révisé', supervise: 'Supervisé', a_revoir: 'À revoir (modifié après validation)' };
@@ -51,7 +53,20 @@ export async function genererPdfDossier(d: DonneesPdfDossier): Promise<Buffer> {
     `Compta et Wallet : ${r.ecartBanque ? 'ÉCART à expliquer' : 'identiques au centime'}`,
     `Mois verrouillés : ${a.verrouilles}/${a.termines} mois terminés de ${a.annee} · clôture le ${dateFr(a.cloture)}`,
     `Blocs : ${d.cycles.filter(c => c.statut === 'supervise').length} supervisé(s) sur ${d.cycles.length}`,
-  ]) doc.font('Helvetica').fontSize(10).text(propre('• ' + t), L, doc.y + 2, { width: W });
+    d.bilan ? `Visa du bilan : ${d.bilan.visa ? `visé par ${d.bilan.visa.par} le ${dateFr(d.bilan.visa.le)}${d.bilan.statut === 'modifie_apres_visa' ? ' — MODIFIÉ APRÈS LE VISA' : ''}` : 'non visé'}` : '',
+    d.moisValides?.length ? `Mois validés par le cabinet : ${d.moisValides.map(x => `${x.periode.slice(5)}/${x.periode.slice(0, 4)}${x.statut === 'a_revoir' ? ' (à revoir)' : ''}`).join(', ')}` : '',
+    d.demandes?.length ? `Demandes au client encore ouvertes : ${d.demandes.length}` : '',
+  ].filter(Boolean)) doc.font('Helvetica').fontSize(10).text(propre('• ' + t), L, doc.y + 2, { width: W });
+
+  if (d.bilan) {
+    titre('Conditions du visa du bilan');
+    for (const c of d.bilan.conditions || []) ligne([[c.ok ? 'OK' : 'En attente', 70], [c.libelle, 200], [c.detail, 245]], { couleur: c.ok ? '#2E7D5B' : '#B36B00' });
+  }
+  if (d.demandes?.length) {
+    titre('Demandes au client encore ouvertes');
+    ligne([['Date', 70], ['Demande', 335], ['Statut', 70], ['Rappels', 40, 'right']], { gras: true, fond: '#F0E9D8' });
+    for (const x of d.demandes.slice(0, 80)) ligne([[dateFr(x.created_at), 70], [x.titre, 335], [x.statut === 'repondue' ? 'Répondue' : 'En attente', 70], [String(x.nb_relances || 0), 40, 'right']]);
+  }
 
   titre('Synthèse des blocs');
   ligne([['Bloc', 150], ['Statut', 160], ['Révisé par', 100], ['Supervisé par', 105]], { gras: true, fond: '#F0E9D8' });

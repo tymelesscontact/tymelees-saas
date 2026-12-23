@@ -225,12 +225,48 @@ const TabCabinet=({showToast,activeCompany})=>{
   const[d,setD]=useState<any>(null); // eslint-disable-line @typescript-eslint/no-explicit-any
   const[form,setForm]=useState({email:"",nom_cabinet:""});
   const[envoi,setEnvoi]=useState(false);
+  const[demandes,setDemandes]=useState<any[]>([]); // eslint-disable-line @typescript-eslint/no-explicit-any
+  const[rep,setRep]=useState<Record<string,string>>({});
+  const[fic,setFic]=useState<Record<string,File|null>>({});
+  const[voirFermees,setVoirFermees]=useState(false);
+  const chargerDemandes=async()=>{
+    try{
+      const r=await fetch(`/api/comptabilite?action=demandes_cabinet${activeCompany?.id?`&company_id=${activeCompany.id}`:""}`);
+      const x=await r.json().catch(()=>({}));
+      setDemandes(r.ok?(x.demandes||[]):[]);
+    }catch{setDemandes([]);}
+  };
   const charger=async()=>{
     try{
       const r=await fetch(`/api/comptabilite?action=cabinet${activeCompany?.id?`&company_id=${activeCompany.id}`:""}`);
       const x=await r.json().catch(()=>({}));
       setD(r.ok?x:{erreur:x.error||"Indisponible pour le moment"});
     }catch{setD({erreur:"Indisponible pour le moment"});}
+    chargerDemandes();
+  };
+  const repondre=async(dem:any)=>{ // eslint-disable-line @typescript-eslint/no-explicit-any
+    if(envoi)return;
+    const texte=(rep[dem.id]||"").trim(),fichier=fic[dem.id];
+    if(!texte&&!fichier)return;
+    setEnvoi(true);
+    try{
+      const f=new FormData();
+      f.append("action","repondre_demande");f.append("demande_id",dem.id);f.append("texte",texte);
+      if(activeCompany?.id)f.append("company_id",activeCompany.id);
+      if(fichier)f.append("fichier",fichier);
+      const r=await fetch('/api/comptabilite',{method:'POST',body:f});
+      const x=await r.json().catch(()=>({}));
+      if(!r.ok)showToast(`⚠️ ${x.error||"Envoi impossible"}`);
+      else{showToast(x.statut==="resolue"?"✅ Pièce reçue : la demande est fermée":"✅ Réponse envoyée à votre cabinet");setRep({...rep,[dem.id]:""});setFic({...fic,[dem.id]:null});await chargerDemandes();}
+    }catch{showToast("⚠️ Envoi impossible");}
+    setEnvoi(false);
+  };
+  const ouvrirFichier=async(id:string)=>{
+    const fenetre=window.open("","_blank");
+    const r=await fetch(`/api/comptabilite?action=fichier_demande&message=${id}${activeCompany?.id?`&company_id=${activeCompany.id}`:""}`);
+    const x=await r.json().catch(()=>({}));
+    if(r.ok&&x.url){if(fenetre)fenetre.location.href=x.url;else window.location.assign(x.url);return;}
+    fenetre?.close();showToast(`⚠️ ${x.error||"Fichier introuvable"}`);
   };
   useEffect(()=>{charger();},[activeCompany?.id]);
   const poster=async(corps)=>{
@@ -274,6 +310,27 @@ const TabCabinet=({showToast,activeCompany})=>{
         {d.peutGerer&&<BtnGhost onClick={()=>window.confirm("Retirer l'accès du cabinet à votre comptabilité ?")&&poster({action:"retirer_cabinet"})}>Retirer l&apos;accès</BtnGhost>}
       </div>}
     </Card>
+    {a?.statut==="active"&&(()=>{
+      const actives=demandes.filter(x=>["ouverte","repondue"].includes(x.statut));
+      const liste=voirFermees?demandes:actives;
+      const attente=demandes.filter(x=>x.statut==="ouverte").length;
+      return <Card style={attente?{borderColor:C.orange+"66"}:{}}><STitle>💬 Demandes de votre cabinet {attente>0&&<Pill color={C.orange}>{attente} en attente de votre réponse</Pill>}</STitle>
+        <div style={{fontSize:11,color:C.muted,marginBottom:8}}>Répondez ici ou déposez la pièce demandée (PDF ou photo, 4 Mo max). Une pièce déposée pour une note de frais y est rattachée automatiquement.</div>
+        {liste.length===0&&<div style={{fontSize:12,color:C.muted}}>{actives.length===0?"Aucune demande en cours : votre cabinet n'attend rien de vous.":"Rien à afficher."}</div>}
+        {liste.map(x=><div key={x.id} style={{borderTop:`1px solid ${C.border}`,padding:"8px 0"}}>
+          <div style={{fontSize:12}}>{x.type==="piece"?"📎":"❓"} <b>{x.titre}</b> <Pill color={x.statut==="ouverte"?C.orange:x.statut==="repondue"?C.blue:x.statut==="resolue"?C.green:C.muted}>{x.statut==="ouverte"?"À vous de répondre":x.statut==="repondue"?"Réponse envoyée":x.statut==="resolue"?"✅ Résolue":"Annulée"}</Pill><span style={{fontSize:10,color:C.muted}}> · {dateFr(x.created_at)}</span></div>
+          {x.messages.map((msg:{id:string;auteur_type:string;texte:string|null;fichier:boolean;fichier_nom:string|null})=><div key={msg.id} style={{fontSize:11,marginTop:4,background:msg.auteur_type==="entreprise"?C.card2:"transparent",borderRadius:6,padding:"4px 8px"}}>
+            <span style={{color:C.muted}}>{msg.auteur_type==="entreprise"?"Vous":msg.auteur_type==="robot"?"🤖 Robot Xyra":"Votre cabinet"} :</span> {msg.texte}{msg.fichier&&<button onClick={()=>ouvrirFichier(msg.id)} style={{background:"none",border:"none",color:C.gold,cursor:"pointer",fontSize:11,fontFamily:"inherit"}}>📎 {msg.fichier_nom||"Pièce"}</button>}
+          </div>)}
+          {["ouverte","repondue"].includes(x.statut)&&<div style={{display:"flex",gap:6,marginTop:6,flexWrap:"wrap",alignItems:"center"}}>
+            <input value={rep[x.id]||""} onChange={e=>setRep({...rep,[x.id]:e.target.value})} placeholder="Votre réponse" style={{...champ,flex:1,minWidth:180}}/>
+            <input type="file" accept=".pdf,image/*" onChange={e=>setFic({...fic,[x.id]:e.target.files?.[0]||null})} style={{fontSize:11,color:C.muted,maxWidth:190}}/>
+            <BtnGhost onClick={()=>repondre(x)}>{envoi?"Envoi…":"Envoyer"}</BtnGhost>
+          </div>}
+        </div>)}
+        {demandes.length>actives.length&&<button onClick={()=>setVoirFermees(!voirFermees)} style={{background:"none",border:"none",color:C.gold,cursor:"pointer",fontSize:11,fontFamily:"inherit",padding:0,marginTop:6}}>{voirFermees?"Masquer les demandes fermées":`Voir l'historique (${demandes.length-actives.length} fermée(s))`}</button>}
+      </Card>;
+    })()}
     <Card><STitle>🤖 Ce que votre cabinet verra</STitle>
       <div style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"center",marginBottom:10}}>
         {d.resume.bloquants>0?<Pill color={C.red}>🔴 {d.resume.bloquants} anomalie(s) bloquante(s)</Pill>:<Pill color={C.green}>🤖 Pré-révisé par le robot</Pill>}
@@ -281,6 +338,8 @@ const TabCabinet=({showToast,activeCompany})=>{
         <Pill color={d.resume.ecartBanque?C.red:C.green}>{d.resume.ecartBanque?"⚠️ Compta ≠ Wallet":"✅ Compta = Wallet au centime"}</Pill>
         <span style={{fontSize:11,color:C.muted}}>{d.avancement.termines?`${d.avancement.verrouilles}/${d.avancement.termines} mois de ${d.avancement.annee} verrouillé(s)`:""}</span>
         {a?.statut==="active"&&d.resumeCycles?.total>0&&<Pill color={d.resumeCycles.aRevoir?C.red:C.gold}>🗂 Votre cabinet a validé {d.resumeCycles.supervises}/{d.resumeCycles.total} bloc(s){d.resumeCycles.aRevoir?` · ${d.resumeCycles.aRevoir} à revoir`:""}</Pill>}
+        {a?.statut==="active"&&d.bilan?.visa&&<Pill color={d.bilan.statut==="vise"?C.gold:C.red}>{d.bilan.statut==="vise"?`🔏 Bilan ${d.bilan.annee} visé le ${dateFr(d.bilan.visa.le)}`:`⚠️ Bilan ${d.bilan.annee} modifié après le visa du cabinet`}</Pill>}
+        {a?.statut==="active"&&d.moisValides?.filter((x:{statut:string})=>x.statut==="valide").length>0&&<Pill color={C.gold}>✅ {d.moisValides.filter((x:{statut:string})=>x.statut==="valide").length} mois validé(s) par le cabinet</Pill>}
       </div>
       {d.anomalies.length===0&&<div style={{fontSize:12,color:C.muted}}>Aucun point : votre comptabilité est prête pour votre cabinet.</div>}
       {d.anomalies.map(x=><details key={x.code} style={{borderTop:`1px solid ${C.border}`,padding:"8px 0"}}>

@@ -8,7 +8,8 @@ import { NextRequest } from 'next/server';
 import { lireDossier, synchroniser, tout, duDossier, UUID_RE, type Sb, type Dossier } from './comptaEnregistree';
 import { donneesEnDevise, ecrituresAEnregistrer } from './comptabilite';
 import { tauxDuJour, convertir } from './tauxChange';
-import { controler, resumeControles, avancement, nouveautes, etatCycles, resumeCycles, type EcritureBase, type Validation } from './revision';
+import { controler, resumeControles, avancement, nouveautes, etatCycles, resumeCycles, etatBilan, etatMois, type EcritureBase, type Validation, type Visa } from './revision';
+import { demandesDuDossier, resumeDemandes } from './echanges';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Ligne = Record<string, any>;
@@ -85,6 +86,11 @@ export async function validationsDuDossier(sb: Sb, tenantId: string, companyId: 
   return (data || []) as Validation[];
 }
 
+export async function visasDuDossier(sb: Sb, tenantId: string, companyId: string | null): Promise<Visa[]> {
+  const { data } = await duDossier(sb.from('revision_visas').select('*').eq('tenant_id', tenantId), companyId);
+  return (data || []) as Visa[];
+}
+
 export type OptionsRevue = { annee?: number; mode?: 'solo' | 'equipe'; role?: 'expert' | 'collaborateur' | null; userId?: string | null };
 
 /** Compta mise a jour depuis les documents, puis controlee par le robot (donnees brutes). */
@@ -116,7 +122,13 @@ export async function revueDossier(sb: Sb, tenantId: string, dossier: Dossier, d
   const analyse = await analyserDossier(sb, tenantId, dossier);
   const { ecritures, periodes, verrous, anomalies, jour } = analyse;
   const { annee, cycles } = await cyclesDuDossier(sb, tenantId, dossier, analyse, opts);
+  const [visas, demandes] = await Promise.all([visasDuDossier(sb, tenantId, dossier.companyId), demandesDuDossier(sb, tenantId, dossier.companyId, 'cabinet').catch(() => [])]);
+  const resumeDem = resumeDemandes(demandes);
+  const bilan = etatBilan({ ecritures, anomalies, annee, aujourdhui: jour, periodesVerrouillees: verrous, cycles, visa: visas.find(v => v.type === 'bilan' && v.periode === String(annee)) || null, demandesOuvertes: resumeDem.ouvertes + resumeDem.repondues });
+  const mois = visas.filter(v => v.type === 'mois' && v.periode.startsWith(String(annee))).sort((p, q) => p.periode.localeCompare(q.periode))
+    .map(v => { const e = etatMois({ ecritures, anomalies, periode: v.periode, plan: dossier.plan, periodesVerrouillees: verrous, visa: v }); return { periode: v.periode, statut: e.statut, validation: e.validation }; });
   return {
+    bilan: { ...bilan, empreinte: undefined }, moisValides: mois, demandes: resumeDem,
     annee, cycles: cycles.map(({ instantane: _i, ...c }) => c), resumeCycles: resumeCycles(cycles), // eslint-disable-line @typescript-eslint/no-unused-vars
     devise: dossier.devise, plan: dossier.plan,
     nbEcritures: ecritures.filter(e => e.statut === 'active').length,

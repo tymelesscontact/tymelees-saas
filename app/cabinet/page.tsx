@@ -176,17 +176,18 @@ export default function EspaceCabinet() {
           {clients === null && <div style={{ fontSize: 12, color: C.muted }}>Le robot met à jour et contrôle chaque dossier…</div>}
           {clients?.length === 0 && <div style={{ fontSize: 12, color: C.muted, padding: 12 }}>Aucun client pour le moment. Vos clients vous invitent depuis Xyra : Comptabilité &gt; Mon cabinet.</div>}
           {!!clients?.length && <div style={{ overflowX: "auto" }}><table style={{ width: "100%", borderCollapse: "collapse" }}>
-            <thead><tr><th style={th}>Client</th><th style={th}>Contrôle du robot</th><th style={th}>Avancement {new Date().getFullYear()}</th><th style={th}>Blocs validés</th><th style={th}>Compta = Wallet</th><th style={th}>Pièces manquantes</th><th style={th}>Nouveautés</th><th style={th}>Clôture</th><th style={th}></th></tr></thead>
+            <thead><tr><th style={th}>Client</th><th style={th}>Contrôle du robot</th><th style={th}>Avancement {new Date().getFullYear()}</th><th style={th}>Blocs validés</th><th style={th}>Compta = Wallet</th><th style={th}>Pièces manquantes</th><th style={th}>Nouveautés</th><th style={th}>Échanges</th><th style={th}>Clôture</th><th style={th}></th></tr></thead>
             <tbody>{clients.map(c => <tr key={c.id}>
               <td style={td}><b>{c.societe || c.entreprise}</b>{c.societe && <div style={{ fontSize: 10, color: C.muted }}>{c.entreprise}</div>}</td>
-              {c.erreur ? <td style={{ ...td, color: C.orange }} colSpan={7}>{c.erreur}</td> : <>
+              {c.erreur ? <td style={{ ...td, color: C.orange }} colSpan={8}>{c.erreur}</td> : <>
                 <td style={td}><StatutRobot resume={c.resume} /></td>
                 <td style={td}>{c.avancement?.termines ? <><b>{c.avancement.pourcent} %</b> <span style={{ fontSize: 10, color: C.muted }}>({c.avancement.verrouilles}/{c.avancement.termines} mois verrouillés)</span></> : <span style={{ color: C.muted }}>Exercice commencé</span>}</td>
                 <td style={td}>{c.resumeCycles?.total ? <><b>{c.resumeCycles.supervises}/{c.resumeCycles.total}</b>{c.resumeCycles.aRevoir > 0 && <> <Pill color={C.red}>{c.resumeCycles.aRevoir} à revoir</Pill></>}</> : <span style={{ color: C.muted }}>—</span>}</td>
                 <td style={td}>{c.resume?.ecartBanque ? <Pill color={C.red}>⚠️ Écart</Pill> : <Pill color={C.green}>✅ Au centime</Pill>}</td>
                 <td style={td}>{c.resume?.piecesManquantes ? <Pill color={C.orange}>{c.resume.piecesManquantes}</Pill> : <span style={{ color: C.muted }}>0</span>}</td>
                 <td style={td}>{c.nouveautes ? <Pill color={C.blue}>{c.nouveautes} {c.depuis ? "depuis votre revue" : "(première visite)"}</Pill> : <span style={{ color: C.muted }}>Rien de neuf</span>}</td>
-                <td style={td}>{dateFr(c.avancement?.cloture)}</td>
+                <td style={td}>{c.demandes?.repondues ? <Pill color={C.blue}>💬 {c.demandes.repondues} réponse(s)</Pill> : null} {c.demandes?.ouvertes ? <Pill color={C.orange}>{c.demandes.ouvertes} en attente</Pill> : null}{!c.demandes?.repondues && !c.demandes?.ouvertes && <span style={{ color: C.muted }}>—</span>}</td>
+                <td style={td}>{dateFr(c.avancement?.cloture)}{c.bilan === "vise" && <div><Pill color={C.gold}>🔏 Visé</Pill></div>}{c.bilan === "modifie_apres_visa" && <div><Pill color={C.red}>⚠️ Modifié après visa</Pill></div>}</td>
               </>}
               <td style={td}>{!c.erreur && <Btn onClick={() => setDossierId(c.id)} style={{ padding: "6px 12px", fontSize: 12 }}>Ouvrir</Btn>}</td>
             </tr>)}</tbody>
@@ -214,6 +215,14 @@ function Dossier({ accesId, onRetour, showToast }: any) {
   const [revueChargee, setRevueChargee] = useState<{ cle: string; donnees: any } | null>(null);
   const [actionBloc, setActionBloc] = useState<string | null>(null);
   const [telechargement, setTelechargement] = useState<string | null>(null);
+  const [echanges, setEchanges] = useState<any>(null);
+  const [groupe, setGroupe] = useState<{ cle: string; donnees: any } | null>(null);
+  const [nouvelle, setNouvelle] = useState<any>({ type: "piece", titre: "", texte: "", objet_type: "aucun", objet_id: null });
+  const [fichierNouvelle, setFichierNouvelle] = useState<File | null>(null);
+  const [reponses, setReponses] = useState<Record<string, string>>({});
+  const [fichiersReponse, setFichiersReponse] = useState<Record<string, File | null>>({});
+  const [filtreDemandes, setFiltreDemandes] = useState("actives");
+  const [envoi, setEnvoi] = useState<string | null>(null);
   const base = `/api/cabinet?acces=${encodeURIComponent(accesId)}`;
 
   const charger = useCallback(async () => {
@@ -240,6 +249,20 @@ function Dossier({ accesId, onRetour, showToast }: any) {
     if (onglet !== "mois") return;
     fetch(`${base}&action=revue_mois&periode=${periode}`).then(r => r.json()).then(x => setRevueChargee({ cle: periode, donnees: x })).catch(() => setRevueChargee({ cle: periode, donnees: { etapes: [] } }));
   }, [onglet, periode, base]);
+  const chargerEchanges = useCallback(async () => {
+    const r = await fetch(`${base}&action=demandes`);
+    const x = await r.json().catch(() => ({}));
+    setEchanges(r.ok ? x : { demandes: [], resume: { ouvertes: 0, repondues: 0 }, error: x.error || "Échanges indisponibles" });
+  }, [base]);
+  useEffect(() => {
+    if (onglet !== "echanges") return;
+    fetch(`${base}&action=demandes`).then(r => r.json()).then(x => setEchanges(x.demandes ? x : { demandes: [], resume: { ouvertes: 0, repondues: 0 }, error: x.error || "Échanges indisponibles" })).catch(() => setEchanges({ demandes: [], resume: { ouvertes: 0, repondues: 0 }, error: "Échanges indisponibles" }));
+  }, [onglet, base]);
+  useEffect(() => {
+    if (onglet !== "groupe") return;
+    fetch(`${base}&action=groupe&annee=${annee}`).then(r => r.json()).then(x => setGroupe({ cle: String(annee), donnees: x })).catch(() => setGroupe({ cle: String(annee), donnees: { error: "Groupe indisponible" } }));
+  }, [onglet, annee, base]);
+  const groupeAnnee = groupe?.cle === String(annee) ? groupe.donnees : null;
   const revueMois = revueChargee?.cle === periode ? revueChargee.donnees : null;
   const ecritures = journalCharge?.cle === periode ? journalCharge.liste : null;
   const balance = balanceChargee?.cle === String(annee) ? balanceChargee.donnees : null;
@@ -274,6 +297,38 @@ function Dossier({ accesId, onRetour, showToast }: any) {
     } catch { showToast("⚠️ Action impossible"); }
     finally { setActionBloc(null); }
   };
+  // Echanges, validation du mois, visa : JSON, ou formulaire si une piece est jointe
+  const envoyer = async (cle: string, corps: any, message: string, fichier?: File | null) => {
+    if (envoi) return false;
+    setEnvoi(cle);
+    try {
+      let r: Response;
+      if (fichier) {
+        const f = new FormData();
+        Object.entries({ acces_id: accesId, ...corps }).forEach(([k, v]) => { if (v != null) f.append(k, String(v)); });
+        f.append("fichier", fichier);
+        r = await fetch("/api/cabinet", { method: "POST", body: f });
+      } else r = await fetch("/api/cabinet", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ acces_id: accesId, ...corps }) });
+      const x = await r.json().catch(() => ({}));
+      if (!r.ok) { showToast(`⚠️ ${x.error || "Action impossible"}`); return false; }
+      showToast(typeof message === "string" && message.includes("{n}") ? message.replace("{n}", String(x.creees ?? x.nb ?? 0)) : message);
+      return true;
+    } catch { showToast("⚠️ Action impossible"); return false; }
+    finally { setEnvoi(null); }
+  };
+  const ouvrirFichier = async (messageId: string) => {
+    const fenetre = window.open("", "_blank");
+    const r = await fetch(`${base}&action=fichier&message=${messageId}`);
+    const x = await r.json().catch(() => ({}));
+    if (r.ok && x.url) { if (fenetre) fenetre.location.href = x.url; else window.location.assign(x.url); return; }
+    fenetre?.close();
+    showToast(`⚠️ ${x.error || "Fichier introuvable"}`);
+  };
+  const questionSurEcriture = (e: any) => {
+    setNouvelle({ type: "question", titre: `Écriture ${e.numero || "provisoire"} du ${dateFr(e.date_ecriture)} : ${e.libelle || ""}`.slice(0, 190), texte: "", objet_type: "ecriture", objet_id: e.id });
+    setOnglet("echanges");
+  };
+  const rechargerMois = () => fetch(`${base}&action=revue_mois&periode=${periode}`).then(r => r.json()).then(x => setRevueChargee({ cle: periode, donnees: x })).catch(() => {});
   const telecharger = async (action: "fec" | "fec_zip" | "pdf") => {
     if (telechargement) return;
     setTelechargement(action);
@@ -295,7 +350,10 @@ function Dossier({ accesId, onRetour, showToast }: any) {
   const bloquants = d.anomalies.filter((a: any) => a.niveau === "bloquant");
   const aVerifier = d.anomalies.filter((a: any) => a.niveau === "a_verifier");
   const nv = d.nouveautes;
-  const onglets = [["controles", `🤖 Contrôles (${d.resume.bloquants + d.resume.aVerifier})`], ["blocs", `🗂 Révision par blocs (${d.resumeCycles?.supervises || 0}/${d.resumeCycles?.total || 0})`], ["mois", "📅 Revue du mois"], ["nouveautes", `🆕 Nouveautés (${nv.nb})`], ["journal", "📋 Journal"], ["balance", "⚖️ Balance mois par mois"], ["grandlivre", "📒 Grand livre"], ["exports", "📤 Exports"]];
+  const onglets = [["controles", `🤖 Contrôles (${d.resume.bloquants + d.resume.aVerifier})`], ["blocs", `🗂 Révision par blocs (${d.resumeCycles?.supervises || 0}/${d.resumeCycles?.total || 0})`], ["mois", "📅 Revue du mois"], ["echanges", `💬 Échanges (${(echanges?.resume ?? d.demandes)?.ouvertes + (echanges?.resume ?? d.demandes)?.repondues || 0})`], ["nouveautes", `🆕 Nouveautés (${nv.nb})`], ["journal", "📋 Journal"], ["balance", "⚖️ Balance mois par mois"], ["grandlivre", "📒 Grand livre"], ["groupe", "🏢 Groupe"], ["exports", "📤 Exports"]];
+  const expert = d.acces.role === "expert";
+  const bilan = d.bilan;
+  const VISA: Record<string, [string, string]> = { non_vise: ["Bilan non visé", C.muted], vise: ["🔏 Bilan visé", C.gold], modifie_apres_visa: ["⚠️ Modifié après le visa", C.red] };
   const selAnnee = <select value={annee} onChange={e => setAnnee(Number(e.target.value))} style={champ}>{[0, 1, 2].map(k => new Date().getFullYear() - k).map(y => <option key={y} value={y}>Exercice {y}</option>)}</select>;
 
   return <div>
@@ -338,6 +396,27 @@ function Dossier({ accesId, onRetour, showToast }: any) {
     </>}
 
     {onglet === "blocs" && <>
+      {bilan && <Card style={{ marginBottom: 10, borderColor: bilan.statut === "modifie_apres_visa" ? C.red + "88" : bilan.statut === "vise" ? C.gold + "88" : C.border }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10, flexWrap: "wrap" }}>
+          <div>
+            <div style={{ fontSize: 14, fontWeight: 700 }}>🔏 Visa du bilan {annee} <Pill color={VISA[bilan.statut]?.[1] || C.muted}>{VISA[bilan.statut]?.[0] || bilan.statut}</Pill></div>
+            <div style={{ fontSize: 11, color: C.muted, marginTop: 4 }}>{bilan.visa ? <>Visé par {bilan.visa.par} le {dateFr(bilan.visa.le)}.{bilan.statut === "modifie_apres_visa" && " Des écritures ont changé depuis : revoyez-les puis visez à nouveau."}</> : "Validation obligatoire de l'expert-comptable. Le robot vérifie les conditions ci-dessous avant de l'autoriser."}</div>
+          </div>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            {expert && bilan.peutViser && <Btn disabled={!!envoi} onClick={async () => { if (window.confirm(`Viser le bilan ${annee} ? Votre nom et la date seront enregistrés.`) && await envoyer("visa", { action: "viser_bilan", periode: String(annee) }, "🔏 Bilan visé")) charger(); }}>🔏 Viser le bilan {annee}</Btn>}
+            {expert && bilan.visa && <BtnGhost disabled={!!envoi} onClick={async () => { if (window.confirm("Retirer le visa du bilan ?") && await envoyer("visa", { action: "retirer_visa", periode: String(annee) }, "Visa retiré")) charger(); }}>Retirer le visa</BtnGhost>}
+          </div>
+        </div>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(230px,1fr))", gap: 6, marginTop: 10 }}>
+          {bilan.conditions.map((c: any) => <div key={c.id} style={{ fontSize: 12, background: C.card2, borderRadius: 7, padding: "7px 10px", border: `1px solid ${(c.ok ? C.green : C.orange)}33` }}>
+            <b style={{ color: c.ok ? C.green : C.orange }}>{c.ok ? "✅" : "⏳"} {c.libelle}</b><div style={{ fontSize: 11, color: C.muted, marginTop: 2 }}>{c.detail}</div>
+          </div>)}
+        </div>
+        {bilan.avertissements?.map((a: string) => <div key={a} style={{ fontSize: 11, color: C.orange, marginTop: 6 }}>💬 {a} <button onClick={() => setOnglet("echanges")} style={{ background: "none", border: "none", color: C.gold, cursor: "pointer", fontSize: 11, fontFamily: "inherit", padding: 0 }}>Voir les échanges</button></div>)}
+        {bilan.statut === "modifie_apres_visa" && bilan.ecrituresModifiees?.length > 0 && <table style={{ width: "100%", borderCollapse: "collapse", marginTop: 8 }}><tbody>{bilan.ecrituresModifiees.map((e: any) => <tr key={e.id} style={{ color: C.red }}>
+          <td style={{ ...td, whiteSpace: "nowrap" }}>{dateFr(e.date)}</td><td style={td}>{e.journal}</td><td style={td}>{e.libelle}</td><td style={tdN}>{m(e.montant)}</td>
+        </tr>)}</tbody></table>}
+      </Card>}
       <Card style={{ marginBottom: 10 }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
           <div style={{ fontSize: 12, color: C.muted, lineHeight: 1.6 }}>
@@ -401,6 +480,20 @@ function Dossier({ accesId, onRetour, showToast }: any) {
         <input type="month" value={periode} onChange={e => setPeriode(e.target.value)} style={champ} />
         <span style={{ fontSize: 11, color: C.muted }}>Revue guidée en 5 étapes, préparée par le robot. Facultative : la validation obligatoire reste celle du bilan.</span>
       </div>
+      {revueMois?.validationMois && (() => { const v = revueMois.validationMois; const coul = v.statut === "valide" ? C.gold : v.statut === "a_revoir" ? C.red : C.muted; return <div style={{ border: `1px solid ${coul}55`, background: coul + "10", borderRadius: 8, padding: "10px 12px", marginBottom: 12 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+          <div style={{ fontSize: 13 }}><b>{v.statut === "valide" ? "✅ Mois validé" : v.statut === "a_revoir" ? "⚠️ Mois à revoir" : "Mois non validé"}</b>{v.validation && <span style={{ fontSize: 11, color: C.muted }}> · par {v.validation.par} le {dateFr(v.validation.le)}</span>}
+            {v.statut === "a_revoir" && <div style={{ fontSize: 11, color: C.red }}>Des écritures ont changé depuis la validation.</div>}
+            {!v.peutValider && v.statut !== "valide" && v.raisons?.length > 0 && <div style={{ fontSize: 11, color: C.muted }}>{v.raisons.join(" ")}</div>}
+          </div>
+          <div style={{ display: "flex", gap: 6 }}>
+            {v.peutValider && <Btn disabled={!!envoi} onClick={async () => { if (await envoyer("mois", { action: "valider_mois", periode }, "✅ Mois validé")) { rechargerMois(); charger(); } }}>✅ Valider le mois</Btn>}
+            {expert && v.validation && <BtnGhost disabled={!!envoi} onClick={async () => { if (window.confirm("Annuler la validation de ce mois ?") && await envoyer("mois", { action: "annuler_mois", periode }, "Validation du mois annulée")) { rechargerMois(); charger(); } }}>Annuler la validation</BtnGhost>}
+          </div>
+        </div>
+        {v.ecrituresModifiees?.length > 0 && <table style={{ width: "100%", borderCollapse: "collapse", marginTop: 6 }}><tbody>{v.ecrituresModifiees.map((e: any) => <tr key={e.id} style={{ color: C.red }}><td style={{ ...td, whiteSpace: "nowrap" }}>{dateFr(e.date)}</td><td style={td}>{e.journal}</td><td style={td}>{e.libelle}</td><td style={tdN}>{m(e.montant)}</td></tr>)}</tbody></table>}
+      </div>; })()}
+      {d.moisValides?.length > 0 && <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 10 }}>{d.moisValides.map((x: any) => <button key={x.periode} onClick={() => setPeriode(x.periode)} style={{ background: "none", border: "none", padding: 0, cursor: "pointer" }}><Pill color={x.statut === "valide" ? C.gold : C.red}>{x.statut === "valide" ? "✅" : "⚠️"} {nomMois(x.periode)}</Pill></button>)}</div>}
       {!revueMois ? <div style={{ fontSize: 12, color: C.muted }}>Le robot prépare la revue…</div> : revueMois.error ? <div style={{ fontSize: 12, color: C.red }}>{revueMois.error}</div> :
         (revueMois.etapes || []).map((et: any, i: number) => <div key={et.id} style={{ display: "flex", gap: 12, borderTop: i ? `1px solid ${C.border}` : "none", padding: "12px 0" }}>
           <div style={{ width: 28, height: 28, borderRadius: 14, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 700, fontSize: 13, background: (et.ok ? C.green : C.orange) + "22", color: et.ok ? C.green : C.orange }}>{i + 1}</div>
@@ -419,6 +512,94 @@ function Dossier({ accesId, onRetour, showToast }: any) {
             {et.sens?.length > 0 && <div style={{ fontSize: 11, color: C.orange, marginTop: 4 }}>Sens inhabituel : {et.sens.map((x: any) => x.libelle).join(" · ")}</div>}
           </div>
         </div>)}
+    </Card>}
+
+    {onglet === "echanges" && <>
+      <Card style={{ marginBottom: 10 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+          <div style={{ fontSize: 12, color: C.muted, lineHeight: 1.6, maxWidth: 560 }}>Demandez une pièce ou posez une question : le client répond depuis Xyra (Comptabilité &gt; Mon cabinet) et peut joindre le document. Une demande de justificatif se ferme toute seule dès que la pièce arrive. Les <b style={{ color: C.text }}>notes internes</b> ne sont jamais montrées au client.</div>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            {d.resume.piecesManquantes > 0 && <Btn disabled={!!envoi} onClick={async () => { if (await envoyer("pieces", { action: "demander_pieces_manquantes" }, "📎 {n} demande(s) de justificatif créée(s)")) chargerEchanges(); }}>📎 Demander les {d.resume.piecesManquantes} pièce(s) manquante(s)</Btn>}
+            <BtnGhost disabled={!!envoi} onClick={async () => { if (window.confirm("Envoyer maintenant au client un rappel de toutes les demandes en attente (notification et email) ?") && await envoyer("relance", { action: "relancer" }, "🔔 Rappel envoyé au client ({n} demande(s))")) chargerEchanges(); }}>🔔 Relancer le client</BtnGhost>
+          </div>
+        </div>
+        <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 12, marginTop: 10, cursor: "pointer" }}>
+          <input type="checkbox" checked={!!echanges?.demandes_auto} disabled={!echanges || !!envoi} onChange={async e => { const actif = e.target.checked; if (await envoyer("auto", { action: "demandes_auto", actif }, actif ? "✅ Demandes automatiques activées" : "Demandes automatiques désactivées")) chargerEchanges(); }} />
+          Demander automatiquement le justificatif des notes de frais qui n&apos;en ont pas depuis 15 jours (rappel au client le lendemain, puis chaque semaine)
+        </label>
+      </Card>
+
+      <Card style={{ marginBottom: 10 }}>
+        <div style={{ fontSize: 14, fontWeight: 700, marginBottom: 8 }}>➕ Nouvelle demande</div>
+        {nouvelle.objet_type === "ecriture" && <div style={{ fontSize: 11, color: C.gold, marginBottom: 6 }}>Rattachée à une écriture du journal · <button onClick={() => setNouvelle({ ...nouvelle, objet_type: "aucun", objet_id: null })} style={{ background: "none", border: "none", color: C.muted, cursor: "pointer", fontSize: 11, padding: 0, fontFamily: "inherit" }}>détacher</button></div>}
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
+          <select value={nouvelle.type} onChange={e => setNouvelle({ ...nouvelle, type: e.target.value })} style={champ}><option value="piece">📎 Demander une pièce</option><option value="question">❓ Poser une question</option><option value="note">🔒 Note interne (cabinet seulement)</option></select>
+          <input value={nouvelle.titre} onChange={e => setNouvelle({ ...nouvelle, titre: e.target.value })} placeholder={nouvelle.type === "piece" ? "Ex. : Facture du fournisseur Orange de mars" : nouvelle.type === "note" ? "Ex. : Vérifier le contrat de leasing" : "Ex. : À quoi correspond ce virement ?"} style={{ ...champ, flex: 1, minWidth: 240 }} />
+        </div>
+        <textarea value={nouvelle.texte} onChange={e => setNouvelle({ ...nouvelle, texte: e.target.value })} placeholder="Précisions (facultatif)" rows={2} style={{ ...champ, width: "100%", boxSizing: "border-box", resize: "vertical" }} />
+        <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 8, flexWrap: "wrap" }}>
+          <input type="file" accept=".pdf,image/*" onChange={e => setFichierNouvelle(e.target.files?.[0] || null)} style={{ fontSize: 11, color: C.muted }} />
+          <Btn disabled={!!envoi || nouvelle.titre.trim().length < 3} onClick={async () => { if (await envoyer("nouvelle", { action: "creer_demande", type: nouvelle.type, visibilite: nouvelle.type === "note" ? "interne" : "client", titre: nouvelle.titre, texte: nouvelle.texte, objet_type: nouvelle.objet_type, objet_id: nouvelle.objet_id }, nouvelle.type === "note" ? "🔒 Note interne ajoutée" : "✅ Demande envoyée au client", fichierNouvelle)) { setNouvelle({ type: "piece", titre: "", texte: "", objet_type: "aucun", objet_id: null }); setFichierNouvelle(null); chargerEchanges(); } }}>{nouvelle.type === "note" ? "Ajouter la note" : "Envoyer la demande"}</Btn>
+        </div>
+      </Card>
+
+      <Card>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, marginBottom: 8, flexWrap: "wrap" }}>
+          <div style={{ fontSize: 14, fontWeight: 700 }}>Fil des échanges {echanges?.resume && <><Pill color={C.orange}>{echanges.resume.ouvertes} en attente du client</Pill> <Pill color={C.blue}>{echanges.resume.repondues} réponse(s) à lire</Pill></>}</div>
+          <select value={filtreDemandes} onChange={e => setFiltreDemandes(e.target.value)} style={champ}><option value="actives">En cours</option><option value="toutes">Toutes (journal complet)</option><option value="internes">Notes internes</option></select>
+        </div>
+        {!echanges ? <div style={{ fontSize: 12, color: C.muted }}>Chargement…</div> : echanges.error ? <div style={{ fontSize: 12, color: C.red }}>{echanges.error}</div> : (() => {
+          const liste = (echanges.demandes || []).filter((x: any) => filtreDemandes === "toutes" ? true : filtreDemandes === "internes" ? x.visibilite === "interne" : ["ouverte", "repondue"].includes(x.statut));
+          if (!liste.length) return <div style={{ fontSize: 12, color: C.muted }}>{filtreDemandes === "actives" ? "Aucune demande en cours." : "Rien pour le moment."}</div>;
+          const STATUT: Record<string, [string, string]> = { ouverte: ["En attente du client", C.orange], repondue: ["Le client a répondu", C.blue], resolue: ["✅ Résolue", C.green], annulee: ["Annulée", C.muted] };
+          return liste.map((x: any) => <div key={x.id} style={{ borderTop: `1px solid ${C.border}`, padding: "10px 0" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+              <div style={{ fontSize: 13 }}>{x.type === "piece" ? "📎" : x.type === "note" ? "🔒" : "❓"} <b>{x.titre}</b> {x.visibilite === "interne" ? <Pill color={C.purple}>Note interne</Pill> : <Pill color={(STATUT[x.statut] || [])[1] || C.muted}>{(STATUT[x.statut] || [x.statut])[0]}</Pill>} {x.auto && <Pill color={C.muted}>🤖 automatique</Pill>}
+                <div style={{ fontSize: 11, color: C.muted }}>{x.cree_par_email || "Cabinet"} · {dateFr(x.created_at)}{x.nb_relances > 0 && ` · ${x.nb_relances} rappel(s), dernier le ${dateFr(x.derniere_relance)}`}{x.resolu_le && ` · fermée le ${dateFr(x.resolu_le)} par ${x.resolu_par_email}`}</div>
+              </div>
+              {["ouverte", "repondue"].includes(x.statut) && <div style={{ display: "flex", gap: 6 }}>
+                <BtnGhost disabled={!!envoi} onClick={async () => { if (await envoyer(x.id, { action: "resoudre", demande_id: x.id }, "✅ Demande résolue")) chargerEchanges(); }}>✓ Résolue</BtnGhost>
+                <BtnGhost disabled={!!envoi} onClick={async () => { if (window.confirm("Annuler cette demande ?") && await envoyer(x.id, { action: "annuler_demande", demande_id: x.id }, "Demande annulée")) chargerEchanges(); }}>Annuler</BtnGhost>
+              </div>}
+            </div>
+            {x.messages.length > 0 && <div style={{ marginTop: 6, display: "flex", flexDirection: "column", gap: 4 }}>{x.messages.map((msg: any) => <div key={msg.id} style={{ fontSize: 12, background: msg.auteur_type === "entreprise" ? C.blue + "14" : msg.auteur_type === "robot" ? C.green + "12" : C.card2, borderRadius: 7, padding: "6px 10px", marginLeft: msg.auteur_type === "entreprise" ? 0 : 24, marginRight: msg.auteur_type === "entreprise" ? 24 : 0 }}>
+              <div style={{ fontSize: 10, color: C.muted }}>{msg.auteur_type === "robot" ? "🤖 Robot Xyra" : msg.auteur_type === "entreprise" ? `🏢 ${msg.auteur_email || "Le client"}` : `👤 ${msg.auteur_email || "Cabinet"}`} · {new Date(msg.created_at).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })}</div>
+              {msg.texte && <div style={{ whiteSpace: "pre-wrap" }}>{msg.texte}</div>}
+              {msg.fichier && <button onClick={() => ouvrirFichier(msg.id)} style={{ background: "none", border: "none", color: C.gold, cursor: "pointer", padding: 0, fontSize: 12, fontFamily: "inherit" }}>📎 {msg.fichier_nom || "Pièce jointe"}</button>}
+            </div>)}</div>}
+            {x.statut !== "annulee" && <div style={{ display: "flex", gap: 6, marginTop: 6, flexWrap: "wrap", alignItems: "center" }}>
+              <input value={reponses[x.id] || ""} onChange={e => setReponses({ ...reponses, [x.id]: e.target.value })} placeholder={x.visibilite === "interne" ? "Ajouter un commentaire interne" : "Écrire au client"} style={{ ...champ, flex: 1, minWidth: 200 }} />
+              <input type="file" accept=".pdf,image/*" onChange={e => setFichiersReponse({ ...fichiersReponse, [x.id]: e.target.files?.[0] || null })} style={{ fontSize: 11, color: C.muted, maxWidth: 180 }} />
+              <Btn disabled={!!envoi || (!(reponses[x.id] || "").trim() && !fichiersReponse[x.id])} onClick={async () => { if (await envoyer(x.id, { action: "repondre", demande_id: x.id, texte: reponses[x.id] || "" }, "✅ Message ajouté", fichiersReponse[x.id])) { setReponses({ ...reponses, [x.id]: "" }); setFichiersReponse({ ...fichiersReponse, [x.id]: null }); chargerEchanges(); } }} style={{ padding: "6px 12px", fontSize: 12 }}>Envoyer</Btn>
+            </div>}
+          </div>);
+        })()}
+      </Card>
+    </>}
+
+    {onglet === "groupe" && <Card>
+      <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 10, flexWrap: "wrap" }}>{selAnnee}<span style={{ fontSize: 11, color: C.muted }}>Le robot rapproche les transferts entre sociétés du groupe : chaque transfert porte la même référence des deux côtés, sur le compte courant de groupe.</span></div>
+      {!groupeAnnee ? <div style={{ fontSize: 12, color: C.muted }}>Le robot rapproche les sociétés…</div> : groupeAnnee.error ? <div style={{ fontSize: 12, color: C.red }}>{groupeAnnee.error}</div> : <>
+        <table style={{ width: "100%", borderCollapse: "collapse", marginBottom: 10 }}>
+          <thead><tr><th style={th}>Société suivie</th><th style={{ ...th, textAlign: "right" }}>Solde du compte courant de groupe</th></tr></thead>
+          <tbody>{groupeAnnee.societes.map((x: any) => <tr key={x.companyId}><td style={td}>{x.nom}</td><td style={tdN}>{montantDevise(Number(x.solde || 0), x.devise)}</td></tr>)}</tbody>
+        </table>
+        {groupeAnnee.societes.length < 2 && <div style={{ fontSize: 12, color: C.muted, marginBottom: 8 }}>Une seule société de ce groupe vous a invité : pour rapprocher les deux côtés, chaque société doit vous inviter depuis Comptabilité &gt; Mon cabinet.</div>}
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 8 }}>
+          <Pill color={C.muted}>{groupeAnnee.nbTransferts} transfert(s) en {annee}</Pill>
+          <Pill color={C.green}>✅ {groupeAnnee.rapproches} rapproché(s)</Pill>
+          {groupeAnnee.ecarts.length > 0 && <Pill color={C.red}>⚠️ {groupeAnnee.ecarts.length} écart(s)</Pill>}
+        </div>
+        {groupeAnnee.ecarts.length > 0 && <table style={{ width: "100%", borderCollapse: "collapse" }}>
+          <thead><tr><th style={th}>Date</th><th style={th}>Référence</th><th style={th}>Problème</th><th style={th}>Côtés trouvés</th><th style={{ ...th, textAlign: "right" }}>Écart</th></tr></thead>
+          <tbody>{groupeAnnee.ecarts.map((x: any) => <tr key={x.ref}>
+            <td style={{ ...td, whiteSpace: "nowrap" }}>{dateFr(x.date)}</td><td style={td}>{x.ref}<div style={{ fontSize: 10, color: C.muted }}>{x.libelle}</div></td>
+            <td style={td}>{x.type === "contrepartie_absente" ? <><Pill color={C.orange}>Contrepartie absente</Pill>{groupeAnnee.nonSuivies > 0 && <div style={{ fontSize: 10, color: C.muted, marginTop: 2 }}>Peut-être dans une société du groupe que vous ne suivez pas.</div>}</> : <Pill color={C.red}>Montants différents</Pill>}</td>
+            <td style={td}>{x.cotes.map((c: any) => <div key={c.nom}>{c.nom} : {montantDevise(c.montant, c.devise)}</div>)}</td>
+            <td style={tdN}>{x.ecart != null ? montantDevise(x.ecart, x.cotes[0]?.devise || dev) : "—"}</td>
+          </tr>)}</tbody>
+        </table>}
+      </>}
     </Card>}
 
     {onglet === "nouveautes" && <Card>
@@ -447,7 +628,7 @@ function Dossier({ accesId, onRetour, showToast }: any) {
             <td style={{ ...td, whiteSpace: "nowrap", color: e.numero ? C.text : C.muted }}>{i === 0 ? (e.numero || "provisoire") : ""}</td>
             <td style={{ ...td, whiteSpace: "nowrap" }}>{i === 0 ? dateFr(e.date_ecriture) : ""}</td>
             <td style={td}>{i === 0 ? e.journal : ""}</td>
-            <td style={td}>{i === 0 && <>{e.piece_ref}{["facture", "reglement", "note"].includes(e.source_type) && <button onClick={() => ouvrirPiece(e.id)} title="Voir la pièce" style={{ marginLeft: 6, background: "none", border: "none", cursor: "pointer", color: C.gold, fontSize: 12 }}>📎</button>}</>}</td>
+            <td style={td}>{i === 0 && <>{e.piece_ref}{["facture", "reglement", "note"].includes(e.source_type) && <button onClick={() => ouvrirPiece(e.id)} title="Voir la pièce" style={{ marginLeft: 6, background: "none", border: "none", cursor: "pointer", color: C.gold, fontSize: 12 }}>📎</button>}<button onClick={() => questionSurEcriture(e)} title="Poser une question au client sur cette écriture" style={{ marginLeft: 4, background: "none", border: "none", cursor: "pointer", color: C.gold, fontSize: 12 }}>💬</button></>}</td>
             <td style={{ ...td, whiteSpace: "nowrap" }}>{l.compte}{l.compte_aux ? <span style={{ color: C.muted }}> {l.compte_aux}</span> : null}</td>
             <td style={td}>{i === 0 ? <>{e.libelle}{e.statut !== "active" && <> <Pill color={C.muted}>{e.statut === "remplacee" ? "remplacée" : "annulée"}</Pill></>}{e.source_type === "contrepassation" && <> <Pill color={C.purple}>contre-passation</Pill></>}</> : <span style={{ color: C.muted }}>{l.lib_aux || l.lib_compte}</span>}</td>
             <td style={tdN}>{Number(l.debit) ? m(l.debit) : ""}</td><td style={tdN}>{Number(l.credit) ? m(l.credit) : ""}</td>

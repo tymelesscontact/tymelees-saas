@@ -448,3 +448,115 @@ export function revueDuMois(x: { ecritures: EcritureBase[]; anomalies: Anomalie[
     ],
   };
 }
+
+// ── Validation du mois, visa du bilan, reciprocite du groupe (etape 2c) ─────────────────────────
+
+/** Empreinte de toutes les lignes d'une periode ('2026-11' ou '2026') : change si une ligne bouge. */
+export function empreintePeriode(ecritures: EcritureBase[], prefixe: string) {
+  const parts: string[] = [];
+  for (const e of ecritures) {
+    if (!String(e.periode || '').startsWith(prefixe)) continue;
+    for (const l of lignesDe(e)) parts.push([e.id, e.statut, l.compte, l.compte_aux || '', r2(l.debit), r2(l.credit)].join(':'));
+  }
+  parts.sort();
+  let h1 = 0x811c9dc5, h2 = 0x01000193;
+  const s = parts.join('|');
+  for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0; h2 = Math.imul(h2 ^ c, 0x5bd1e995) >>> 0; }
+  return `${parts.length}-${h1.toString(16)}${h2.toString(16)}`;
+}
+
+export type Visa = Ligne & { type: 'mois' | 'bilan'; periode: string; empreinte: string; valide_le: string; valide_par_email?: string | null };
+
+/** Ecritures d'une periode ajoutees ou modifiees apres une date (visa). */
+function modifieesDepuis(ecritures: EcritureBase[], prefixe: string, depuis: string) {
+  return ecritures.filter(e => String(e.periode || '').startsWith(prefixe) && (String(e.created_at) > depuis || String(e.updated_at) > depuis))
+    .slice(0, 100).map(e => ({ id: e.id, date: e.date_ecriture, journal: e.journal, libelle: e.libelle, montant: totalDebit(e), statut: e.statut }));
+}
+
+/**
+ * Validation d'un mois par le cabinet : seulement si l'entreprise l'a verrouille et qu'il ne reste
+ * aucune anomalie bloquante sur ce mois. Valide puis modifie : « a revoir ».
+ */
+export function etatMois(x: { ecritures: EcritureBase[]; anomalies: Anomalie[]; periode: string; plan: PlanComptable; periodesVerrouillees: Set<string>; visa?: Visa | null }) {
+  const revue = revueDuMois({ ecritures: x.ecritures, anomalies: x.anomalies, periode: x.periode, plan: x.plan, periodesVerrouillees: x.periodesVerrouillees });
+  const bloquants = (revue.etapes[1].anomalies || []).filter(a => a.niveau === 'bloquant').reduce((s, a) => s + a.nb, 0);
+  const verrouille = x.periodesVerrouillees.has(x.periode);
+  const raisons: string[] = [];
+  if (!verrouille) raisons.push("Le mois n'est pas encore verrouillé par l'entreprise.");
+  if (bloquants) raisons.push(`${bloquants} anomalie(s) bloquante(s) sur ce mois.`);
+  if (x.anomalies.some(a => a.code === 'ecart_banque' && a.niveau === 'bloquant')) raisons.push('La comptabilité ne correspond pas au Wallet : voir les contrôles.');
+  const empreinte = empreintePeriode(x.ecritures, x.periode);
+  const v = x.visa || null;
+  const change = !!v && v.empreinte !== empreinte;
+  return {
+    periode: x.periode, statut: !v ? 'non_valide' : change ? 'a_revoir' : 'valide',
+    validation: v ? { par: v.valide_par_email || null, le: v.valide_le } : null,
+    peutValider: !raisons.length && (!v || change), raisons, empreinte,
+    ecrituresModifiees: change ? modifieesDepuis(x.ecritures, x.periode, String(v!.valide_le)) : [],
+  };
+}
+
+/**
+ * Visa du bilan : conditions verifiees par le robot. Le visa enregistre l'empreinte de l'exercice ;
+ * toute ecriture ajoutee ou modifiee ensuite est signalee (« modifie apres visa »).
+ */
+export function etatBilan(x: { ecritures: EcritureBase[]; anomalies: Anomalie[]; annee: number; aujourdhui: string; periodesVerrouillees: Set<string>; cycles: { statut: StatutCycle; nom: string }[]; visa?: Visa | null; demandesOuvertes?: number }) {
+  const a = String(x.annee);
+  const termine = x.aujourdhui > `${a}-12-31`;
+  const nonVerrouilles = Array.from({ length: 12 }, (_, i) => `${a}-${String(i + 1).padStart(2, '0')}`).filter(p => !x.periodesVerrouillees.has(p));
+  const bloquants = x.anomalies.filter(an => an.niveau === 'bloquant').reduce((s, an) => s + an.nb, 0);
+  const nonSupervises = x.cycles.filter(c => c.statut !== 'supervise');
+  const conditions = [
+    { id: 'termine', libelle: "L'exercice est terminé", ok: termine, detail: termine ? `Clos le 31/12/${a}.` : `L'exercice se termine le 31/12/${a}.` },
+    { id: 'verrouille', libelle: 'Les 12 mois sont verrouillés par l’entreprise', ok: !nonVerrouilles.length, detail: nonVerrouilles.length ? `${nonVerrouilles.length} mois encore ouvert(s).` : 'Tous les mois sont verrouillés.' },
+    { id: 'bloquants', libelle: 'Aucune anomalie bloquante', ok: !bloquants, detail: bloquants ? `${bloquants} anomalie(s) bloquante(s) : voir les contrôles.` : 'Le robot ne trouve rien de bloquant.' },
+    { id: 'blocs', libelle: 'Tous les blocs sont supervisés', ok: x.cycles.length > 0 && !nonSupervises.length, detail: !x.cycles.length ? 'Aucune écriture sur cet exercice.' : nonSupervises.length ? `À superviser : ${nonSupervises.map(c => c.nom).join(', ')}.` : 'Tous les blocs sont supervisés.' },
+  ];
+  const empreinte = empreintePeriode(x.ecritures, a);
+  const v = x.visa || null;
+  const change = !!v && v.empreinte !== empreinte;
+  return {
+    annee: x.annee, statut: !v ? 'non_vise' : change ? 'modifie_apres_visa' : 'vise',
+    visa: v ? { par: v.valide_par_email || null, le: v.valide_le } : null,
+    conditions, peutViser: conditions.every(c => c.ok) && (!v || change), empreinte,
+    avertissements: x.demandesOuvertes ? [`${x.demandesOuvertes} demande(s) à l'entreprise encore ouverte(s).`] : [],
+    ecrituresModifiees: change ? modifieesDepuis(x.ecritures, a, String(v!.valide_le)) : [],
+  };
+}
+
+/**
+ * Reciprocite du groupe : chaque transfert entre societes porte la meme reference des deux cotes
+ * (INTERCO-...). Le robot rapproche les deux comptabilites sur le compte courant de groupe :
+ * contrepartie absente, ou montants differents (meme devise).
+ */
+export function reciprociteGroupe(societes: { companyId: string; nom: string; devise: string; plan: PlanComptable; ecritures: EcritureBase[] }[], annee: number) {
+  const a = String(annee);
+  const parRef = new Map<string, { companyId: string; nom: string; devise: string; montant: number; date: string; libelle: string }[]>();
+  const soldes: { companyId: string; nom: string; devise: string; solde: number }[] = [];
+  for (const s of societes) {
+    const groupe = comptesDuPlan(s.plan).groupe[0];
+    let solde = 0;
+    for (const e of s.ecritures) {
+      if (e.statut !== 'active' || String(e.periode || '').slice(0, 4) > a) continue;
+      const mt = r2(lignesDe(e).filter(l => String(l.compte) === groupe).reduce((t, l) => t + n(l.debit) - n(l.credit), 0));
+      solde = r2(solde + mt);
+      const ref = String(e.piece_ref || '');
+      if (!ref.startsWith('INTERCO-') || String(e.periode || '').slice(0, 4) !== a || !mt) continue;
+      const liste = parRef.get(ref) || [];
+      liste.push({ companyId: s.companyId, nom: s.nom, devise: s.devise, montant: mt, date: String(e.date_ecriture || ''), libelle: String(e.libelle || '') });
+      parRef.set(ref, liste);
+    }
+    soldes.push({ companyId: s.companyId, nom: s.nom, devise: s.devise, solde });
+  }
+  const ecarts: { ref: string; type: 'contrepartie_absente' | 'montant_different'; libelle: string; date: string; cotes: { nom: string; montant: number; devise: string }[]; ecart: number | null }[] = [];
+  let rapproches = 0;
+  for (const [ref, cotes] of parRef) {
+    const c = cotes.map(x2 => ({ nom: x2.nom, montant: x2.montant, devise: x2.devise }));
+    if (cotes.length < 2) { ecarts.push({ ref, type: 'contrepartie_absente', libelle: cotes[0].libelle, date: cotes[0].date, cotes: c, ecart: null }); continue; }
+    const [p, q] = cotes;
+    if (p.devise === q.devise && Math.abs(r2(p.montant + q.montant)) >= 0.01) { ecarts.push({ ref, type: 'montant_different', libelle: p.libelle, date: p.date, cotes: c, ecart: r2(p.montant + q.montant) }); continue; }
+    rapproches++;
+  }
+  ecarts.sort((x2, y) => y.date.localeCompare(x2.date));
+  return { annee, societes: soldes, nbTransferts: parRef.size, rapproches, ecarts };
+}

@@ -1,8 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminClient } from '../../lib/supabaseServer';
 import { tout, duDossier, PERIODE_RE, UUID_RE } from '../../lib/comptaEnregistree';
-import { personneConnectee, situation, avecNoms, accesDuDossier, ecrituresDuDossier, periodesDuDossier, revueDossier, derniereVisite, dossierDeLAcces, aujourdhui, analyserDossier, cyclesDuDossier, EMAIL_RE } from '../../lib/cabinet';
-import { balanceMensuelle, grandLivre, fecDepuisBase, revueDuMois, resumeControles, avancement, NOMS_CYCLES, type CycleId } from '../../lib/revision';
+import { personneConnectee, situation, avecNoms, accesDuDossier, ecrituresDuDossier, periodesDuDossier, revueDossier, derniereVisite, dossierDeLAcces, aujourdhui, analyserDossier, cyclesDuDossier, EMAIL_RE, visasDuDossier } from '../../lib/cabinet';
+import { lireDossier } from '../../lib/comptaEnregistree';
+import { demandesDuDossier, resumeDemandes, creerDemande, ajouterMessage, deposerFichier, lienFichier, demanderPiecesManquantes, relancer } from '../../lib/echanges';
+import { balanceMensuelle, grandLivre, fecDepuisBase, revueDuMois, resumeControles, avancement, NOMS_CYCLES, etatMois, etatBilan, reciprociteGroupe, type CycleId } from '../../lib/revision';
 import { genererPdfDossier } from '../../lib/pdfDossier';
 import { urlRetourInvitation } from '../../lib/invitation';
 import { echapHtml } from '../../lib/walletValidation';
@@ -61,7 +63,7 @@ export async function GET(req: NextRequest) {
           const dossier = await dossierDeLAcces(sb, a);
           if (!dossier) { clients.push({ ...a, erreur: 'Société introuvable' }); continue; }
           const r = await revueDossier(sb, a.tenant_id, dossier, await derniereVisite(sb, a.id, moi.userId), { mode: cabinet.mode === 'equipe' ? 'equipe' : 'solo', role: cabinet.role, userId: moi.userId });
-          clients.push({ id: a.id, entreprise: a.entreprise, societe: a.societe, accepte_le: a.accepte_le, devise: r.devise, nbEcritures: r.nbEcritures, resume: r.resume, avancement: r.avancement, nouveautes: r.nouveautes.nb, depuis: r.nouveautes.depuis, resumeCycles: r.resumeCycles });
+          clients.push({ id: a.id, entreprise: a.entreprise, societe: a.societe, accepte_le: a.accepte_le, devise: r.devise, nbEcritures: r.nbEcritures, resume: r.resume, avancement: r.avancement, nouveautes: r.nouveautes.nb, depuis: r.nouveautes.depuis, resumeCycles: r.resumeCycles, demandes: r.demandes, bilan: r.bilan.statut });
         } catch (e) {
           console.error('cabinet clients', e);
           clients.push({ id: a.id, entreprise: a.entreprise, societe: a.societe, erreur: 'Revue impossible pour le moment' });
@@ -89,7 +91,37 @@ export async function GET(req: NextRequest) {
       const periode = searchParams.get('periode') || '';
       if (!PERIODE_RE.test(periode)) return NextResponse.json({ error: 'Période invalide (AAAA-MM)' }, { status: 400 });
       const an = await analyserDossier(sb, tenantId, dossier);
-      return NextResponse.json(revueDuMois({ ecritures: an.ecritures, anomalies: an.anomalies, periode, plan: dossier.plan, periodesVerrouillees: an.verrous }));
+      const visa = (await visasDuDossier(sb, tenantId, companyId)).find(v => v.type === 'mois' && v.periode === periode) || null;
+      const etat = etatMois({ ecritures: an.ecritures, anomalies: an.anomalies, periode, plan: dossier.plan, periodesVerrouillees: an.verrous, visa });
+      return NextResponse.json({ ...revueDuMois({ ecritures: an.ecritures, anomalies: an.anomalies, periode, plan: dossier.plan, periodesVerrouillees: an.verrous }), validationMois: { ...etat, empreinte: undefined, peutValider: etat.peutValider && acces.role === 'expert' } });
+    }
+
+    if (action === 'demandes') {
+      const demandes = await demandesDuDossier(sb, tenantId, companyId, 'cabinet');
+      return NextResponse.json({ demandes, resume: resumeDemandes(demandes), demandes_auto: !!acces.demandes_auto });
+    }
+
+    if (action === 'fichier') {
+      const url = await lienFichier(sb, tenantId, companyId, searchParams.get('message') || '', 'cabinet');
+      return url ? NextResponse.json({ url }) : NextResponse.json({ error: 'Fichier introuvable' }, { status: 404 });
+    }
+
+    if (action === 'groupe') {
+      // Societes du meme groupe suivies par ce cabinet : les autres ne sont jamais lues
+      const annee = anneeDe(searchParams.get('annee'));
+      const { data: autres } = await sb.from('cabinet_acces').select('*').eq('cabinet_id', acces.cabinet_id).eq('tenant_id', tenantId).eq('statut', 'active');
+      const liste = await avecNoms(sb, autres || []);
+      const societes = [];
+      for (const a of liste) {
+        const d = await lireDossier(sb, tenantId, a.company_id);
+        if (!d) continue;
+        const an = await analyserDossier(sb, tenantId, d);
+        societes.push({ companyId: String(d.companyId || 'principale'), nom: String(a.societe || a.entreprise), devise: d.devise, plan: d.plan, ecritures: an.ecritures, acces: String(a.id) });
+      }
+      const r = reciprociteGroupe(societes, annee);
+      const { count } = await sb.from('companies').select('id', { count: 'exact', head: true }).eq('tenant_id', tenantId);
+      const nonSuivies = Math.max(0, (Number(count) || 0) + 1 - societes.length);
+      return NextResponse.json({ ...r, suivies: societes.map(s => ({ nom: s.nom, acces: s.acces })), nonSuivies });
     }
 
     if (action === 'pdf') {
@@ -107,6 +139,14 @@ export async function GET(req: NextRequest) {
         client: noms.societe || noms.entreprise, cabinet: cab?.nom || 'Cabinet', annee, devise: dossier.devise, plan: dossier.plan, editeLe: new Date().toISOString(),
         resume: resumeControles(an.anomalies), avancement: avancement(an.verrous, an.jour), cycles, anomalies: an.anomalies,
         balance: balanceMensuelle(an.ecritures, annee), pieces,
+        ...(await (async () => {
+          const visas = await visasDuDossier(sb, tenantId, companyId);
+          const demandes = (await demandesDuDossier(sb, tenantId, companyId, 'cabinet')).filter(x => x.visibilite === 'client' && ['ouverte', 'repondue'].includes(String(x.statut)));
+          const bilan = etatBilan({ ecritures: an.ecritures, anomalies: an.anomalies, annee, aujourdhui: an.jour, periodesVerrouillees: an.verrous, cycles, visa: visas.find(v => v.type === 'bilan' && v.periode === String(annee)) || null, demandesOuvertes: demandes.length });
+          const moisValides = visas.filter(v => v.type === 'mois' && v.periode.startsWith(String(annee))).sort((p, q) => p.periode.localeCompare(q.periode))
+            .map(v => { const e = etatMois({ ecritures: an.ecritures, anomalies: an.anomalies, periode: v.periode, plan: dossier.plan, periodesVerrouillees: an.verrous, visa: v }); return { periode: v.periode, statut: e.statut, validation: e.validation }; });
+          return { bilan, moisValides, demandes: demandes.map(x => ({ titre: String(x.titre), statut: String(x.statut), created_at: String(x.created_at), nb_relances: Number(x.nb_relances || 0) })) };
+        })()),
       });
       const nom = `Dossier-revision-${String(noms.societe || noms.entreprise).normalize('NFD').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '')}-${annee}.pdf`;
       return new NextResponse(new Uint8Array(pdf), { headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="${nom}"` } });
@@ -213,7 +253,13 @@ export async function POST(req: NextRequest) {
   const sb = getAdminClient();
   const moi = await personneConnectee(sb, req);
   if (!moi) return NextResponse.json({ error: 'Non authentifie' }, { status: 401 });
-  const body = await req.json().catch(() => ({}));
+  // Corps JSON, ou formulaire avec une piece jointe (champ « fichier ») pour les messages
+  let body: Record<string, any> = {}; // eslint-disable-line @typescript-eslint/no-explicit-any
+  let fichier: File | null = null;
+  if ((req.headers.get('content-type') || '').includes('multipart/form-data')) {
+    const form = await req.formData().catch(() => null);
+    for (const [k, v] of form ? form.entries() : []) { if (typeof v === 'string') body[k] = v; else if (k === 'fichier' && v.size) fichier = v; }
+  } else body = await req.json().catch(() => ({}));
   const maintenant = new Date().toISOString();
 
   try {
@@ -343,6 +389,104 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: true });
     }
 
+    const ACTIONS_ECHANGES = ['creer_demande', 'demander_pieces_manquantes', 'repondre', 'resoudre', 'annuler_demande', 'relancer', 'demandes_auto', 'valider_mois', 'annuler_mois', 'viser_bilan', 'retirer_visa'];
+    if (ACTIONS_ECHANGES.includes(body.action)) {
+      const acces = await accesDuDossier(sb, moi, body.acces_id);
+      if (!acces) return NextResponse.json({ error: 'Dossier introuvable' }, { status: 404 });
+      const tenantId = String(acces.tenant_id);
+      const dossier = await dossierDeLAcces(sb, acces);
+      if (!dossier) return NextResponse.json({ error: 'Société introuvable' }, { status: 404 });
+      const { companyId } = dossier;
+      const auteur = { type: 'cabinet' as const, id: moi.userId, email: moi.email };
+      const expert = acces.role === 'expert';
+
+      if (body.action === 'creer_demande') {
+        const type = ['piece', 'question', 'note'].includes(body.type) ? body.type : 'question';
+        const titre = String(body.titre || '').trim();
+        if (titre.length < 3) return NextResponse.json({ error: 'Indiquez ce que vous demandez' }, { status: 400 });
+        let objetType: 'aucun' | 'ecriture' | 'note_frais' = 'aucun', objetId: string | null = null;
+        if (body.objet_type === 'ecriture' || body.objet_type === 'note_frais') {
+          const table = body.objet_type === 'ecriture' ? 'ecritures_comptables' : 'notes_frais';
+          if (!UUID_RE.test(String(body.objet_id || ''))) return NextResponse.json({ error: 'Élément introuvable' }, { status: 404 });
+          const { data: o } = await duDossier(sb.from(table).select('id').eq('id', body.objet_id).eq('tenant_id', tenantId), companyId).maybeSingle();
+          if (!o) return NextResponse.json({ error: 'Élément introuvable' }, { status: 404 });
+          objetType = body.objet_type; objetId = String(o.id);
+        }
+        const d = await creerDemande(sb, { tenantId, companyId, accesId: String(acces.id), cabinetId: String(acces.cabinet_id), type, visibilite: body.visibilite === 'interne' ? 'interne' : 'client', objetType, objetId, titre, texte: body.texte ? String(body.texte) : null, auteur });
+        if (!d) return NextResponse.json({ error: 'Une demande est déjà ouverte sur cet élément' }, { status: 409 });
+        if (fichier) await ajouterMessage(sb, d, auteur, null, await deposerFichier(sb, tenantId, fichier));
+        return NextResponse.json({ success: true, demande: d });
+      }
+
+      if (body.action === 'demander_pieces_manquantes') {
+        const nb = await demanderPiecesManquantes(sb, { tenantId, companyId, accesId: String(acces.id), cabinetId: String(acces.cabinet_id), auteur });
+        return NextResponse.json({ success: true, creees: nb });
+      }
+
+      if (body.action === 'relancer') {
+        const r = await relancer(sb, tenantId, companyId, true);
+        if (!r.envoye) return NextResponse.json({ error: r.raison }, { status: 409 });
+        return NextResponse.json({ success: true, nb: r.nb });
+      }
+
+      if (body.action === 'demandes_auto') {
+        const { error } = await sb.from('cabinet_acces').update({ demandes_auto: body.actif === true || body.actif === 'true' }).eq('id', acces.id);
+        if (error) throw error;
+        return NextResponse.json({ success: true });
+      }
+
+      if (['repondre', 'resoudre', 'annuler_demande'].includes(body.action)) {
+        if (!UUID_RE.test(String(body.demande_id || ''))) return NextResponse.json({ error: 'Demande introuvable' }, { status: 404 });
+        const { data: d } = await duDossier(sb.from('cabinet_demandes').select('*').eq('id', body.demande_id).eq('tenant_id', tenantId), companyId).maybeSingle();
+        if (!d) return NextResponse.json({ error: 'Demande introuvable' }, { status: 404 });
+        if (body.action === 'repondre') {
+          const texte = String(body.texte || '').trim();
+          if (!texte && !fichier) return NextResponse.json({ error: 'Écrivez un message ou joignez un fichier' }, { status: 400 });
+          if (['resolue', 'annulee'].includes(d.statut)) await sb.from('cabinet_demandes').update({ statut: 'ouverte', resolu_le: null, resolu_par_email: null }).eq('id', d.id);
+          await ajouterMessage(sb, { ...d, statut: ['resolue', 'annulee'].includes(d.statut) ? 'ouverte' : d.statut }, auteur, texte || null, fichier ? await deposerFichier(sb, tenantId, fichier) : null);
+          return NextResponse.json({ success: true });
+        }
+        if (['resolue', 'annulee'].includes(d.statut)) return NextResponse.json({ error: 'Demande déjà fermée' }, { status: 409 });
+        const statut = body.action === 'resoudre' ? 'resolue' : 'annulee';
+        const { error } = await sb.from('cabinet_demandes').update({ statut, resolu_le: maintenant, resolu_par_email: moi.email, updated_at: maintenant }).eq('id', d.id);
+        if (error) throw error;
+        await sb.from('cabinet_messages').insert({ demande_id: d.id, tenant_id: tenantId, auteur_type: 'cabinet', auteur_id: moi.userId, auteur_email: moi.email, texte: statut === 'resolue' ? 'Demande marquée comme résolue.' : 'Demande annulée.' });
+        return NextResponse.json({ success: true });
+      }
+
+      // Validation du mois et visa du bilan : expert uniquement, etat recalcule cote serveur
+      if (!expert) return NextResponse.json({ error: "Réservé à l'expert-comptable" }, { status: 403 });
+      const mois = body.action === 'valider_mois' || body.action === 'annuler_mois';
+      const periode = String(body.periode || '');
+      if (mois ? !PERIODE_RE.test(periode) : !/^\d{4}$/.test(periode)) return NextResponse.json({ error: mois ? 'Période invalide (AAAA-MM)' : 'Exercice invalide' }, { status: 400 });
+      const type = mois ? 'mois' : 'bilan';
+      const filtre = (q: any) => duDossier(q, companyId); // eslint-disable-line @typescript-eslint/no-explicit-any
+      const { data: existant } = await filtre(sb.from('revision_visas').select('*').eq('tenant_id', tenantId).eq('type', type).eq('periode', periode)).maybeSingle();
+      if (body.action === 'annuler_mois' || body.action === 'retirer_visa') {
+        if (!existant) return NextResponse.json({ error: 'Rien à retirer' }, { status: 404 });
+        const { error } = await sb.from('revision_visas').delete().eq('id', existant.id);
+        if (error) throw error;
+        return NextResponse.json({ success: true });
+      }
+      const an = await analyserDossier(sb, tenantId, dossier);
+      let empreinte: string;
+      if (mois) {
+        const e = etatMois({ ecritures: an.ecritures, anomalies: an.anomalies, periode, plan: dossier.plan, periodesVerrouillees: an.verrous, visa: existant });
+        if (!e.peutValider) return NextResponse.json({ error: e.raisons[0] || 'Mois déjà validé' }, { status: 409 });
+        empreinte = e.empreinte;
+      } else {
+        const annee = Number(periode);
+        const { cycles } = await cyclesDuDossier(sb, tenantId, dossier, an, { annee, mode: acces.mode, role: acces.role, userId: moi.userId });
+        const e = etatBilan({ ecritures: an.ecritures, anomalies: an.anomalies, annee, aujourdhui: an.jour, periodesVerrouillees: an.verrous, cycles, visa: existant });
+        if (!e.peutViser) return NextResponse.json({ error: e.conditions.find(c => !c.ok)?.detail || 'Bilan déjà visé', conditions: e.conditions }, { status: 409 });
+        empreinte = e.empreinte;
+      }
+      const ligne = { tenant_id: tenantId, company_id: companyId, cabinet_id: acces.cabinet_id, type, periode, empreinte, valide_par: moi.userId, valide_par_email: moi.email, valide_le: maintenant };
+      const { error } = existant ? await sb.from('revision_visas').update(ligne).eq('id', existant.id) : await sb.from('revision_visas').insert(ligne);
+      if (error) throw error;
+      return NextResponse.json({ success: true });
+    }
+
     if (body.action === 'marquer_vu') {
       const acces = await accesDuDossier(sb, moi, body.acces_id);
       if (!acces) return NextResponse.json({ error: 'Dossier introuvable' }, { status: 404 });
@@ -353,6 +497,8 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ error: 'Action inconnue' }, { status: 400 });
   } catch (e) {
+    const err = e as { statut?: number; message?: string };
+    if (err?.statut === 400) return NextResponse.json({ error: err.message }, { status: 400 });
     console.error('cabinet POST', body.action, e);
     return NextResponse.json({ error: 'Enregistrement impossible pour le moment' }, { status: 500 });
   }
