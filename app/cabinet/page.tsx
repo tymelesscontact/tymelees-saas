@@ -584,7 +584,8 @@ function Dossier({ accesId, onRetour, showToast }: any) {
           <thead><tr><th style={th}>Société suivie</th><th style={{ ...th, textAlign: "right" }}>Solde du compte courant de groupe</th></tr></thead>
           <tbody>{groupeAnnee.societes.map((x: any) => <tr key={x.companyId}><td style={td}>{x.nom}</td><td style={tdN}>{montantDevise(Number(x.solde || 0), x.devise)}</td></tr>)}</tbody>
         </table>
-        {groupeAnnee.societes.length < 2 && <div style={{ fontSize: 12, color: C.muted, marginBottom: 8 }}>Une seule société de ce groupe vous a invité : pour rapprocher les deux côtés, chaque société doit vous inviter depuis Comptabilité &gt; Mon cabinet.</div>}
+        {groupeAnnee.nonSuivies > 0 && <div style={{ fontSize: 12, color: C.muted, marginBottom: 8 }}>{groupeAnnee.nonSuivies} autre(s) société(s) de ce groupe ne vous ont pas encore invité : leurs transferts ne peuvent pas être rapprochés des deux côtés.</div>}
+        {groupeAnnee.societes.length < 2 && !groupeAnnee.nonSuivies && <div style={{ fontSize: 12, color: C.muted, marginBottom: 8 }}>Une seule société de ce groupe vous a invité : pour rapprocher les deux côtés, chaque société doit vous inviter depuis Comptabilité &gt; Mon cabinet.</div>}
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 8 }}>
           <Pill color={C.muted}>{groupeAnnee.nbTransferts} transfert(s) en {annee}</Pill>
           <Pill color={C.green}>✅ {groupeAnnee.rapproches} rapproché(s)</Pill>
