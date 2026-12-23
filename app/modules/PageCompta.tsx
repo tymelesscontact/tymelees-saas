@@ -39,6 +39,34 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
   };
   useEffect(()=>{loadCompta();},[activeCompany?.id]);
 
+  // Compta enregistree (etape 1) : enregistrement a chaque ouverture + verrouillage des mois termines
+  const moisPrecedent=(()=>{const d=new Date();d.setDate(1);d.setMonth(d.getMonth()-1);return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}`;})();
+  const[etatCompta,setEtatCompta]=useState<any>(null); // eslint-disable-line @typescript-eslint/no-explicit-any
+  const[moisAVerrouiller,setMoisAVerrouiller]=useState(moisPrecedent);
+  const[verrouEnCours,setVerrouEnCours]=useState(false);
+  const enregistrerCompta=async()=>{
+    try{
+      const r=await fetch('/api/comptabilite',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'synchroniser',company_id:activeCompany?.id||null})});
+      const d=await r.json().catch(()=>({}));
+      setEtatCompta(r.ok?d:{erreur:d.error||"Comptabilité enregistrée indisponible"});
+    }catch{setEtatCompta({erreur:"Comptabilité enregistrée indisponible"});}
+  };
+  useEffect(()=>{enregistrerCompta();},[activeCompany?.id]);
+  const nomMois=(p:string)=>{const[a,m]=String(p).split("-");return new Date(Number(a),Number(m)-1,1).toLocaleDateString("fr-FR",{month:"long",year:"numeric"});};
+  const verrouillerMois=async()=>{
+    if(verrouEnCours)return;
+    if(!window.confirm(`Verrouiller ${nomMois(moisAVerrouiller)} ? Plus aucune écriture de ce mois ne pourra être modifiée : une correction passera dans le mois en cours.`))return;
+    setVerrouEnCours(true);
+    try{
+      const r=await fetch('/api/comptabilite',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'verrouiller',periode:moisAVerrouiller,company_id:activeCompany?.id||null})});
+      const d=await r.json().catch(()=>({}));
+      if(!r.ok)showToast(`⚠️ ${d.error||"Verrouillage impossible"}`);
+      else showToast(d.deja?`ℹ️ ${nomMois(moisAVerrouiller)} était déjà verrouillé`:`🔒 ${nomMois(moisAVerrouiller)} verrouillé (${d.numerotees} écriture(s) numérotée(s))`);
+      await enregistrerCompta();
+    }catch{showToast("⚠️ Verrouillage impossible");}
+    setVerrouEnCours(false);
+  };
+
   const tabs=[{id:"journal",label:"📋 Journal"},{id:"bilan",label:"📊 Bilan"},{id:"tva",label:"💶 TVA"},{id:"charges",label:"💸 Charges"},{id:"fournisseurs",label:"🏭 Fournisseurs"},{id:"ia",label:"🤖 IA Fiscale"},{id:"export",label:"📤 Export"}];
   if(!hasAccess(plan,"compta",modulesActifs))return <div style={{padding:20}}><UpgradeWall page="compta" plan={plan}/></div>;
 
@@ -107,6 +135,17 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
     <div style={{marginBottom:16}}><Tabs tabs={tabs} active={onglet} onChange={setOnglet}/></div>
     {loadingCompta&&<div style={{fontSize:11,color:C.muted,marginBottom:12}}>Chargement des données réelles...</div>}
     {onglet==="journal"&&<Card>
+      <div style={{display:"flex",flexWrap:"wrap",alignItems:"center",gap:10,justifyContent:"space-between",background:`${C.gold}11`,border:`1px solid ${C.gold}33`,borderRadius:8,padding:"10px 12px",marginBottom:14,fontSize:11}}>
+        <div style={{color:C.text}}>
+          {!etatCompta&&<span style={{color:C.muted}}>🗂 Enregistrement de la comptabilité…</span>}
+          {etatCompta?.erreur&&<span style={{color:C.muted}}>🗂 {etatCompta.erreur}</span>}
+          {etatCompta&&!etatCompta.erreur&&<span>🗂 <b>Compta enregistrée</b> : {etatCompta.nbEcritures} écriture(s) · {etatCompta.periodesVerrouillees?.length?`${etatCompta.periodesVerrouillees.length} mois verrouillé(s), dernier : ${nomMois(etatCompta.periodesVerrouillees[etatCompta.periodesVerrouillees.length-1])}`:"aucun mois verrouillé"} · {etatCompta.desequilibrees>0?<span style={{color:C.red,fontWeight:700}}>⚠️ {etatCompta.desequilibrees} écriture(s) déséquilibrée(s)</span>:<span style={{color:C.green}}>✅ toutes équilibrées</span>}</span>}
+        </div>
+        {etatCompta&&!etatCompta.erreur&&<div style={{display:"flex",gap:6,alignItems:"center"}}>
+          <input type="month" value={moisAVerrouiller} max={moisPrecedent} onChange={e=>setMoisAVerrouiller(e.target.value)} style={{background:C.card,border:`1px solid ${C.border}`,borderRadius:6,color:C.text,fontSize:11,padding:"4px 6px"}}/>
+          <BtnGhost onClick={verrouillerMois}>{verrouEnCours?"…":"🔒 Verrouiller le mois"}</BtnGhost>
+        </div>}
+      </div>
       <div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:10,marginBottom:16}}>
         <KPI label="Recettes" val={fmt(recettes,deviseCompta)} color={C.green}/>
         <KPI label="Dépenses" val={fmt(depenses,deviseCompta)} color={C.red}/>

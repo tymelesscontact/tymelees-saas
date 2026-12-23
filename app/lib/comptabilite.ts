@@ -136,7 +136,8 @@ export function tvaDeductibleNotes(notes: NoteFraisCompta[]): number {
 
 // o = montant de la ligne dans la devise d'origine (seulement pour une donnee convertie)
 type Ligne = { compte: string; libCompte: string; aux?: string; libAux?: string; debit: number; credit: number; o?: number };
-type Ecriture = { journal: 'VT' | 'BQ' | 'AC' | 'OD'; libJournal: string; date: Date; piece: string; libelle: string; lignes: Ligne[]; origine?: Origine };
+// source = document d'origine (type + id), pour enregistrer l'ecriture en base (app/api/comptabilite)
+type Ecriture = { journal: 'VT' | 'BQ' | 'AC' | 'OD'; libJournal: string; date: Date; piece: string; libelle: string; lignes: Ligne[]; origine?: Origine; source?: { type: string; id: string } };
 
 const JOURNAUX = { VT: 'Ventes', BQ: 'Banque', AC: 'Achats', OD: 'Operations diverses' } as const;
 // Comptes du paiement sortant, selon le plan comptable (PCG par defaut)
@@ -156,6 +157,7 @@ function ecrituresFEC(wallet: TxCompta[], factures: FactureCompta[], notes: Note
   // Donnee convertie : memes calculs sur la donnee d'origine, pour Montantdevise (montant exact, jamais recalcule)
   const src = (r: unknown) => (r as Origine)._src;
   const ab = (v: number | undefined) => (v === undefined ? undefined : Math.abs(v));
+  const sourceDe = (type: string, r: unknown) => ({ type, id: String((r as { id?: unknown })?.id ?? '') });
 
   // Ventes : chaque facture emise (et chaque avoir) a sa date d'emission.
   for (const f of factures) {
@@ -170,7 +172,7 @@ function ecrituresFEC(wallet: TxCompta[], factures: FactureCompta[], notes: Note
       { ...cp('ventes'), debit: avoir ? -ht : 0, credit: avoir ? 0 : ht, o: ab(htO) },
     ];
     if (tva !== 0) lignes.push({ ...cp('tvaCollectee'), debit: avoir ? -tva : 0, credit: avoir ? 0 : tva, o: ab(tvaO) });
-    ecritures.push({ journal: 'VT', libJournal: JOURNAUX.VT, date: new Date(f.date_emission || f.created_at || 0), piece: String(f.numero), libelle: `${avoir ? 'Avoir' : 'Facture'} ${f.numero} ${client}`, lignes, origine: f as Origine });
+    ecritures.push({ journal: 'VT', libJournal: JOURNAUX.VT, date: new Date(f.date_emission || f.created_at || 0), piece: String(f.numero), libelle: `${avoir ? 'Avoir' : 'Facture'} ${f.numero} ${client}`, lignes, origine: f as Origine, source: sourceDe('facture', f) });
   }
 
   // Banque : encaissements du Wallet.
@@ -188,7 +190,7 @@ function ecrituresFEC(wallet: TxCompta[], factures: FactureCompta[], notes: Note
     } else {
       lignes.push({ ...cp('ventes'), debit: 0, credit: brut, o: ab(brutO) });
     }
-    ecritures.push({ journal: 'BQ', libJournal: JOURNAUX.BQ, date: new Date(t.created_at || 0), piece: String(t.ref || t.libelle || 'ENC').slice(0, 30), libelle: String(t.libelle || 'Encaissement'), lignes, origine: t as Origine });
+    ecritures.push({ journal: 'BQ', libJournal: JOURNAUX.BQ, date: new Date(t.created_at || 0), piece: String(t.ref || t.libelle || 'ENC').slice(0, 30), libelle: String(t.libelle || 'Encaissement'), lignes, origine: t as Origine, source: sourceDe('encaissement', t) });
   }
 
   // Banque : factures payees hors Wallet (virement recu, passees "payee" a la main).
@@ -199,7 +201,7 @@ function ecrituresFEC(wallet: TxCompta[], factures: FactureCompta[], notes: Note
     ecritures.push({ journal: 'BQ', libJournal: JOURNAUX.BQ, date: new Date(f.date_emission || f.created_at || 0), piece: String(f.numero), libelle: `Reglement ${f.numero} ${client}`, lignes: [
       { ...cp('banque'), debit: ttc, credit: 0, o: ttcO },
       { ...cp('clients'), aux: codeClient(client), libAux: client, debit: 0, credit: ttc, o: ttcO },
-    ], origine: f as Origine });
+    ], origine: f as Origine, source: sourceDe('reglement', f) });
   }
 
   // Banque : paiements sortants executes.
@@ -211,7 +213,7 @@ function ecrituresFEC(wallet: TxCompta[], factures: FactureCompta[], notes: Note
       ecritures.push({ journal: 'BQ', libJournal: JOURNAUX.BQ, date: new Date(t.created_at || 0), piece: String(t.ref || 'INTERCO').slice(0, 30), libelle: String(t.libelle || 'Transfert groupe recu'), lignes: [
         { ...cp('banque'), debit: mt, credit: 0, o: mtO },
         { ...cp('groupe'), debit: 0, credit: mt, o: mtO },
-      ], origine: t as Origine });
+      ], origine: t as Origine, source: sourceDe('transfert', t) });
       continue;
     }
     const [compte, libCompte] = K[cleSortie[String(t.type)] || 'chargesDiverses'];
@@ -221,7 +223,7 @@ function ecrituresFEC(wallet: TxCompta[], factures: FactureCompta[], notes: Note
     ecritures.push({ journal: 'BQ', libJournal: JOURNAUX.BQ, date: new Date(t.created_at || 0), piece: String(t.ref || t.type || 'PAI').slice(0, 30), libelle: String(t.libelle || t.destinataire_nom || t.type || 'Paiement'), lignes: [
       { compte, libCompte, ...aux, debit: m, credit: 0, o: mO },
       { ...cp('banque'), debit: 0, credit: m, o: mO },
-    ], origine: t as Origine });
+    ], origine: t as Origine, source: sourceDe('paiement', t) });
   }
 
   // Achats : notes de frais validees ou remboursees (dues au salarie si avancees par lui).
@@ -238,7 +240,7 @@ function ecrituresFEC(wallet: TxCompta[], factures: FactureCompta[], notes: Note
     lignes.push(parSalarie
       ? { ...cp('personnel'), aux: codeClient(nf.employe || 'SALARIE').replace(/^C/, 'S'), libAux: nf.employe || 'Salarie', debit: 0, credit: ttc, o: ab(ttcO) }
       : { ...cp('banque'), debit: 0, credit: ttc, o: ab(ttcO) });
-    ecritures.push({ journal: 'AC', libJournal: JOURNAUX.AC, date: new Date(nf.date || nf.created_at || 0), piece: `NDF-${String(nf.date || '').slice(0, 10)}`, libelle: `Note de frais ${nf.marchand || nf.categorie || ''}`.trim(), lignes, origine: nf as Origine });
+    ecritures.push({ journal: 'AC', libJournal: JOURNAUX.AC, date: new Date(nf.date || nf.created_at || 0), piece: `NDF-${String(nf.date || '').slice(0, 10)}`, libelle: `Note de frais ${nf.marchand || nf.categorie || ''}`.trim(), lignes, origine: nf as Origine, source: sourceDe('note', nf) });
   }
   return ecritures;
 }
@@ -284,4 +286,54 @@ export function genererFEC(wallet: TxCompta[], factures: FactureCompta[], notes:
     desequilibres,
     sirenManquant: plan === 'PCG' && sirenPropre.length !== 9,
   };
+}
+
+// --- Enregistrement en base (etape 1 « Xyra, ton propre comptable ») ---
+
+export type LigneEnregistrable = { compte: string; libCompte: string; aux: string | null; libAux: string | null; debit: number; credit: number; montantDevise: number | null; deviseOrigine: string | null };
+export type EcritureEnregistrable = {
+  cle: string; sourceType: string; sourceId: string; journal: Ecriture['journal'];
+  date: string; periode: string; piece: string; libelle: string; empreinte: string; lignes: LigneEnregistrable[];
+};
+
+const dateISO = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+// Empreinte courte et stable (sans dependance, navigateur et serveur)
+function hacher(s: string) {
+  let h1 = 0x811c9dc5, h2 = 0x01000193;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ c, 0x5bd1e995) >>> 0;
+  }
+  return h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0');
+}
+
+/**
+ * Ecritures a enregistrer en base : les memes que le FEC (memes filtres), chacune reliee a son
+ * document d'origine. L'empreinte est calculee sur les montants d'origine : un simple changement
+ * de taux de change ne fait pas croire qu'un document a change.
+ */
+export function ecrituresAEnregistrer(wallet: TxCompta[], factures: FactureCompta[], notes: NoteFraisCompta[], plan: PlanComptable = 'PCG'): EcritureEnregistrable[] {
+  const res: EcritureEnregistrable[] = [];
+  for (const e of ecrituresFEC(wallet, factures, notes, plan)) {
+    if (!e.source?.id || isNaN(e.date.getTime())) continue;
+    const lignes = e.lignes.filter(l => arrondi(l.debit) !== 0 || arrondi(l.credit) !== 0);
+    if (lignes.length < 2) continue;
+    const devOrigine = e.origine?._devise && e.origine._src ? String(e.origine._devise) : null;
+    const date = dateISO(e.date);
+    const base = lignes.map(l => [l.compte, l.aux || '', l.debit !== 0 ? 'D' : 'C', arrondi(Math.abs(l.o ?? (l.debit || l.credit)))].join(':')).join('|');
+    res.push({
+      cle: `${e.journal}:${e.source.type}:${e.source.id}`,
+      sourceType: e.source.type, sourceId: e.source.id, journal: e.journal,
+      date, periode: date.slice(0, 7), piece: String(e.piece).slice(0, 60), libelle: String(e.libelle).slice(0, 200),
+      empreinte: hacher([date, e.piece, e.libelle, devOrigine || '', base].join('#')),
+      lignes: lignes.map(l => ({
+        compte: l.compte, libCompte: l.libCompte, aux: l.aux || null, libAux: l.libAux || null,
+        debit: arrondi(l.debit), credit: arrondi(l.credit),
+        montantDevise: devOrigine && l.o !== undefined ? arrondi(l.o) : null, deviseOrigine: devOrigine && l.o !== undefined ? devOrigine : null,
+      })),
+    });
+  }
+  return res;
 }
