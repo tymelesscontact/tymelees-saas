@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import crypto from 'crypto';
+import { lireDossier, type Sb } from '../../lib/comptaEnregistree';
+import { enregistrerFacture, lireAdresseAchats, typeFichier, TYPES_ACHAT_OK } from '../../lib/achatsDepot';
 
 // Reception d'email entrant (Resend "Inbound") pour le module Chat.
 // Objectif : quand un client repond par email a un message envoye depuis
@@ -133,6 +135,51 @@ async function traiterCandidatureEntrante(offreId: string, event: any) {
   return NextResponse.json({ success: true, candidature });
 }
 
+// Factures fournisseurs transferees par email : f-...@reply.xyraio.fr (adresse signee, une par societe,
+// voir app/lib/achatsDepot.ts). Chaque piece jointe acceptee (PDF, photo, XML) suit le meme circuit que
+// le depot dans l'onglet Achats : lecture, controles, decision du robot. Le reste du mail est ignore.
+const TAILLE_MAX_ACHAT = 4 * 1024 * 1024;
+async function traiterFacturesEntrantes(cible: { tenantId: string; companyId: string | null }, event: any) { // eslint-disable-line @typescript-eslint/no-explicit-any
+  const emailId = event?.data?.email_id;
+  const cleReception = process.env.RESEND_API_KEY_RECEPTION;
+  const dossier = await lireDossier(sb as unknown as Sb, cible.tenantId, cible.companyId);
+  if (!dossier || !emailId || !cleReception) {
+    console.error('email-entrant achats: reception impossible', { dossier: !!dossier, emailId: !!emailId, cle: !!cleReception });
+    return NextResponse.json({ success: true, ignore: true });
+  }
+  const res = await fetch(`https://api.resend.com/emails/receiving/${emailId}`, { headers: { Authorization: `Bearer ${cleReception}` } });
+  if (!res.ok) {
+    console.error('email-entrant achats: lecture du mail impossible', res.status);
+    return NextResponse.json({ error: 'lecture_impossible' }, { status: 502 }); // Resend re-essaiera
+  }
+  const detail = await res.json();
+  const emetteur = String(event?.data?.from || detail?.from || '').slice(0, 200);
+  const pieces = ((detail.attachments || []) as any[]).slice(0, 10); // eslint-disable-line @typescript-eslint/no-explicit-any
+  const bilan = { recues: 0, validees: 0, a_verifier: 0, refusees: [] as string[] };
+  for (const pj of pieces) {
+    const nom = String(pj.filename || 'facture');
+    const type = typeFichier(pj.content_type, nom);
+    if (!TYPES_ACHAT_OK.includes(type) || !pj.content) continue; // logos, signatures...
+    const buffer = Buffer.from(String(pj.content), 'base64');
+    if (!buffer.length || buffer.length > TAILLE_MAX_ACHAT) { bilan.refusees.push(`${nom} (trop lourd)`); continue; }
+    if (type.startsWith('image/') && buffer.length < 15000) continue; // petite image : logo ou signature, pas une facture
+    const r = await enregistrerFacture(sb as unknown as Sb, cible.tenantId, dossier, { buffer, type, nom, source: 'email', emetteur });
+    if (r.ok) { bilan.recues++; if (r.achat.statut === 'validee') bilan.validees++; else bilan.a_verifier++; }
+    else if (r.statut !== 409) bilan.refusees.push(`${nom} (${r.erreur})`);
+  }
+  if (bilan.recues || bilan.refusees.length) {
+    const titre = bilan.recues ? `${bilan.recues} facture${bilan.recues > 1 ? 's' : ''} fournisseur reçue${bilan.recues > 1 ? 's' : ''} par email` : 'Facture reçue par email non lue';
+    const texte = [
+      bilan.validees ? `${bilan.validees} comptabilisée${bilan.validees > 1 ? 's' : ''} par le robot.` : '',
+      bilan.a_verifier ? `${bilan.a_verifier} à vérifier dans Comptabilité > Achats.` : '',
+      bilan.refusees.length ? `Non enregistrée : ${bilan.refusees.join(', ')}.` : '',
+    ].filter(Boolean).join(' ');
+    try { await sb.from('notifications').insert({ type: 'info', icon: '🧾', urgence: 'normale', titre, message: texte, lu: false, tenant_id: cible.tenantId }); }
+    catch (e) { console.error('email-entrant achats notification', (e as Error)?.message); }
+  }
+  return NextResponse.json({ success: true, achats: bilan });
+}
+
 export async function POST(req: NextRequest) {
   const secret = process.env.RESEND_WEBHOOK_SECRET;
   const svixId = req.headers.get('svix-id');
@@ -169,6 +216,11 @@ export async function POST(req: NextRequest) {
   // l'employeur comme contact "postuler par email" sur les plateformes
   // externes -- reutilise le meme domaine entrant deja configure pour le
   // Chat, pas de nouvelle configuration DNS/Resend necessaire.
+  for (const dest of destinataires) {
+    const cible = lireAdresseAchats(dest);
+    if (cible) return traiterFacturesEntrantes(cible, event);
+  }
+
   let offreId: string | null = null;
   for (const dest of destinataires) {
     const m = /candidature-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})@reply\.xyraio\.fr/i.exec(dest);

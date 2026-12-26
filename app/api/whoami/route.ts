@@ -42,6 +42,7 @@ export async function GET(req: NextRequest) {
   let isProprietaireTenant = false
   let peutSignerDevisManuel = false
   let isClientPortail = false
+  let isCabinet = false
   if (!isCollaborateur) {
     const activeTenantId = req.cookies.get('active_tenant_id')?.value
     const { data: membres } = await sb.from('tenant_membres').select('tenant_id,role').eq('user_id', userData.user.id)
@@ -60,6 +61,15 @@ export async function GET(req: NextRequest) {
       const { data: fiche } = await sb.from('clients').select('id').ilike('email', email.replace(/[\\%_]/g, (c) => '\\' + c)).limit(1).maybeSingle()
       isClientPortail = !!fiche
     }
+    // Cabinet d'expertise comptable (espace /cabinet) : membre d'un cabinet ou invite a cette adresse
+    if (!isOwner && (!membres || membres.length === 0) && !isClientPortail && email && userData.user.email_confirmed_at) {
+      const { data: membreCabinet } = await sb.from('cabinet_membres').select('id').eq('user_id', userData.user.id).limit(1).maybeSingle()
+      if (membreCabinet) isCabinet = true
+      else {
+        const { data: invitation } = await sb.from('cabinet_acces').select('id').eq('email_invite', email).eq('statut', 'invitee').limit(1).maybeSingle()
+        isCabinet = !!invitation
+      }
+    }
   } else if (employeId) {
     const { data: monEquipeSignature } = await sb.from('equipe').select('peut_signer_devis,tenant_id').eq('id', employeId).maybeSingle()
     peutSignerDevisManuel = !!monEquipeSignature?.peut_signer_devis
@@ -71,5 +81,5 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  return NextResponse.json({ isOwner, isCollaborateur, employeId, email: userData.user.email, profil: profilCollaborateur, deuxFaActif, isProprietaireTenant, peutSignerDevisManuel, isClientPortail })
+  return NextResponse.json({ isOwner, isCollaborateur, employeId, email: userData.user.email, profil: profilCollaborateur, deuxFaActif, isProprietaireTenant, peutSignerDevisManuel, isClientPortail, isCabinet })
 }
