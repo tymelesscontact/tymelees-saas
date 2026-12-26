@@ -8311,27 +8311,39 @@ const PageChat=({plan,showToast})=>{
     }catch(e){showToast("❌ Erreur");}
   };
 
+  // Fichiers : envoyes au serveur, qui verifie la conversation et les range dans le stockage prive
+  const FichierChatAdmin=({url,type,conversationId})=>{
+    const[lien,setLien]=useState(null);
+    useEffect(()=>{
+      if(!url)return;
+      if(!String(url).includes('/chat-fichiers/')){setLien(url);return;}
+      const chemin=String(url).split('/chat-fichiers/').pop()?.split('?')[0];
+      fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'lien_fichier',chemin,conversation_id:conversationId})})
+        .then(r=>r.json()).then(d=>setLien(d.url||null)).catch(()=>setLien(null));
+    },[url,conversationId]);
+    if(!lien)return <div style={{fontSize:10,color:C.muted,marginBottom:4}}>Chargement du fichier...</div>;
+    if(type==="image")return <img src={lien} alt="" style={{maxWidth:200,borderRadius:6,marginBottom:4,display:"block"}}/>;
+    if(type==="fichier")return <a href={lien} target="_blank" rel="noopener noreferrer" style={{fontSize:11,color:C.gold,display:"block",marginBottom:4}}>Ouvrir le fichier ↗</a>;
+    return <audio controls src={lien} style={{maxWidth:220,marginBottom:4}}/>;
+  };
+  const deposerFichierChat=async(fichier,nom)=>{
+    const f=new FormData();f.append("conversation_id",selConv.id);f.append("fichier",fichier,nom);
+    const r=await fetch('/api/chat',{method:'POST',body:f});
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok||!d.fichier_url)throw new Error(d.error||"Envoi impossible");
+    return d.fichier_url;
+  };
   const handleFile=async(e)=>{
     const file=e.target.files?.[0];
+    e.target.value="";
     if(!file||!selConv)return;
     showToast("⏳ Envoi du fichier...");
     try{
-      const reader=new FileReader();
-      reader.onload=async()=>{
-        try{
-          const{createClient}=await import('@supabase/supabase-js');
-          const sb=createClient(process.env.NEXT_PUBLIC_SUPABASE_URL,process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY);
-          const path=`chat/${selConv.id}/${Date.now()}_${file.name}`;
-          const{data:upData,error:upErr}=await sb.storage.from('attachments').upload(path,file);
-          if(upErr){showToast("❌ Échec de l'envoi — vérifie que le bucket 'attachments' existe");return;}
-          const{data:urlData}=sb.storage.from('attachments').getPublicUrl(path);
-          await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'envoyer_message',conversation_id:selConv.id,contenu:"📎 "+file.name,type:file.type.startsWith("image/")?"image":"fichier",fichier_url:urlData.publicUrl})});
-          loadConvs();showToast("✅ Fichier envoyé");
-        }catch(e2){showToast("❌ Erreur d'envoi");}
-      };
-      reader.readAsArrayBuffer(file);
-    }catch(e){showToast("❌ Erreur");}
-    e.target.value="";
+      const fichier_url=await deposerFichierChat(file,file.name);
+      const type=file.type.startsWith("image/")?"image":file.type.startsWith("audio/")?"audio":"fichier";
+      await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'envoyer_message',conversation_id:selConv.id,contenu:"📎 "+file.name,type,fichier_url})});
+      loadConvs();showToast("✅ Fichier envoyé");
+    }catch(err){showToast("❌ "+(err?.message||"Erreur d'envoi"));}
   };
 
   const startRecording=async()=>{
@@ -8345,15 +8357,10 @@ const PageChat=({plan,showToast})=>{
         if(!selConv)return;
         showToast("⏳ Envoi du message vocal...");
         try{
-          const{createClient}=await import('@supabase/supabase-js');
-          const sb=createClient(process.env.NEXT_PUBLIC_SUPABASE_URL,process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY);
-          const path=`chat/${selConv.id}/${Date.now()}_vocal.webm`;
-          const{error:upErr}=await sb.storage.from('attachments').upload(path,blob);
-          if(upErr){showToast("❌ Échec — vérifie le bucket 'attachments'");return;}
-          const{data:urlData}=sb.storage.from('attachments').getPublicUrl(path);
-          await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'envoyer_message',conversation_id:selConv.id,contenu:"🎤 Message vocal",type:"audio",fichier_url:urlData.publicUrl})});
+          const fichier_url=await deposerFichierChat(blob,`vocal_${Date.now()}.webm`);
+          await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'envoyer_message',conversation_id:selConv.id,contenu:"🎤 Message vocal",type:"audio",fichier_url})});
           loadConvs();showToast("✅ Message vocal envoyé");
-        }catch(e){showToast("❌ Erreur d'envoi");}
+        }catch(err){showToast("❌ "+(err?.message||"Erreur d'envoi"));}
         stream.getTracks().forEach(t=>t.stop());
       };
       recorder.start();audioRef.current=recorder;setRecording(true);
@@ -8451,8 +8458,7 @@ const PageChat=({plan,showToast})=>{
             <div style={{width:26,height:26,borderRadius:"50%",background:m.moi?`${C.gold}22`:`${C.blue}22`,display:"flex",alignItems:"center",justifyContent:"center",fontSize:10,fontWeight:700,color:m.moi?C.gold:C.blue,flexShrink:0}}>{m.moi?(m.type==="auto_ia"?"🤖":"C"):selConv.contact_nom?.[0]}</div>
             <div style={{maxWidth:"70%"}}>
               <div style={{background:m.moi?(m.type==="auto_ia"?`${C.purple}18`:`${C.gold}18`):C.card2,border:`1px solid ${m.moi?(m.type==="auto_ia"?C.purple+"33":C.gold+"33"):C.border}`,borderRadius:10,padding:"8px 12px"}}>
-                {m.type==="image"&&m.fichier_url&&<img src={m.fichier_url} alt="" style={{maxWidth:200,borderRadius:6,marginBottom:4,display:"block"}}/>}
-                {m.type==="audio"&&m.fichier_url&&<audio controls src={m.fichier_url} style={{maxWidth:220,marginBottom:4}}/>}
+                {["image","audio","fichier"].includes(m.type)&&m.fichier_url&&<FichierChatAdmin url={m.fichier_url} type={m.type} conversationId={selConv.id}/>}
                 <div style={{fontSize:12,color:C.text,lineHeight:1.5}}>{m.contenu}</div>
               </div>
               <div style={{fontSize:9,color:C.muted,textAlign:m.moi?"right":"left",marginTop:2}}>{m.created_at?new Date(m.created_at).toLocaleString("fr",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"}):""}{m.type==="auto_ia"?" · réponse IA":""}</div>

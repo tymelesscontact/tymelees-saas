@@ -3,6 +3,7 @@ import { createClient } from '@supabase/supabase-js';
 import { envoyerPartout } from '../../../lib/rappels';
 import { envoyerRappelMission } from '../../../lib/rappels';
 import { envoyerRelancesEssai } from '../../../lib/relancesEssai';
+import { relancesDuMatin } from '../../../lib/echanges';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -97,6 +98,14 @@ export async function GET(req: NextRequest) {
     resultats.relancesEssai = await envoyerRelancesEssai(sb);
   } catch (e: any) {
     resultats.relancesEssai = { error: e.message };
+  }
+
+  // 4 bis - Cabinets : demandes automatiques de justificatifs (option du cabinet) et relance
+  // recapitulative des demandes en attente (le lendemain, puis chaque semaine)
+  try {
+    resultats.cabinets = await relancesDuMatin(sb);
+  } catch (e) {
+    resultats.cabinets = { error: (e as Error).message };
   }
 
   // 5 - Abonnements Flutterwave (paiement unique, jamais reconduit automatiquement) :

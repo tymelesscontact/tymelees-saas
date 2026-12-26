@@ -156,6 +156,18 @@ export async function GET(req: NextRequest) {
   // selon le scenario (ce sont des faits, pas des projections) ; seule
   // la partie estimee est ajustee par les facteurs optimiste/pessimiste.
   const facturesDues = factures.filter((f: any) => f.type_document !== 'avoir' && f.statut !== 'payée' && f.statut !== 'annulée' && f.date_echeance);
+  // Factures fournisseurs validees a payer (etape 3a) : sortie connue a leur echeance (30 jours apres la facture
+  // si l'echeance n'est pas indiquee ; une echeance depassee tombe la premiere semaine). Un virement deja prepare
+  // dans le Wallet est deja deduit du solde disponible : il n'est pas compte une deuxieme fois.
+  const { data: achatsData } = await scoped(sb.from('factures_achat').select('id,statut,montant_ttc,devise,date_facture,date_echeance,fournisseur_nom,numero').eq('statut', 'validee'));
+  const achatsLies = new Set(walletBrut.filter((t: any) => t.facture_achat_id && ['à_virer', 'viré', 'confirmé'].includes(t.statut)).map((t: any) => String(t.facture_achat_id))); // eslint-disable-line @typescript-eslint/no-explicit-any
+  const versEurAchats = await conversionPourDevises((achatsData || []).map((a: any) => a.devise)); // eslint-disable-line @typescript-eslint/no-explicit-any
+  const achatsAPayer = (achatsData || []).filter((a: any) => Number(a.montant_ttc) > 0 && !achatsLies.has(String(a.id))).map((a: any) => { // eslint-disable-line @typescript-eslint/no-explicit-any
+    const ech = a.date_echeance || (a.date_facture ? new Date(new Date(a.date_facture).getTime() + 30 * 86400000).toISOString().slice(0, 10) : null);
+    const dev = String(a.devise || 'EUR').toUpperCase();
+    return { fournisseur: a.fournisseur_nom, numero: a.numero, echeance: ech, montant: dev === 'EUR' ? Number(a.montant_ttc) : versEurAchats(Number(a.montant_ttc), dev, 'EUR') };
+  });
+  const premiereSemaine = startOfWeek(new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000));
   const genererPrevisions = (facteurEntrees: number, facteurSorties: number) => {
     const prevs: any[] = [];
     let solde = soldeActuel;
@@ -169,9 +181,12 @@ export async function GET(req: NextRequest) {
       const connuEntreesManuel = lignesManuelles
         .filter((l: any) => l.sens === 'entree' && (() => { const d = new Date(l.semaine); return d >= debutSemaine && d < finSemaine; })())
         .reduce((a: number, l: any) => a + Number(l.montant || 0), 0);
+      const connuSortiesAchats = achatsAPayer
+        .filter((a: any) => { const d = a.echeance ? new Date(a.echeance) : premiereSemaine; return i === 1 ? d < finSemaine : d >= debutSemaine && d < finSemaine; }) // eslint-disable-line @typescript-eslint/no-explicit-any
+        .reduce((s: number, a: any) => s + a.montant, 0); // eslint-disable-line @typescript-eslint/no-explicit-any
       const connuSorties = lignesManuelles
         .filter((l: any) => l.sens === 'sortie' && (() => { const d = new Date(l.semaine); return d >= debutSemaine && d < finSemaine; })())
-        .reduce((a: number, l: any) => a + Number(l.montant || 0), 0);
+        .reduce((a: number, l: any) => a + Number(l.montant || 0), 0) + connuSortiesAchats;
       const connuEntrees = connuEntreesFactures + connuEntreesManuel;
 
       const estimEntrees = Math.round(moyEntrees * facteurEntrees * facteurSaisonnier);
@@ -270,6 +285,7 @@ export async function GET(req: NextRequest) {
     facturesEnAttente: sommeFactures(factures.filter((f: any) => f.type_document !== 'avoir' && f.statut !== 'payée' && f.statut !== 'annulée'), 'montant_ttc', 'EUR', versEur),
     chargesMensuelles,
     clientsEnRetard,
+    achatsAPayer: achatsAPayer.map((a: any) => ({ ...a, montant: Math.round(a.montant * 100) / 100 })), // eslint-disable-line @typescript-eslint/no-explicit-any
     suggestionsPlacement,
     excedent,
     seuilPlacement,
