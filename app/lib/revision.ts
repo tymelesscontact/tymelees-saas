@@ -26,6 +26,7 @@ export type Anomalie = { code: string; niveau: Niveau; titre: string; explicatio
 export type EntreeControles = {
   ecritures: EcritureBase[];
   wallet: Ligne[]; factures: Ligne[]; notes: Ligne[];
+  achats?: Ligne[]; // factures fournisseurs (etape 3a)
   clesCalculees: Set<string>;
   periodesVerrouillees: Set<string>;
   plan: PlanComptable;
@@ -138,6 +139,15 @@ export function controler(x: EntreeControles): Anomalie[] {
   res.push(anomalie('reglement_hors_wallet', 'a_verifier', 'Facture marquée payée hors Wallet',
     "Le paiement n'est pas passé par le Wallet : à pointer avec le relevé bancaire.",
     actNormales.filter(e => e.source_type === 'reglement').map(e => ({ libelle: String(e.libelle || ''), date: e.date_ecriture, montant: totalDebit(e), ecritureId: e.id }))));
+
+  res.push(anomalie('reglement_achat_hors_wallet', 'a_verifier', 'Facture fournisseur marquée payée hors Wallet',
+    "Le paiement n'est pas passé par le Wallet : à pointer avec le relevé bancaire.",
+    actNormales.filter(e => e.source_type === 'reglement_achat').map(e => ({ libelle: String(e.libelle || ''), date: e.date_ecriture, montant: totalDebit(e), ecritureId: e.id }))));
+
+  res.push(anomalie('achat_a_verifier', 'a_verifier', 'Facture fournisseur à vérifier',
+    "Le robot n'a pas pu valider seul cette facture (lecture incertaine, doublon possible ou nouveau fournisseur) : elle n'est pas encore en comptabilité.",
+    (x.achats || []).filter(a => a.statut === 'a_verifier')
+      .map(a => ({ libelle: `Facture ${a.numero || '(sans numéro)'} ${a.fournisseur_nom || ''}`.trim(), date: a.date_facture || a.created_at, montant: r2(a.montant_ttc) }))));
 
   // Sens des comptes (soldes a ce jour)
   const soldes = new Map<string, { compte: string; aux: string; lib: string; solde: number }>();
@@ -326,7 +336,7 @@ export function cycleDuCompte(compte: string, plan: PlanComptable): CycleId {
 }
 
 // Bloc des anomalies qui ne portent pas sur une ecriture ou un compte precis
-const CYCLE_ANOMALIE: Record<string, CycleId> = { ecart_banque: 'tresorerie', reglement_hors_wallet: 'tresorerie', justificatif_absent: 'achats', echeance_absente: 'ventes', creance_ancienne: 'ventes' };
+const CYCLE_ANOMALIE: Record<string, CycleId> = { ecart_banque: 'tresorerie', reglement_hors_wallet: 'tresorerie', reglement_achat_hors_wallet: 'tresorerie', achat_a_verifier: 'achats', justificatif_absent: 'achats', echeance_absente: 'ventes', creance_ancienne: 'ventes' };
 // Anomalies qui concernent tout le dossier : elles bloquent tous les blocs
 const ANOMALIES_GLOBALES = ['non_enregistre', 'mois_non_verrouille'];
 

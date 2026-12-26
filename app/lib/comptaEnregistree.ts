@@ -1,4 +1,4 @@
-import { donneesEnDevise, ecrituresAEnregistrer, type EcritureEnregistrable } from './comptabilite';
+import { donneesEnDevise, achatsEnDevise, ecrituresAEnregistrer, type EcritureEnregistrable } from './comptabilite';
 import { reglesPays, type PlanComptable } from './pays';
 import { tauxDuJour, convertir } from './tauxChange';
 
@@ -38,6 +38,20 @@ export async function tout(construire: () => any, pas = 1000): Promise<Ligne[]> 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const duDossier = (q: any, companyId: string | null) => (companyId ? q.eq('company_id', companyId) : q.is('company_id', null));
 
+/**
+ * Factures fournisseurs du dossier (etape 3a). Tant que le script SQL n'a pas cree la table
+ * (base pas encore a jour), la comptabilite continue sans elles, comme avant.
+ */
+export async function achatsDuDossier(sb: Sb, tenantId: string, companyId: string | null): Promise<Ligne[]> {
+  try {
+    return await tout(() => duDossier(sb.from('factures_achat').select('*').eq('tenant_id', tenantId), companyId).order('created_at'));
+  } catch (e) {
+    const err = e as { code?: string; message?: string };
+    if (err?.code === '42P01' || err?.code === 'PGRST205' || /factures_achat/.test(String(err?.message || ''))) return [];
+    throw e;
+  }
+}
+
 export async function lireDossier(sb: Sb, tenantId: string, companyIdBrut: unknown): Promise<Dossier | null> {
   const companyId = typeof companyIdBrut === 'string' && UUID_RE.test(companyIdBrut) ? companyIdBrut : null;
   if (!companyId) return { companyId: null, devise: 'EUR', plan: 'PCG' };
@@ -67,14 +81,16 @@ function lignesPourBase(ecritureId: string, tenantId: string, lignes: EcritureEn
 export async function synchroniser(sb: Sb, tenantId: string, dossier: Dossier) {
   const { companyId, devise, plan } = dossier;
   // Documents du dossier (une societe ou, sans societe, la societe principale)
-  const [wallet, factures, notes] = await Promise.all([
+  const [wallet, factures, notes, achats] = await Promise.all([
     tout(() => duDossier(sb.from('wallet_transactions').select('*').eq('tenant_id', tenantId), companyId).order('created_at')),
     tout(() => duDossier(sb.from('factures').select('*').eq('tenant_id', tenantId), companyId).order('created_at')),
     tout(() => duDossier(sb.from('notes_frais').select('*').eq('tenant_id', tenantId), companyId).order('created_at')),
+    achatsDuDossier(sb, tenantId, companyId),
   ]);
   const { taux } = await tauxDuJour();
-  const cd = donneesEnDevise(wallet, factures, notes, { vers: devise, conv: (m: number, de: string, vers: string) => convertir(m, de, vers, taux) });
-  const calculees = new Map(ecrituresAEnregistrer(cd.wallet, cd.factures, cd.notes, plan).map(e => [e.cle, e]));
+  const cible = { vers: devise, conv: (m: number, de: string, vers: string) => convertir(m, de, vers, taux) };
+  const cd = donneesEnDevise(wallet, factures, notes, cible);
+  const calculees = new Map(ecrituresAEnregistrer(cd.wallet, cd.factures, cd.notes, plan, achatsEnDevise(achats, cible)).map(e => [e.cle, e]));
 
   const verrous = await periodesVerrouillees(sb, tenantId, companyId);
   // Un mois est fige s'il est verrouille ou anterieur au dernier mois verrouille de la meme annee

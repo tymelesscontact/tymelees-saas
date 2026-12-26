@@ -122,7 +122,7 @@ export function sommeFactures(factures: any[], champ: 'montant_ht' | 'montant_tt
 // ── Plans comptables : numeros de comptes utilises par l'export ─────────────
 // PCG (France), SYSCOHADA revise (Cote d'Ivoire, Senegal et zone OHADA), CGNC (Maroc).
 export type CleCompte = 'clients' | 'ventes' | 'tvaCollectee' | 'tvaDeductible' | 'banque' | 'fraisEncaissement'
-  | 'commissions' | 'achats' | 'rabais' | 'groupe' | 'personnel' | 'chargesDiverses' | 'fraisDefaut';
+  | 'commissions' | 'achats' | 'rabais' | 'groupe' | 'personnel' | 'chargesDiverses' | 'fraisDefaut' | 'fournisseurs';
 
 export const COMPTES: Record<Exclude<PlanComptable, 'LIBRE'>, Record<CleCompte, [string, string]>> = {
   PCG: {
@@ -130,21 +130,21 @@ export const COMPTES: Record<Exclude<PlanComptable, 'LIBRE'>, Record<CleCompte, 
     tvaDeductible: ['445660', 'TVA deductible sur biens et services'], banque: ['512000', 'Banque'], fraisEncaissement: ['627800', 'Frais sur encaissements'],
     commissions: ['622200', 'Commissions et courtages'], achats: ['604000', 'Achats de prestations de services'], rabais: ['709000', 'Rabais remises ristournes accordes'],
     groupe: ['451000', 'Groupe - comptes courants'], personnel: ['421000', 'Personnel remunerations dues'], chargesDiverses: ['628000', 'Charges diverses'],
-    fraisDefaut: ['625100', 'Voyages et deplacements'],
+    fraisDefaut: ['625100', 'Voyages et deplacements'], fournisseurs: ['401000', 'Fournisseurs'],
   },
   SYSCOHADA: {
     clients: ['411000', 'Clients'], ventes: ['706000', 'Services vendus'], tvaCollectee: ['443200', 'TVA facturee sur prestations de services'],
     tvaDeductible: ['445400', 'TVA recuperable sur services exterieurs et autres charges'], banque: ['521000', 'Banques locales'], fraisEncaissement: ['631000', 'Frais bancaires'],
     commissions: ['632000', 'Remunerations d intermediaires et de conseils'], achats: ['605000', 'Autres achats'], rabais: ['709000', 'Rabais remises ristournes accordes'],
     groupe: ['466000', 'Groupe comptes courants'], personnel: ['422000', 'Personnel remunerations dues'], chargesDiverses: ['638000', 'Autres charges externes'],
-    fraisDefaut: ['618100', 'Voyages et deplacements'],
+    fraisDefaut: ['618100', 'Voyages et deplacements'], fournisseurs: ['401100', 'Fournisseurs'],
   },
   CGNC: {
     clients: ['342100', 'Clients'], ventes: ['712400', 'Ventes de services produits au Maroc'], tvaCollectee: ['445500', 'Etat TVA facturee'],
     tvaDeductible: ['345520', 'Etat TVA recuperable sur charges'], banque: ['514100', 'Banques'], fraisEncaissement: ['614700', 'Services bancaires'],
     commissions: ['613600', 'Remunerations d intermediaires et honoraires'], achats: ['612600', 'Achats de travaux etudes et prestations de service'], rabais: ['712900', 'Rabais remises et ristournes accordes par l entreprise'],
     groupe: ['446300', 'Comptes courants des associes crediteurs'], personnel: ['443200', 'Remunerations dues au personnel'], chargesDiverses: ['614000', 'Autres charges externes'],
-    fraisDefaut: ['614300', 'Deplacements missions et receptions'],
+    fraisDefaut: ['614300', 'Deplacements missions et receptions'], fournisseurs: ['441100', 'Fournisseurs'],
   },
 };
 

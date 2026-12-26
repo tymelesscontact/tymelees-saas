@@ -2,7 +2,9 @@
 import { useState, useEffect, useRef } from "react";
 import { C, fmt, Card, CT, BtnGhost, TH, Td, KPI, STitle, Pill, Tabs, conv } from "../lib/ui";
 import { hasAccess } from "../lib/plans";
-import { journalCompta, tvaCollecteeEncaissee, tvaDeductibleNotes, genererFEC, donneesEnDevise } from "../lib/comptabilite";
+import { journalCompta, tvaCollecteeEncaissee, tvaDeductibleNotes, tvaDeductibleAchats, genererFEC, donneesEnDevise, achatsEnDevise } from "../lib/comptabilite";
+import { achatComptabilise, paiementsWalletParAchat, achatPaye } from "../lib/achats";
+import { TabAchats } from "./PageAchats";
 import { TabCharges, TabFournisseurs } from "./PageInvestissement";
 import { reglesPays, aIdentiteLegale, sommeFactures } from "../lib/pays";
 
@@ -12,6 +14,7 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
   const[factures,setFactures]=useState([]);
   const[soldeReel,setSoldeReel]=useState(0);
   const[notesFrais,setNotesFrais]=useState([]);
+  const[achats,setAchats]=useState<any[]>([]); // eslint-disable-line @typescript-eslint/no-explicit-any
   const[siren,setSiren]=useState("");
   const[anneeFEC,setAnneeFEC]=useState(new Date().getFullYear());
   const[loadingCompta,setLoadingCompta]=useState(true);
@@ -41,6 +44,9 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
         const nfRes=await fetch(nfUrl).then(r=>r.json()).catch(()=>({}));
         if(actuelle())setNotesFrais(nfRes.notes||[]);
       }catch(e){/* module Notes de Frais optionnel */}
+      // Factures fournisseurs (etape 3a) : vides tant que la base n'est pas a jour
+      const aRes=await fetch(`/api/achats?action=list${pour?`&company_id=${pour}`:""}`).then(r=>r.json()).catch(()=>({}));
+      if(actuelle())setAchats(aRes.achats||[]);
     }catch(e){console.error("Compta:",e);}
     if(actuelle())setLoadingCompta(false);
   };
@@ -75,7 +81,7 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
     setVerrouEnCours(false);
   };
 
-  const tabs=[{id:"journal",label:"📋 Journal"},{id:"bilan",label:"📊 Bilan"},{id:"tva",label:"💶 TVA"},{id:"charges",label:"💸 Charges"},{id:"fournisseurs",label:"🏭 Fournisseurs"},{id:"ia",label:"🤖 IA Fiscale"},{id:"export",label:"📤 Export"},{id:"cabinet",label:"🧑‍💼 Mon cabinet"}];
+  const tabs=[{id:"journal",label:"📋 Journal"},{id:"bilan",label:"📊 Bilan"},{id:"tva",label:"💶 TVA"},{id:"achats",label:"🧾 Achats"},{id:"charges",label:"💸 Charges"},{id:"fournisseurs",label:"🏭 Fournisseurs"},{id:"ia",label:"🤖 IA Fiscale"},{id:"export",label:"📤 Export"},{id:"cabinet",label:"🧑‍💼 Mon cabinet"}];
   if(!hasAccess(plan,"compta",modulesActifs))return <div style={{padding:20}}><UpgradeWall page="compta" plan={plan}/></div>;
 
   // Journal hors taxes, chaque mouvement une seule fois : factures payées (HT), encaissements sans
@@ -84,7 +90,8 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
   // societe sinon (ex. francs CFA). Un compte tout en euros garde exactement ses donnees.
   const deviseCompta=String(activeCompany?.devise||reglesPays(activeCompany?.pays).devise||"EUR").toUpperCase();
   const cd=donneesEnDevise(wallet,factures,notesFrais,{vers:deviseCompta,conv});
-  const journal=journalCompta(cd.wallet,cd.factures,cd.notes);
+  const achatsCompta=achatsEnDevise(achats,{vers:deviseCompta,conv});
+  const journal=journalCompta(cd.wallet,cd.factures,cd.notes,achatsCompta);
 
   const recettes=journal.filter(j=>j.type==="recette").reduce((a,j)=>a+j.montant,0);
   const depenses=journal.filter(j=>j.type==="depense").reduce((a,j)=>a+j.montant,0);
@@ -93,12 +100,15 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
 
   // Bilan dans la devise de l'ecran : chaque facture et chaque ligne Wallet convertie depuis sa devise
   const creancesClients=sommeFactures(factures.filter(f=>f.type_document!=="avoir"&&f.statut!=="payée"&&f.statut!=="annulée"),"montant_ttc",deviseCompta,conv);
-  const dettesFournisseurs=cd.wallet.filter(w=>w.type==="fournisseur"&&w.statut==="à_virer").reduce((a,w)=>a+Number(w.montant),0);
+  // Dettes fournisseurs : factures d'achat comptabilisees pas encore payees + paiements Wallet a virer sans facture reliee
+  const payesWallet=paiementsWalletParAchat(cd.wallet);
+  const dettesFournisseurs=achatsCompta.filter(a=>achatComptabilise(a)&&!achatPaye(a,payesWallet)).reduce((s,a)=>s+Number(a.montant_ttc||0),0)
+    +(cd.wallet as any[]).filter(w=>w.type==="fournisseur"&&w.statut==="à_virer"&&!(w.facture_achat_id&&achatsCompta.some(a=>a.id===w.facture_achat_id&&achatComptabilise(a)))).reduce((a,w)=>a+Number(w.montant),0); // eslint-disable-line @typescript-eslint/no-explicit-any
   const commissionsDues=cd.wallet.filter(w=>w.type==="commission"&&w.statut==="à_virer").reduce((a,w)=>a+Number(w.montant),0);
 
   // TVA sur les encaissements (prestations de services) : factures payées seulement
   const tvaCollectee=tvaCollecteeEncaissee(cd.factures);
-  const tvaDeductible=tvaDeductibleNotes(cd.notes);
+  const tvaDeductible=tvaDeductibleNotes(cd.notes)+tvaDeductibleAchats(achatsCompta,cd.wallet);
   const tvaAReverser=Math.max(0,tvaCollectee-tvaDeductible);
 
   // Plan comptable du pays de la societe active (PCG = FEC francais) ; SIREN de la societe si elle a sa propre identite
@@ -106,7 +116,7 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
   const planCompta=reglesCompta.planComptable==="LIBRE"?"PCG":reglesCompta.planComptable;
   const sirenExport=activeCompany&&aIdentiteLegale(activeCompany)?String(activeCompany.immatriculation||activeCompany.siret||""):siren;
   const exportFEC=()=>{
-    const fec=genererFEC(cd.wallet,cd.factures,cd.notes,Number(anneeFEC),sirenExport,planCompta,activeCompany?.nom);
+    const fec=genererFEC(cd.wallet,cd.factures,cd.notes,Number(anneeFEC),sirenExport,planCompta,activeCompany?.nom,achatsCompta);
     if(fec.nbEcritures===0)return showToast(`⚠️ Aucune écriture en ${anneeFEC}`);
     if(fec.desequilibres>0)return showToast(`❌ ${fec.desequilibres} écriture(s) déséquilibrée(s) : export bloqué, contactez le support`);
     const blob=new Blob([fec.contenu],{type:"text/plain;charset=utf-8"});
@@ -139,7 +149,7 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
 
   return <div style={{padding:20}}>
     <div style={{fontSize:18,fontWeight:700,color:C.text,fontFamily:"Georgia,serif",marginBottom:4}}>◉ Comptabilité</div>
-    <div style={{fontSize:11,color:C.muted,marginBottom:16}}>Journal · Bilan · TVA · Charges · Fournisseurs · IA Fiscale — données réelles</div>
+    <div style={{fontSize:11,color:C.muted,marginBottom:16}}>Journal · Bilan · TVA · Achats · Charges · Fournisseurs · IA Fiscale — données réelles</div>
     <div style={{marginBottom:16}}><Tabs tabs={tabs} active={onglet} onChange={setOnglet}/></div>
     {loadingCompta&&<div style={{fontSize:11,color:C.muted,marginBottom:12}}>Chargement des données réelles...</div>}
     {onglet==="journal"&&<Card>
@@ -189,8 +199,9 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
         <KPI label="TVA déductible" val={fmt(tvaDeductible,deviseCompta)} color={C.green}/>
         <KPI label="TVA à reverser" val={fmt(tvaAReverser,deviseCompta)} color={C.orange}/>
       </div>
-      <div style={{marginTop:12,fontSize:11,color:C.muted}}>TVA collectée sur tes factures payées (TVA sur les encaissements, règle des prestations de services ; avoirs déduits). TVA déductible : notes de frais validées.</div>
+      <div style={{marginTop:12,fontSize:11,color:C.muted}}>TVA collectée sur tes factures payées (TVA sur les encaissements, règle des prestations de services ; avoirs déduits). TVA déductible : notes de frais validées et factures fournisseurs comptabilisées (biens : dès la facture ; services : une fois payés).</div>
     </Card>}
+    {onglet==="achats"&&<TabAchats key={activeCompany?.id||"global"} showToast={showToast} activeCompany={activeCompany} onChange={()=>{loadCompta();enregistrerCompta();}}/>}
     {onglet==="charges"&&<TabCharges showToast={showToast} activeCompany={activeCompany}/>}
     {onglet==="fournisseurs"&&<TabFournisseurs showToast={showToast} activeCompany={activeCompany}/>}
     {onglet==="cabinet"&&<TabCabinet showToast={showToast} activeCompany={activeCompany}/>}

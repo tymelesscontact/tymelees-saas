@@ -5,8 +5,8 @@
 // Le cabinet n'est jamais membre du compte de son client : aucune autre donnee ne lui est ouverte.
 
 import { NextRequest } from 'next/server';
-import { lireDossier, synchroniser, tout, duDossier, UUID_RE, type Sb, type Dossier } from './comptaEnregistree';
-import { donneesEnDevise, ecrituresAEnregistrer } from './comptabilite';
+import { lireDossier, synchroniser, tout, duDossier, achatsDuDossier, UUID_RE, type Sb, type Dossier } from './comptaEnregistree';
+import { donneesEnDevise, achatsEnDevise, ecrituresAEnregistrer } from './comptabilite';
 import { tauxDuJour, convertir } from './tauxChange';
 import { controler, resumeControles, avancement, nouveautes, etatCycles, resumeCycles, etatBilan, etatMois, type EcritureBase, type Validation, type Visa } from './revision';
 import { demandesDuDossier, resumeDemandes } from './echanges';
@@ -97,19 +97,21 @@ export type OptionsRevue = { annee?: number; mode?: 'solo' | 'equipe'; role?: 'e
 export async function analyserDossier(sb: Sb, tenantId: string, dossier: Dossier) {
   await synchroniser(sb, tenantId, dossier);
   const { companyId, devise, plan } = dossier;
-  const [wallet, factures, notes, ecritures, periodes] = await Promise.all([
+  const [wallet, factures, notes, achats, ecritures, periodes] = await Promise.all([
     tout(() => duDossier(sb.from('wallet_transactions').select('*').eq('tenant_id', tenantId), companyId).order('created_at')),
     tout(() => duDossier(sb.from('factures').select('*').eq('tenant_id', tenantId), companyId).order('created_at')),
     tout(() => duDossier(sb.from('notes_frais').select('*').eq('tenant_id', tenantId), companyId).order('created_at')),
+    achatsDuDossier(sb, tenantId, companyId),
     ecrituresDuDossier(sb, tenantId, companyId),
     periodesDuDossier(sb, tenantId, companyId),
   ]);
   const { taux } = await tauxDuJour();
-  const cd = donneesEnDevise(wallet, factures, notes, { vers: devise, conv: (m: number, de: string, vers: string) => convertir(m, de, vers, taux) });
-  const clesCalculees = new Set(ecrituresAEnregistrer(cd.wallet, cd.factures, cd.notes, plan).map(e => e.cle));
+  const cible = { vers: devise, conv: (m: number, de: string, vers: string) => convertir(m, de, vers, taux) };
+  const cd = donneesEnDevise(wallet, factures, notes, cible);
+  const clesCalculees = new Set(ecrituresAEnregistrer(cd.wallet, cd.factures, cd.notes, plan, achatsEnDevise(achats, cible)).map(e => e.cle));
   const verrous = new Set(periodes.filter(p => p.statut === 'verrouillee').map(p => String(p.periode)));
   const jour = aujourdhui();
-  const anomalies = controler({ ecritures, wallet, factures, notes, clesCalculees, periodesVerrouillees: verrous, plan, devise, aujourdhui: jour });
+  const anomalies = controler({ ecritures, wallet, factures, notes, achats, clesCalculees, periodesVerrouillees: verrous, plan, devise, aujourdhui: jour });
   return { ecritures, periodes, verrous, anomalies, jour };
 }
 
