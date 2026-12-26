@@ -42,6 +42,7 @@ export function TabAchats({ showToast, activeCompany, onChange }: { showToast: (
   const [occupe, setOccupe] = useState(false);
   const [survol, setSurvol] = useState(false);
   const [datePaiement, setDatePaiement] = useState(aujourdhui());
+  const [adresse, setAdresse] = useState("");
   const fichierRef = useRef<HTMLInputElement>(null);
   // Une reponse arrivee apres un changement de societe est ignoree
   const societe = useRef("");
@@ -58,6 +59,7 @@ export function TabAchats({ showToast, activeCompany, onChange }: { showToast: (
       setCategories(d.categories || []);
       setDeviseDossier(d.devise || "EUR");
       setBaseAJour(d.base_a_jour !== false);
+      fetch(`/api/achats?action=adresse${pour ? `&company_id=${pour}` : ""}`).then(x => x.json()).then(x => { if (societe.current === pour) setAdresse(x.adresse || ""); }).catch(() => {});
     } catch { if (societe.current === pour) showToast("❌ Achats indisponibles"); }
     if (societe.current === pour) setChargement(false);
   };
@@ -191,6 +193,13 @@ export function TabAchats({ showToast, activeCompany, onChange }: { showToast: (
         <div style={{ fontSize: 11, color: C.muted, marginTop: 4 }}>Glissez vos fichiers ici ou cliquez · PDF, photo (JPG, PNG, HEIC) ou XML · 4 Mo maximum par fichier</div>
         <input ref={fichierRef} type="file" multiple accept={ACCEPT} style={{ display: "none" }} onChange={e => deposer(e.target.files)} data-testid="depot-achats" />
       </div>
+      {adresse && <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginTop: 10, fontSize: 11, color: C.muted }}>
+        <span>📧 Ou transférez vos factures par email à</span>
+        <code data-testid="adresse-achats" style={{ fontSize: 11, color: C.text, background: C.card2, padding: "3px 6px", borderRadius: 6, wordBreak: "break-all" }}>{adresse}</code>
+        <button type="button" onClick={() => { navigator.clipboard?.writeText(adresse).then(() => showToast("✅ Adresse copiée"), () => showToast("❌ Copie impossible")); }}
+          style={{ fontSize: 11, padding: "3px 8px", borderRadius: 6, border: `1px solid ${C.border}`, background: "transparent", color: C.text, cursor: "pointer" }}>Copier</button>
+        <span>· donnez-la à vos fournisseurs : chaque pièce jointe arrive ici, lue et contrôlée comme un dépôt.</span>
+      </div>}
     </Card>
 
     <div style={{ display: "grid", gridTemplateColumns: "repeat(4,1fr)", gap: 10 }}>

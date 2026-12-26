@@ -1,18 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createHash } from 'crypto';
-import sharp from 'sharp';
 import { getAdminClient, verifierAccesModule } from '../../lib/supabaseServer';
 import { estAutoriseGererEquipe } from '../../lib/permissions';
-import { getAnthropicKey } from '../../lib/anthropicKey';
 import { calculerSolde } from '../../lib/walletSolde';
 import { DEVISES_AUTORISEES } from '../../lib/walletValidation';
 import { lireDossier, tout, duDossier, UUID_RE, type Sb, type Dossier } from '../../lib/comptaEnregistree';
-import {
-  cleFournisseur, compteDeCategorie, natureDeCategorie, categorieValide, compteChargeValide,
-  controlesAchat, decisionAchat, CATEGORIES_ACHAT, type FactureAchat, type RegleFournisseur,
-} from '../../lib/achats';
-import { lectureElectronique, lectureIA } from '../../lib/achatsLecture';
-import type { LectureFacture } from '../../lib/achats';
+import { cleFournisseur, compteDeCategorie, natureDeCategorie, categorieValide, compteChargeValide, controlesAchat, CATEGORIES_ACHAT } from '../../lib/achats';
+import { enregistrerFacture, regleDe, memesFournisseur, tableAbsente, typeFichier, adresseAchats, BASE_A_METTRE_A_JOUR, TYPES_ACHAT_OK } from '../../lib/achatsDepot';
 
 // Factures fournisseurs (etape 3a « Xyra, ton propre comptable ») : depot, lecture, decision du robot,
 // validation humaine (le robot retient le compte du fournisseur), paiement par le Wallet ou hors Wallet.
@@ -20,7 +13,6 @@ import type { LectureFacture } from '../../lib/achats';
 export const dynamic = 'force-dynamic';
 
 const TAILLE_MAX = 4 * 1024 * 1024; // limite d'une requete serveur (4,5 Mo)
-const TYPES_OK = ['application/pdf', 'image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/heic', 'image/heif', 'application/xml', 'text/xml'];
 const STATUTS_LIENS = ['à_virer', 'viré', 'confirmé'];
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -28,24 +20,10 @@ type Ligne = Record<string, any>;
 const jour = () => new Date().toISOString().slice(0, 10);
 const r2 = (v: unknown) => Math.round(Number(v || 0) * 100) / 100;
 const err = (message: string, statut = 400, extra: Record<string, unknown> = {}) => NextResponse.json({ error: message, ...extra }, { status: statut });
-const tableAbsente = (e: { code?: string; message?: string } | null) => !!e && (e.code === '42P01' || e.code === 'PGRST205' || e.code === '42703' || /factures_achat|regles_fournisseurs|facture_achat_id/.test(String(e.message || '')));
-const BASE_A_METTRE_A_JOUR = 'La base doit être mise à jour (script SQL des factures fournisseurs) avant d’utiliser les achats.';
 
 async function utilisateur(sb: Sb, req: NextRequest): Promise<string | null> {
   const { data } = await sb.auth.getUser(req.cookies.get('sb-access-token')?.value || '');
   return data?.user?.id || null;
-}
-
-async function regleDe(sb: Sb, tenantId: string, companyId: string | null, cle: string): Promise<RegleFournisseur | null> {
-  if (!cle) return null;
-  const { data } = await duDossier(sb.from('regles_fournisseurs').select('*').eq('tenant_id', tenantId).eq('fournisseur_cle', cle), companyId).maybeSingle();
-  return (data as RegleFournisseur) || null;
-}
-
-async function memesFournisseur(sb: Sb, tenantId: string, companyId: string | null, cle: string): Promise<FactureAchat[]> {
-  if (!cle) return [];
-  const { data } = await duDossier(sb.from('factures_achat').select('id,fournisseur_cle,numero,date_facture,montant_ttc,statut').eq('tenant_id', tenantId).eq('fournisseur_cle', cle), companyId).limit(500);
-  return (data || []) as FactureAchat[];
 }
 
 async function achatDuDossier(sb: Sb, tenantId: string, dossier: Dossier, id: unknown): Promise<Ligne | null> {
@@ -120,6 +98,10 @@ export async function GET(req: NextRequest) {
   if (!dossier) return err('Societe introuvable', 404);
   const action = searchParams.get('action') || 'list';
 
+  if (action === 'adresse') {
+    // Adresse email ou transferer ses factures (une par societe)
+    return NextResponse.json({ adresse: adresseAchats(tenantId, dossier.companyId) });
+  }
   if (action === 'fichier') {
     const a = await achatDuDossier(sb, tenantId, dossier, searchParams.get('id'));
     if (!a?.justificatif?.chemin) return err('Fichier introuvable', 404);
@@ -158,78 +140,11 @@ async function deposer(req: NextRequest, sb: Sb, tenantId: string) {
   if (!(fichier instanceof File)) return err('Aucun fichier reçu');
   if (fichier.size === 0) return err('Fichier vide');
   if (fichier.size > TAILLE_MAX) return err('Fichier trop lourd (4 Mo maximum)');
-  let type = (fichier.type || '').toLowerCase();
-  if (!type && /\.xml$/i.test(fichier.name)) type = 'application/xml';
-  if (!TYPES_OK.includes(type)) return err('Format non accepté : PDF, photo (JPG, PNG, HEIC) ou facture électronique XML');
-
-  const buffer = Buffer.from(await fichier.arrayBuffer());
-  const empreinte = createHash('sha256').update(buffer).digest('hex');
-  const { data: deja, error: errDeja } = await sb.from('factures_achat').select('id,numero,fournisseur_nom,created_at,statut').eq('tenant_id', tenantId).eq('empreinte_fichier', empreinte).neq('statut', 'rejetee').limit(1);
-  if (errDeja) return tableAbsente(errDeja) ? err(BASE_A_METTRE_A_JOUR, 503) : err('Lecture impossible pour le moment', 500);
-  if (deja && deja.length) return err(`Ce fichier a déjà été déposé (${deja[0].fournisseur_nom || 'facture'} ${deja[0].numero || ''}, le ${String(deja[0].created_at).slice(0, 10)})`.replace(/\s+/g, ' '), 409, { doublon: deja[0].id });
-
-  // 1. Facture electronique : lecture exacte. 2. Sinon : lecture par l'IA.
-  let lecture: LectureFacture | null = null;
-  let mode: 'xml' | 'ia' | 'manuelle' = 'manuelle';
-  const raisonsLecture: string[] = [];
-  try { lecture = lectureElectronique(buffer, type); } catch { lecture = null; }
-  if (lecture) mode = 'xml';
-  else if (type === 'application/xml' || type === 'text/xml') return err('Ce fichier XML n’est pas une facture électronique (Factur-X, CII ou UBL)');
-  else {
-    let lu = buffer, typeLu = type === 'image/jpg' ? 'image/jpeg' : type;
-    if (type === 'image/heic' || type === 'image/heif') {
-      try { lu = await sharp(buffer).jpeg({ quality: 90 }).toBuffer(); typeLu = 'image/jpeg'; } catch { lu = Buffer.alloc(0); }
-    }
-    if (lu.length) {
-      const r = await lectureIA(lu.toString('base64'), typeLu, await getAnthropicKey(tenantId)).catch(e => ({ ok: false as const, erreur: String((e as Error)?.message || e) }));
-      if (r.ok) { lecture = r.lecture; mode = 'ia'; }
-      else { console.error('achats lecture', r.erreur); raisonsLecture.push('Lecture automatique impossible : complétez les champs'); }
-    } else raisonsLecture.push('Photo illisible : complétez les champs');
-  }
-
-  // Fichier conserve dans le stockage prive (piece justificative)
-  const nomPropre = (fichier.name || 'facture').replace(/[^a-zA-Z0-9._-]/g, '_').slice(-80);
-  const chemin = `${tenantId}/achats/${new Date().getFullYear()}/${Date.now()}_${nomPropre}`;
-  const { error: errUp } = await sb.storage.from('justificatifs').upload(chemin, buffer, { contentType: type, upsert: false });
-  if (errUp) { console.error('achats depot', errUp.message); return err('Enregistrement du fichier impossible pour le moment', 500); }
-
-  const l = lecture;
-  const cle = cleFournisseur(l?.fournisseur_nom, l?.fournisseur_siren);
-  const regle = await regleDe(sb, tenantId, dossier.companyId, cle);
-  // Fiche fournisseur existante (meme nom) : rattachement et IBAN
-  let fiche: Ligne | null = null;
-  if (cle) {
-    const { data: fiches } = await sb.from('fournisseurs').select('id,nom,iban').eq('tenant_id', tenantId).limit(500);
-    fiche = (fiches || []).find((f: Ligne) => cleFournisseur(f.nom) === cleFournisseur(l?.fournisseur_nom)) || null;
-  }
-  const categorie = regle?.categorie || l?.categorie || 'autre';
-  const [compteDefaut, libDefaut] = compteDeCategorie(categorie, dossier.plan);
-  const achat: Ligne = {
-    tenant_id: tenantId, company_id: dossier.companyId, fournisseur_id: fiche?.id || null,
-    fournisseur_nom: l?.fournisseur_nom || null, fournisseur_cle: cle || null, fournisseur_siren: l?.fournisseur_siren || null,
-    fournisseur_tva: l?.fournisseur_tva || null, fournisseur_iban: l?.fournisseur_iban || fiche?.iban || null,
-    type_document: l?.type_document || 'facture', numero: l?.numero || null, date_facture: l?.date_facture || null, date_echeance: l?.date_echeance || null,
-    devise: (l?.devise || dossier.devise || 'EUR').toUpperCase(),
-    montant_ht: l?.montant_ht ?? null, montant_tva: l?.montant_tva ?? null, montant_ttc: l?.montant_ttc ?? null,
-    categorie, compte_charge: regle?.compte_charge || compteDefaut, lib_compte: regle?.compte_charge ? (regle.lib_compte || libDefaut) : libDefaut,
-    nature: regle?.nature === 'biens' || regle?.nature === 'services' ? regle.nature : (l?.nature || natureDeCategorie(categorie)),
-    lecture: mode, confiance: mode === 'xml' ? 100 : (l?.confiance ?? null),
-    justificatif: { chemin, nom: fichier.name || nomPropre, type, taille: fichier.size, empreinte, depose_le: new Date().toISOString() },
-    empreinte_fichier: empreinte, source: 'depot', created_by: await utilisateur(sb, req),
-  };
-  const ctrl = controlesAchat(achat, { aujourdhui: jour(), existantes: await memesFournisseur(sb, tenantId, dossier.companyId, cle) });
-  if (achat.devise !== dossier.devise) ctrl.raisons.push(`Facture en ${achat.devise} : montant converti en ${dossier.devise} dans la comptabilité`);
-  const decision = decisionAchat([...raisonsLecture, ...ctrl.raisons], regle);
-  achat.statut = decision.statut;
-  achat.raisons = decision.raisons;
-  achat.doublon_de = ctrl.doublonDe;
-  if (decision.statut === 'validee') achat.valide_le = new Date().toISOString(); // valide par le robot (valide_par vide)
-  const { data, error } = await sb.from('factures_achat').insert(achat).select('*').single();
-  if (error) {
-    await sb.storage.from('justificatifs').remove([chemin]);
-    return tableAbsente(error) ? err(BASE_A_METTRE_A_JOUR, 503) : err('Enregistrement impossible pour le moment', 500);
-  }
-  return NextResponse.json({ success: true, achat: data });
+  const type = typeFichier(fichier.type, fichier.name);
+  if (!TYPES_ACHAT_OK.includes(type)) return err('Format non accepté : PDF, photo (JPG, PNG, HEIC) ou facture électronique XML');
+  const r = await enregistrerFacture(sb, tenantId, dossier, { buffer: Buffer.from(await fichier.arrayBuffer()), type, nom: fichier.name || 'facture', source: 'depot', userId: await utilisateur(sb, req) });
+  if (!r.ok) return err(r.erreur, r.statut, r.doublon ? { doublon: r.doublon } : {});
+  return NextResponse.json({ success: true, achat: r.achat });
 }
 
 export async function POST(req: NextRequest) {
