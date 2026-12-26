@@ -142,3 +142,23 @@ export function lireAdresseAchats(adresse: string): { tenantId: string; companyI
   const a = Buffer.from(attendue), b = Buffer.from(m[3]);
   return a.length === b.length && timingSafeEqual(a, b) ? { tenantId, companyId } : null;
 }
+
+// Contenu d'une piece jointe recue. L'API de reception Resend ne renvoie plus le contenu dans l'email :
+// seulement un lien de telechargement temporaire (download_url), ou un identifiant pour le demander.
+// L'ancien champ base64 (content) reste accepte. Taille plafonnee pour ne pas charger un gros fichier.
+export async function contenuPieceJointeResend(emailId: string, pj: any, cle: string, max: number): Promise<Buffer | null> { // eslint-disable-line @typescript-eslint/no-explicit-any
+  try {
+    if (pj?.content) { const b = Buffer.from(String(pj.content), 'base64'); return b.length <= max ? b : null; }
+    if (Number(pj?.size) > max) return null;
+    let url: string | null = pj?.download_url || null;
+    if (!url && pj?.id) {
+      const r = await fetch(`https://api.resend.com/emails/receiving/${emailId}/attachments/${pj.id}`, { headers: { Authorization: `Bearer ${cle}` } });
+      if (r.ok) url = (await r.json())?.download_url || null;
+    }
+    if (!url || !/^https:\/\//.test(url)) return null;
+    const f = await fetch(url);
+    if (!f.ok) return null;
+    const b = Buffer.from(await f.arrayBuffer());
+    return b.length <= max ? b : null;
+  } catch (e) { console.error('email-entrant: piece jointe illisible', (e as Error)?.message); return null; }
+}

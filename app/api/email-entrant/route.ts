@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import crypto from 'crypto';
 import { lireDossier, type Sb } from '../../lib/comptaEnregistree';
-import { enregistrerFacture, lireAdresseAchats, typeFichier, TYPES_ACHAT_OK } from '../../lib/achatsDepot';
+import { enregistrerFacture, lireAdresseAchats, typeFichier, contenuPieceJointeResend, TYPES_ACHAT_OK } from '../../lib/achatsDepot';
 
 // Reception d'email entrant (Resend "Inbound") pour le module Chat.
 // Objectif : quand un client repond par email a un message envoye depuis
@@ -97,10 +97,10 @@ async function traiterCandidatureEntrante(offreId: string, event: any) {
         const pieceJointe = (detail.attachments || []).find((a: any) =>
           (a.content_type || '').includes('pdf') || (a.filename || '').toLowerCase().endsWith('.pdf')
         ) || (detail.attachments || [])[0];
-        if (pieceJointe?.content) {
+        const bytes = pieceJointe ? await contenuPieceJointeResend(emailId, pieceJointe, cleReception, 10 * 1024 * 1024) : null;
+        if (bytes && bytes.length) {
           const extension = (pieceJointe.filename || 'cv.pdf').split('.').pop() || 'pdf';
           cvChemin = `${offre.tenant_id}/${offreId}/${Date.now()}-email.${extension}`;
-          const bytes = Buffer.from(pieceJointe.content, 'base64');
           const { error: errUpload } = await sb.storage.from('candidatures-cv').upload(cvChemin, bytes, {
             contentType: pieceJointe.content_type || 'application/pdf',
           });
@@ -159,9 +159,10 @@ async function traiterFacturesEntrantes(cible: { tenantId: string; companyId: st
   for (const pj of pieces) {
     const nom = String(pj.filename || 'facture');
     const type = typeFichier(pj.content_type, nom);
-    if (!TYPES_ACHAT_OK.includes(type) || !pj.content) continue; // logos, signatures...
-    const buffer = Buffer.from(String(pj.content), 'base64');
-    if (!buffer.length || buffer.length > TAILLE_MAX_ACHAT) { bilan.refusees.push(`${nom} (trop lourd)`); continue; }
+    if (!TYPES_ACHAT_OK.includes(type)) continue; // texte, logos d'autres formats...
+    if (Number(pj.size) > TAILLE_MAX_ACHAT) { bilan.refusees.push(`${nom} (trop lourd, 4 Mo maximum)`); continue; }
+    const buffer = await contenuPieceJointeResend(emailId, pj, cleReception, TAILLE_MAX_ACHAT);
+    if (!buffer || !buffer.length) { bilan.refusees.push(`${nom} (pièce jointe illisible)`); continue; }
     if (type.startsWith('image/') && buffer.length < 15000) continue; // petite image : logo ou signature, pas une facture
     const r = await enregistrerFacture(sb as unknown as Sb, cible.tenantId, dossier, { buffer, type, nom, source: 'email', emetteur });
     if (r.ok) { bilan.recues++; if (r.achat.statut === 'validee') bilan.validees++; else bilan.a_verifier++; }
