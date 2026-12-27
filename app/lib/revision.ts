@@ -12,6 +12,7 @@ import { lettrer, alertesLettrage, type LettrageManuel } from './lettrage';
 import { ressembleAUnBien, immoActive, dateAchatImmo } from './immobilisations';
 import type { BilanOuverture } from './ouverture';
 import type { SuiviCharge } from './facturesAttendues';
+import type { PeriodeEtat } from './tva';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Ligne = Record<string, any>;
@@ -40,6 +41,7 @@ export type EntreeControles = {
   immos?: Ligne[]; // immobilisations (etape 3d)
   ouverture?: BilanOuverture | null; // bilan d'ouverture (etape 3e)
   attendues?: SuiviCharge[]; // factures attendues des charges fixes (etape 3e)
+  tva?: { confirme: boolean; regime: string; periodes: PeriodeEtat[]; verrous: Set<string> } | null; // declarations de TVA (etape 4a)
 };
 
 const MAX_ELEMENTS = 50;
@@ -222,6 +224,32 @@ export function controler(x: EntreeControles): Anomalie[] {
   res.push(anomalie('facture_attendue_payee_sans_facture', 'a_verifier', 'Charge payée sans sa facture',
     "Le paiement à ce fournisseur est passé à la banque, mais sa facture manque : sans elle, la TVA n'est pas récupérable et la charge peut être refusée en contrôle.",
     occ('payee_sans_facture').map(({ c, o }) => ({ libelle: `${c.fournisseur} — payé le ${o.paiement?.date} (échéance du ${o.echeance})`, date: o.paiement?.date || o.echeance, montant: o.paiement?.montant ?? c.montant }))));
+
+  // Declarations de TVA (etape 4a)
+  if (x.tva) {
+    const t = x.tva;
+    const fmtM = (v: number) => v.toFixed(2).replace('.', ',');
+    res.push(anomalie('tva_reglages_a_confirmer', 'a_verifier', 'Réglages fiscaux à confirmer',
+      "Xyra a choisi par défaut une déclaration de TVA chaque mois, sur les encaissements. Confirmez le régime de la société (Comptabilité › TVA › Réglages fiscaux) : les échéances et les montants en dépendent.",
+      t.confirme ? [] : [{ libelle: 'Régime de TVA, impôt et date limite à confirmer' }]));
+    const dues = t.periodes.filter(p => p.type !== 'acompte' || p.calcul.aPayer > 0);
+    res.push(anomalie('tva_declaration_en_retard', 'a_verifier', 'Déclaration de TVA en retard',
+      "La date limite est passée et la déclaration n'est pas marquée déposée dans Xyra. Si elle a été faite sur impots.gouv, marquez-la déposée ; sinon, déposez-la vite (majoration de retard).",
+      dues.filter(p => p.statut === 'en_retard').map(p => ({ libelle: `${p.libelle} — limite le ${p.limite}`, date: p.limite, montant: p.calcul.aPayer || null }))));
+    res.push(anomalie('tva_declaration_a_corriger', 'a_verifier', 'Déclaration de TVA à corriger',
+      "Des pièces de la période ont été ajoutées ou modifiées après le dépôt : la TVA déclarée ne correspond plus à la compta. Régularisez sur la déclaration suivante (ligne saisie à la main) ou par une déclaration rectificative.",
+      t.periodes.filter(p => p.ecart && (p.statut === 'deposee' || p.statut === 'validee')).map(p => ({ libelle: `${p.libelle} : déclaré ${fmtM(p.calcul.collectee)} collectée / ${fmtM(p.calcul.deductibleBiensServices + p.calcul.deductibleImmos)} déductible, maintenant ${fmtM(p.recalcul.collectee)} / ${fmtM(p.recalcul.deductibleBiensServices + p.recalcul.deductibleImmos)}`, date: p.fin, montant: p.ecart }))));
+    const moisDe = (p: PeriodeEtat) => { const res: string[] = []; let [a, m] = p.debut.split('-').map(Number); while (`${a}-${String(m).padStart(2, '0')}` <= p.fin.slice(0, 7)) { res.push(`${a}-${String(m).padStart(2, '0')}`); m++; if (m > 12) { m = 1; a++; } } return res; };
+    res.push(anomalie('tva_mois_non_verrouilles', 'a_verifier', 'TVA déclarée sur des mois encore ouverts',
+      "La déclaration est déposée mais ses mois ne sont pas verrouillés : une pièce peut encore changer et rendre la déclaration fausse. Verrouillez les mois déclarés.",
+      t.periodes.filter(p => p.type !== 'acompte' && (p.statut === 'deposee' || p.statut === 'validee')).flatMap(p => moisDe(p).filter(m => !t.verrous.has(m)).length ? [{ libelle: `${p.libelle} : ${moisDe(p).filter(m => !t.verrous.has(m)).join(', ')} pas verrouillé(s)`, date: p.fin }] : [])));
+    res.push(anomalie('tva_ligne_manuelle', 'a_verifier', 'Ligne de TVA saisie à la main',
+      "Une ligne de la déclaration a été saisie à la main (TVA due ou déductible en plus) : elle est passée en compte d'attente. Le cabinet vérifie la pièce et la classe dans le bon compte.",
+      t.periodes.filter(p => (p.statut === 'deposee' || p.statut === 'validee') && (p.calcul.autreDue || p.calcul.autreDeductible)).map(p => ({ libelle: `${p.libelle}${p.declaration?.ajustements?.motif ? ` : ${p.declaration.ajustements.motif}` : ''}`, date: p.fin, montant: r2(p.calcul.autreDue - p.calcul.autreDeductible) }))));
+    res.push(anomalie('tva_declaration_a_valider', 'a_verifier', 'Déclaration de TVA à valider par le cabinet',
+      "La déclaration est déposée : le cabinet compare les montants aux pièces puis la valide.",
+      t.periodes.filter(p => p.statut === 'deposee').map(p => ({ libelle: p.libelle, date: p.fin, montant: p.calcul.aPayer || null }))));
+  }
 
   // Sens des comptes (soldes a ce jour)
   const soldes = new Map<string, { compte: string; aux: string; lib: string; solde: number }>();
@@ -412,7 +440,7 @@ export function cycleDuCompte(compte: string, plan: PlanComptable): CycleId {
 }
 
 // Bloc des anomalies qui ne portent pas sur une ecriture ou un compte precis
-const CYCLE_ANOMALIE: Record<string, CycleId> = { ecart_banque: 'tresorerie', banque_a_pointer: 'tresorerie', encaissement_sans_facture: 'ventes', reglement_partiel_ancien: 'ventes', paiement_fournisseur_sans_facture: 'achats', reglement_hors_wallet: 'tresorerie', reglement_achat_hors_wallet: 'tresorerie', achat_a_immobiliser: 'capitaux', immobilisation_sans_plan: 'capitaux', immobilisation_sans_facture: 'capitaux', ouverture_desequilibree: 'capitaux', ouverture_a_valider: 'capitaux', ouverture_compte_double: 'capitaux', amortissements_anterieurs: 'capitaux', facture_attendue_manquante: 'achats', facture_attendue_payee_sans_facture: 'achats', achat_a_verifier: 'achats', justificatif_absent: 'achats', echeance_absente: 'ventes', creance_ancienne: 'ventes' };
+const CYCLE_ANOMALIE: Record<string, CycleId> = { ecart_banque: 'tresorerie', banque_a_pointer: 'tresorerie', encaissement_sans_facture: 'ventes', reglement_partiel_ancien: 'ventes', paiement_fournisseur_sans_facture: 'achats', reglement_hors_wallet: 'tresorerie', reglement_achat_hors_wallet: 'tresorerie', achat_a_immobiliser: 'capitaux', immobilisation_sans_plan: 'capitaux', immobilisation_sans_facture: 'capitaux', ouverture_desequilibree: 'capitaux', ouverture_a_valider: 'capitaux', ouverture_compte_double: 'capitaux', amortissements_anterieurs: 'capitaux', facture_attendue_manquante: 'achats', facture_attendue_payee_sans_facture: 'achats', tva_reglages_a_confirmer: 'etat', tva_declaration_en_retard: 'etat', tva_declaration_a_corriger: 'etat', tva_mois_non_verrouilles: 'etat', tva_ligne_manuelle: 'etat', tva_declaration_a_valider: 'etat', achat_a_verifier: 'achats', justificatif_absent: 'achats', echeance_absente: 'ventes', creance_ancienne: 'ventes' };
 // Anomalies qui concernent tout le dossier : elles bloquent tous les blocs
 const ANOMALIES_GLOBALES = ['non_enregistre', 'mois_non_verrouille'];
 

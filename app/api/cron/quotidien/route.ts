@@ -4,6 +4,7 @@ import { envoyerPartout } from '../../../lib/rappels';
 import { envoyerRappelMission } from '../../../lib/rappels';
 import { envoyerRelancesEssai } from '../../../lib/relancesEssai';
 import { relancesDuMatin } from '../../../lib/echanges';
+import { rappelsFiscaux } from '../../../lib/tvaServeur';
 import { synchroniserConnexion } from '../../../lib/banqueSynchro';
 
 export const dynamic = 'force-dynamic';
@@ -107,6 +108,13 @@ export async function GET(req: NextRequest) {
     resultats.cabinets = await relancesDuMatin(sb);
   } catch (e) {
     resultats.cabinets = { error: (e as Error).message };
+  }
+
+  // 4 ter - Calendrier fiscal : rappel 7 jours avant chaque echeance (cloche + un email), une fois
+  try {
+    resultats.fiscal = await rappelsFiscaux(sb);
+  } catch (e) {
+    resultats.fiscal = { error: (e as Error).message };
   }
 
   // 5 - Abonnements Flutterwave (paiement unique, jamais reconduit automatiquement) :

@@ -20,6 +20,8 @@ import { achatComptabilise, paiementsWalletParAchat, achatPaye, codeFournisseur,
 import { lettrer } from './lettrage';
 import { ecrituresImmobilisations, immosParAchat, resultatImmobilisations, comptesDuBien, comptesImmoDuPlan, type Immobilisation } from './immobilisations';
 import { debutCompta, ecritureOuverture, avantDebut, type OuvertureCompta } from './ouverture';
+import { ecrituresTva, type DeclarationTva } from './tva';
+export type { DeclarationTva } from './tva';
 export type { OuvertureCompta } from './ouverture';
 
 /** Mois en cours (AAAA-MM) : les dotations aux amortissements sont passees jusqu'a ce mois inclus. */
@@ -131,7 +133,7 @@ export function numerosComptesBanque(comptes: CompteBanqueCompta[], plan: PlanCo
 }
 
 // Mouvement mis « sans document » : compte selon la raison choisie, sinon compte d'attente (le cabinet tranche)
-const RAISONS_COMPTE: [RegExp, CleCompte][] = [[/frais bancaires/i, 'fraisBancaires'], [/virement entre mes comptes/i, 'virementsInternes'], [/^salaire/i, 'personnel']];
+const RAISONS_COMPTE: [RegExp, CleCompte][] = [[/frais bancaires/i, 'fraisBancaires'], [/virement entre mes comptes/i, 'virementsInternes'], [/^salaire/i, 'personnel'], [/^paiement de (la )?tva/i, 'tvaADecaisser']];
 export function compteSansDocument(note: unknown): CleCompte {
   const t = String(note || '').trim();
   return RAISONS_COMPTE.find(([re]) => re.test(t))?.[1] || 'attente';
@@ -253,7 +255,7 @@ function codeClient(nom: string) {
   return 'C' + (base || 'DIVERS');
 }
 
-function ecrituresFEC(wallet: TxCompta[], factures: FactureCompta[], notes: NoteFraisCompta[], plan: PlanComptable = 'PCG', achats: FactureAchatCompta[] = [], banque: BanqueCompta = SANS_BANQUE, immos: Immobilisation[] = [], jusquAu: string = moisEnCours(), ouverture: OuvertureCompta = null): Ecriture[] {
+function ecrituresFEC(wallet: TxCompta[], factures: FactureCompta[], notes: NoteFraisCompta[], plan: PlanComptable = 'PCG', achats: FactureAchatCompta[] = [], banque: BanqueCompta = SANS_BANQUE, immos: Immobilisation[] = [], jusquAu: string = moisEnCours(), ouverture: OuvertureCompta = null, declarations: DeclarationTva[] = []): Ecriture[] {
   const K = comptesDuPlan(plan);
   const cp = (cle: CleCompte) => ({ compte: K[cle][0], libCompte: K[cle][1] });
   const ecritures: Ecriture[] = [];
@@ -436,6 +438,9 @@ function ecrituresFEC(wallet: TxCompta[], factures: FactureCompta[], notes: Note
     ], origine: l as Origine, source: sourceDe('banque', l) });
   }
 
+  // Declarations de TVA deposees (etape 4a) : TVA collectee et deductible soldees vers la TVA a payer ou le credit
+  for (const e of ecrituresTva(declarations, plan)) ecritures.push({ ...e, lignes: e.lignes.map(l => ({ ...l })) });
+
   // Immobilisations (etape 3d) : entree des biens saisis sans facture, dotations du mois, ventes et mises au rebut
   const debut = debutCompta(ouverture);
   for (const e of ecrituresImmobilisations(immos, achatsParId, plan, jusquAu, debut)) ecritures.push({ ...e, lignes: e.lignes.map(l => ({ ...l })) });
@@ -455,9 +460,9 @@ const dateFEC = (d: Date) => `${d.getFullYear()}${String(d.getMonth() + 1).padSt
 export const ENTETE_FEC = ['JournalCode', 'JournalLib', 'EcritureNum', 'EcritureDate', 'CompteNum', 'CompteLib', 'CompAuxNum', 'CompAuxLib', 'PieceRef', 'PieceDate', 'EcritureLib', 'Debit', 'Credit', 'EcritureLet', 'DateLet', 'ValidDate', 'Montantdevise', 'Idevise'];
 
 /** Contenu du FEC d'une annee civile + nom de fichier reglementaire. */
-export function genererFEC(wallet: TxCompta[], factures: FactureCompta[], notes: NoteFraisCompta[], annee: number, siren?: string | null, plan: PlanComptable = 'PCG', nomSociete?: string | null, achats: FactureAchatCompta[] = [], banque: BanqueCompta = SANS_BANQUE, immos: Immobilisation[] = [], jusquAu: string = moisEnCours(), ouverture: OuvertureCompta = null) {
+export function genererFEC(wallet: TxCompta[], factures: FactureCompta[], notes: NoteFraisCompta[], annee: number, siren?: string | null, plan: PlanComptable = 'PCG', nomSociete?: string | null, achats: FactureAchatCompta[] = [], banque: BanqueCompta = SANS_BANQUE, immos: Immobilisation[] = [], jusquAu: string = moisEnCours(), ouverture: OuvertureCompta = null, declarations: DeclarationTva[] = []) {
   const debut = new Date(annee, 0, 1), fin = new Date(annee + 1, 0, 1);
-  const toutes = ecrituresFEC(wallet, factures, notes, plan, achats, banque, immos, jusquAu, ouverture)
+  const toutes = ecrituresFEC(wallet, factures, notes, plan, achats, banque, immos, jusquAu, ouverture, declarations)
     .filter(e => !isNaN(e.date.getTime()))
     .map(e => ({ ...e, lignes: e.lignes.filter(l => arrondi(l.debit) !== 0 || arrondi(l.credit) !== 0) }))
     .filter(e => e.lignes.length >= 2);
@@ -528,9 +533,9 @@ function hacher(s: string) {
  * document d'origine. L'empreinte est calculee sur les montants d'origine : un simple changement
  * de taux de change ne fait pas croire qu'un document a change.
  */
-export function ecrituresAEnregistrer(wallet: TxCompta[], factures: FactureCompta[], notes: NoteFraisCompta[], plan: PlanComptable = 'PCG', achats: FactureAchatCompta[] = [], banque: BanqueCompta = SANS_BANQUE, immos: Immobilisation[] = [], jusquAu: string = moisEnCours(), ouverture: OuvertureCompta = null): EcritureEnregistrable[] {
+export function ecrituresAEnregistrer(wallet: TxCompta[], factures: FactureCompta[], notes: NoteFraisCompta[], plan: PlanComptable = 'PCG', achats: FactureAchatCompta[] = [], banque: BanqueCompta = SANS_BANQUE, immos: Immobilisation[] = [], jusquAu: string = moisEnCours(), ouverture: OuvertureCompta = null, declarations: DeclarationTva[] = []): EcritureEnregistrable[] {
   const res: EcritureEnregistrable[] = [];
-  for (const e of ecrituresFEC(wallet, factures, notes, plan, achats, banque, immos, jusquAu, ouverture)) {
+  for (const e of ecrituresFEC(wallet, factures, notes, plan, achats, banque, immos, jusquAu, ouverture, declarations)) {
     if (!e.source?.id || isNaN(e.date.getTime())) continue;
     const lignes = e.lignes.filter(l => arrondi(l.debit) !== 0 || arrondi(l.credit) !== 0);
     if (lignes.length < 2) continue;

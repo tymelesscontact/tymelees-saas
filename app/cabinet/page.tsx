@@ -2,6 +2,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { montantDevise } from "../lib/pays";
 import { TabOuverture, BandeauSante, sourceCabinet } from "../modules/PageOuverture";
+import { TabTva, sourceTvaCabinet } from "../modules/PageTva";
 
 // Espace cabinet (etape 2a « Xyra, ton propre comptable ») : l'expert-comptable invite par ses clients
 // voit leur comptabilite enregistree en lecture seule, avec les controles du robot.
@@ -413,7 +414,7 @@ function Dossier({ accesId, onRetour, showToast }: any) {
   const bloquants = d.anomalies.filter((a: any) => a.niveau === "bloquant");
   const aVerifier = d.anomalies.filter((a: any) => a.niveau === "a_verifier");
   const nv = d.nouveautes;
-  const onglets = [["controles", `🤖 Contrôles (${d.resume.bloquants + d.resume.aVerifier})`], ["blocs", `🗂 Révision par blocs (${d.resumeCycles?.supervises || 0}/${d.resumeCycles?.total || 0})`], ["mois", "📅 Revue du mois"], ["echanges", `💬 Échanges (${(echanges?.resume ?? d.demandes)?.ouvertes + (echanges?.resume ?? d.demandes)?.repondues || 0})`], ["nouveautes", `🆕 Nouveautés (${nv.nb})`], ["journal", "📋 Journal"], ["balance", "⚖️ Balance mois par mois"], ["grandlivre", "📒 Grand livre"], ["lettrage", "🔗 Lettrage"], ["immobilisations", "🏗️ Immobilisations"], ["ouverture", `🏁 Bilan d’ouverture${d.ouverture ? (d.ouverture.valide ? " ✓" : " (à valider)") : ""}`], ["groupe", "🏢 Groupe"], ["exports", "📤 Exports"]];
+  const onglets = [["controles", `🤖 Contrôles (${d.resume.bloquants + d.resume.aVerifier})`], ["blocs", `🗂 Révision par blocs (${d.resumeCycles?.supervises || 0}/${d.resumeCycles?.total || 0})`], ["mois", "📅 Revue du mois"], ["echanges", `💬 Échanges (${(echanges?.resume ?? d.demandes)?.ouvertes + (echanges?.resume ?? d.demandes)?.repondues || 0})`], ["nouveautes", `🆕 Nouveautés (${nv.nb})`], ["journal", "📋 Journal"], ["balance", "⚖️ Balance mois par mois"], ["grandlivre", "📒 Grand livre"], ["lettrage", "🔗 Lettrage"], ["immobilisations", "🏗️ Immobilisations"], ["ouverture", `🏁 Bilan d’ouverture${d.ouverture ? (d.ouverture.valide ? " ✓" : " (à valider)") : ""}`], ["tva", `💶 TVA${d.calendrier?.enRetard ? ` (${d.calendrier.enRetard} en retard)` : ""}`], ["calendrier", "📅 Calendrier fiscal"], ["groupe", "🏢 Groupe"], ["exports", "📤 Exports"]];
   const expert = d.acces.role === "expert";
   const bilan = d.bilan;
   const VISA: Record<string, [string, string]> = { non_vise: ["Bilan non visé", C.muted], vise: ["🔏 Bilan visé", C.gold], modifie_apres_visa: ["⚠️ Modifié après le visa", C.red] };
@@ -780,6 +781,8 @@ function Dossier({ accesId, onRetour, showToast }: any) {
       </>}
     </Card>}
     {onglet === "ouverture" && <TabOuverture key={accesId} cle={accesId} showToast={showToast} source={sourceCabinet(accesId)} onChange={charger} />}
+    {onglet === "tva" && <TabTva key={`tva-${accesId}`} cle={accesId} showToast={showToast} source={sourceTvaCabinet(accesId)} vue="tva" onOnglet={setOnglet} onChange={charger} />}
+    {onglet === "calendrier" && <TabTva key={`cal-${accesId}`} cle={accesId} showToast={showToast} source={sourceTvaCabinet(accesId)} vue="calendrier" onOnglet={setOnglet} onChange={charger} />}
 
     {onglet === "lettrage" && <Card>
       {!lettrage ? <div style={{ fontSize: 12, color: C.muted }}>Le robot relie les factures et leurs paiements…</div> : <>

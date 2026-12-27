@@ -8,6 +8,7 @@ import { TabAchats } from "./PageAchats";
 import { TabBanque } from "./PageBanque";
 import { TabImmobilisations } from "./PageImmobilisations";
 import { TabOuverture, BandeauSante, sourceEntreprise } from "./PageOuverture";
+import { TabTva, sourceTvaEntreprise } from "./PageTva";
 import { TabCharges, TabFournisseurs } from "./PageInvestissement";
 import { reglesPays, aIdentiteLegale, sommeFactures } from "../lib/pays";
 
@@ -22,6 +23,7 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
   const[immos,setImmos]=useState<any[]>([]); // eslint-disable-line @typescript-eslint/no-explicit-any
   const[ouverture,setOuverture]=useState<any>(null); // eslint-disable-line @typescript-eslint/no-explicit-any
   const[sante,setSante]=useState<any>(null); // eslint-disable-line @typescript-eslint/no-explicit-any
+  const[declarationsTva,setDeclarationsTva]=useState<any[]>([]); // eslint-disable-line @typescript-eslint/no-explicit-any
   const[siren,setSiren]=useState("");
   const[anneeFEC,setAnneeFEC]=useState(new Date().getFullYear());
   const[loadingCompta,setLoadingCompta]=useState(true);
@@ -63,6 +65,9 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
       // Bilan d'ouverture (etape 3e) : rien avant la date de debut, soldes repris en a-nouveaux
       const oRes=await fetch(`/api/ouverture${pour?`?company_id=${pour}`:""}`).then(r=>r.json()).catch(()=>({}));
       if(actuelle())setOuverture(oRes.ouverture||null);
+      // Declarations de TVA deposees (etape 4a) : leur ecriture entre dans le FEC
+      const dRes=await fetch(`/api/tva?declarations=1${pour?`&company_id=${pour}`:""}`).then(r=>r.json()).catch(()=>({}));
+      if(actuelle())setDeclarationsTva(Array.isArray(dRes.declarations)?dRes.declarations:[]);
     }catch(e){console.error("Compta:",e);}
     if(actuelle())setLoadingCompta(false);
   };
@@ -100,7 +105,7 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
     setVerrouEnCours(false);
   };
 
-  const tabs=[{id:"journal",label:"📋 Journal"},{id:"bilan",label:"📊 Bilan"},{id:"tva",label:"💶 TVA"},{id:"achats",label:"🧾 Achats"},{id:"banque",label:"🏦 Banque"},{id:"immobilisations",label:"🏗️ Immobilisations"},{id:"ouverture",label:"🏁 Bilan d’ouverture"},{id:"charges",label:"💸 Charges"},{id:"fournisseurs",label:"🏭 Fournisseurs"},{id:"ia",label:"🤖 IA Fiscale"},{id:"export",label:"📤 Export"},{id:"cabinet",label:"🧑‍💼 Mon cabinet"}];
+  const tabs=[{id:"journal",label:"📋 Journal"},{id:"bilan",label:"📊 Bilan"},{id:"tva",label:"💶 TVA"},{id:"calendrier",label:"📅 Calendrier fiscal"},{id:"achats",label:"🧾 Achats"},{id:"banque",label:"🏦 Banque"},{id:"immobilisations",label:"🏗️ Immobilisations"},{id:"ouverture",label:"🏁 Bilan d’ouverture"},{id:"charges",label:"💸 Charges"},{id:"fournisseurs",label:"🏭 Fournisseurs"},{id:"ia",label:"🤖 IA Fiscale"},{id:"export",label:"📤 Export"},{id:"cabinet",label:"🧑‍💼 Mon cabinet"}];
   if(!hasAccess(plan,"compta",modulesActifs))return <div style={{padding:20}}><UpgradeWall page="compta" plan={plan}/></div>;
 
   // Journal hors taxes, chaque mouvement une seule fois : factures payées (HT), encaissements sans
@@ -139,7 +144,7 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
   const planCompta=reglesCompta.planComptable==="LIBRE"?"PCG":reglesCompta.planComptable;
   const sirenExport=activeCompany&&aIdentiteLegale(activeCompany)?String(activeCompany.immatriculation||activeCompany.siret||""):siren;
   const exportFEC=()=>{
-    const fec=genererFEC(cd.wallet,cd.factures,cd.notes,Number(anneeFEC),sirenExport,planCompta,activeCompany?.nom,achatsCompta,banqueEcran,immos,undefined,ouverture);
+    const fec=genererFEC(cd.wallet,cd.factures,cd.notes,Number(anneeFEC),sirenExport,planCompta,activeCompany?.nom,achatsCompta,banqueEcran,immos,undefined,ouverture,declarationsTva);
     if(fec.nbEcritures===0)return showToast(`⚠️ Aucune écriture en ${anneeFEC}`);
     if(fec.desequilibres>0)return showToast(`❌ ${fec.desequilibres} écriture(s) déséquilibrée(s) : export bloqué, contactez le support`);
     const blob=new Blob([fec.contenu],{type:"text/plain;charset=utf-8"});
@@ -172,7 +177,7 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
 
   return <div style={{padding:20}}>
     <div style={{fontSize:18,fontWeight:700,color:C.text,fontFamily:"Georgia,serif",marginBottom:4}}>◉ Comptabilité</div>
-    <div style={{fontSize:11,color:C.muted,marginBottom:16}}>Journal · Bilan · TVA · Achats · Banque · Immobilisations · Bilan d’ouverture · Charges · Fournisseurs · IA Fiscale — données réelles</div>
+    <div style={{fontSize:11,color:C.muted,marginBottom:16}}>Journal · Bilan · TVA · Calendrier fiscal · Achats · Banque · Immobilisations · Bilan d’ouverture · Charges · Fournisseurs · IA Fiscale — données réelles</div>
     <BandeauSante sante={sante} onOnglet={setOnglet}/>
     <div style={{marginBottom:16}}><Tabs tabs={tabs} active={onglet} onChange={setOnglet}/></div>
     {loadingCompta&&<div style={{fontSize:11,color:C.muted,marginBottom:12}}>Chargement des données réelles...</div>}
@@ -217,14 +222,17 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
       </Card>
       <div style={{gridColumn:"span 2"}}><BtnGhost onClick={apercuBilanPDF}>👁 Aperçu / Imprimer le bilan</BtnGhost></div>
     </div>}
-    {onglet==="tva"&&<Card><STitle>💶 TVA collectée / déductible</STitle>
+    {onglet==="tva"&&<><Card><STitle>💶 TVA collectée / déductible</STitle>
       <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:10}}>
         <KPI label="TVA collectée" val={fmt(tvaCollectee,deviseCompta)} color={C.red}/>
         <KPI label="TVA déductible" val={fmt(tvaDeductible,deviseCompta)} color={C.green}/>
         <KPI label="TVA à reverser" val={fmt(tvaAReverser,deviseCompta)} color={C.orange}/>
       </div>
       <div style={{marginTop:12,fontSize:11,color:C.muted}}>TVA collectée sur tes factures payées (TVA sur les encaissements, règle des prestations de services ; avoirs déduits). TVA déductible : notes de frais validées et factures fournisseurs comptabilisées (biens : dès la facture ; services : une fois payés).</div>
-    </Card>}
+    </Card>
+      <div style={{marginTop:12}}><TabTva key={activeCompany?.id||"global"} cle={activeCompany?.id||"global"} showToast={showToast} source={sourceTvaEntreprise(activeCompany?.id)} vue="tva" onOnglet={setOnglet} onChange={()=>{loadCompta();enregistrerCompta();}}/></div>
+    </>}
+    {onglet==="calendrier"&&<TabTva key={`cal-${activeCompany?.id||"global"}`} cle={activeCompany?.id||"global"} showToast={showToast} source={sourceTvaEntreprise(activeCompany?.id)} vue="calendrier" onOnglet={setOnglet} onChange={()=>{loadCompta();enregistrerCompta();}}/>}
     {onglet==="achats"&&<TabAchats key={activeCompany?.id||"global"} showToast={showToast} activeCompany={activeCompany} onChange={()=>{loadCompta();enregistrerCompta();}}/>}
     {onglet==="banque"&&<TabBanque key={activeCompany?.id||"global"} showToast={showToast} activeCompany={activeCompany} onChange={()=>{loadCompta();enregistrerCompta();}}/>}
     {onglet==="immobilisations"&&<TabImmobilisations key={activeCompany?.id||"global"} showToast={showToast} activeCompany={activeCompany} onChange={()=>{loadCompta();enregistrerCompta();}}/>}
