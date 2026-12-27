@@ -141,7 +141,7 @@ export async function lireCloture(sb: Sb, tenantId: string, dossier: Dossier, an
     const an = Number(ctx.jour.slice(0, 4));
     const debutAn = ctx.debut ? Number(ctx.debut.slice(0, 4)) : 0;
     const liste = [...new Set([...anneesAvecEcritures(ctx), an - 1, an])].filter(a => a <= an && a >= Math.max(2000, debutAn) && a >= an - 6).sort();
-    const parDefaut = liste.find(a => anneeTerminee(a, ctx.jour) && !cloture(ctx, a)?.cloturee_le && anneesAvecEcritures(ctx).includes(a)) ?? (liste.includes(an - 1) ? an - 1 : an);
+    const parDefaut = liste.find(a => anneeTerminee(a, ctx.jour) && !cloture(ctx, a)?.cloturee_le && anneesAvecEcritures(ctx).includes(a)) ?? (liste.includes(an - 1) && !cloture(ctx, an - 1)?.cloturee_le ? an - 1 : an);
     const demandee = Number(anneeDemandee);
     const annee = liste.includes(demandee) ? demandee : parDefaut;
     // Calcul a jour (et ecriture d'impot a jour) avant d'afficher
