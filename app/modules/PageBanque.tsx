@@ -23,7 +23,7 @@ export function TabBanque({ showToast, activeCompany, onChange }: { showToast: (
   const [compteFiltre, setCompteFiltre] = useState("");
   const [edition, setEdition] = useState<L | null>(null);
   const [pays, setPays] = useState("FR");
-  const [banques, setBanques] = useState<L[]>([]);
+  const [banques, setBanques] = useState<L[] | null>(null);
   const [recherche, setRecherche] = useState("");
   const [compteReleve, setCompteReleve] = useState("");
   const [choix, setChoix] = useState<{ ligne: string; candidats: L[] } | null>(null);
@@ -50,7 +50,8 @@ export function TabBanque({ showToast, activeCompany, onChange }: { showToast: (
   useEffect(() => {
     if (!d.configure || !d.gestion) return;
     let actif = true;
-    fetch(`/api/banque?action=banques&pays=${pays}${qs}`).then(r => r.json()).then(x => { if (actif) setBanques(x.banques || []); }).catch(() => {});
+    Promise.resolve().then(() => { if (actif) setBanques(null); });
+    fetch(`/api/banque?action=banques&pays=${pays}${qs}`).then(r => r.json()).then(x => { if (actif) setBanques(x.banques || []); }).catch(() => { if (actif) setBanques([]); });
     return () => { actif = false; };
   }, [pays, d.configure, d.gestion]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -116,7 +117,7 @@ export function TabBanque({ showToast, activeCompany, onChange }: { showToast: (
   const devise = d.devise || "EUR";
   const soldeBanque = comptes.filter(c => c.actif !== false && c.solde_banque != null).reduce((a, c) => a + Number(c.solde_banque), 0);
   const connectes = comptes.filter(c => c.connexion_id && c.compte_externe_uid);
-  const banquesVues = banques.filter(b => !recherche || b.nom.toLowerCase().includes(recherche.toLowerCase())).slice(0, 12);
+  const banquesVues = (banques || []).filter(b => !recherche || b.nom.toLowerCase().includes(recherche.toLowerCase())).slice(0, 12);
 
   return <div style={{ display: "grid", gap: 12 }}>
     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(160px,1fr))", gap: 10 }}>
@@ -185,7 +186,7 @@ export function TabBanque({ showToast, activeCompany, onChange }: { showToast: (
             {/* eslint-disable-next-line @next/next/no-img-element */}
             {b.logo && <img src={b.logo} alt="" style={{ width: 22, height: 22, objectFit: "contain", borderRadius: 4, background: "#fff" }} />}<span>{b.nom}</span>
           </button>)}
-          {!banquesVues.length && <div style={{ fontSize: 11, color: C.muted }}>Aucune banque trouvée.</div>}
+          {!banquesVues.length && <div style={{ fontSize: 11, color: C.muted }}>{banques === null ? "Chargement de la liste des banques…" : "Aucune banque trouvée."}</div>}
         </div>
       </>}
     </Card>}
