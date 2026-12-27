@@ -6,6 +6,7 @@ import { journalCompta, tvaCollecteeEncaissee, tvaDeductibleNotes, tvaDeductible
 import { achatComptabilise, paiementsWalletParAchat, achatPaye } from "../lib/achats";
 import { TabAchats } from "./PageAchats";
 import { TabBanque } from "./PageBanque";
+import { TabImmobilisations } from "./PageImmobilisations";
 import { TabCharges, TabFournisseurs } from "./PageInvestissement";
 import { reglesPays, aIdentiteLegale, sommeFactures } from "../lib/pays";
 
@@ -17,6 +18,7 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
   const[notesFrais,setNotesFrais]=useState([]);
   const[achats,setAchats]=useState<any[]>([]); // eslint-disable-line @typescript-eslint/no-explicit-any
   const[banqueCompta,setBanqueCompta]=useState<BanqueCompta>({comptes:[],lignes:[]});
+  const[immos,setImmos]=useState<any[]>([]); // eslint-disable-line @typescript-eslint/no-explicit-any
   const[siren,setSiren]=useState("");
   const[anneeFEC,setAnneeFEC]=useState(new Date().getFullYear());
   const[loadingCompta,setLoadingCompta]=useState(true);
@@ -52,6 +54,9 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
       // Comptes et mouvements de banque (etape 3b) : chaque banque a son compte (512100, 512200...)
       const bRes=await fetch(`/api/banque?action=compta${pour?`&company_id=${pour}`:""}`).then(r=>r.json()).catch(()=>({}));
       if(actuelle())setBanqueCompta({comptes:bRes.comptes||[],lignes:bRes.lignes||[]});
+      // Immobilisations (etape 3d) : dotations du mois et biens sortis dans le resultat
+      const iRes=await fetch(`/api/immobilisations${pour?`?company_id=${pour}`:""}`).then(r=>r.json()).catch(()=>({}));
+      if(actuelle())setImmos(iRes.immobilisations||[]);
     }catch(e){console.error("Compta:",e);}
     if(actuelle())setLoadingCompta(false);
   };
@@ -86,7 +91,7 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
     setVerrouEnCours(false);
   };
 
-  const tabs=[{id:"journal",label:"📋 Journal"},{id:"bilan",label:"📊 Bilan"},{id:"tva",label:"💶 TVA"},{id:"achats",label:"🧾 Achats"},{id:"banque",label:"🏦 Banque"},{id:"charges",label:"💸 Charges"},{id:"fournisseurs",label:"🏭 Fournisseurs"},{id:"ia",label:"🤖 IA Fiscale"},{id:"export",label:"📤 Export"},{id:"cabinet",label:"🧑‍💼 Mon cabinet"}];
+  const tabs=[{id:"journal",label:"📋 Journal"},{id:"bilan",label:"📊 Bilan"},{id:"tva",label:"💶 TVA"},{id:"achats",label:"🧾 Achats"},{id:"banque",label:"🏦 Banque"},{id:"immobilisations",label:"🏗️ Immobilisations"},{id:"charges",label:"💸 Charges"},{id:"fournisseurs",label:"🏭 Fournisseurs"},{id:"ia",label:"🤖 IA Fiscale"},{id:"export",label:"📤 Export"},{id:"cabinet",label:"🧑‍💼 Mon cabinet"}];
   if(!hasAccess(plan,"compta",modulesActifs))return <div style={{padding:20}}><UpgradeWall page="compta" plan={plan}/></div>;
 
   // Journal hors taxes, chaque mouvement une seule fois : factures payées (HT), encaissements sans
@@ -97,7 +102,10 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
   const cd=donneesEnDevise(wallet,factures,notesFrais,{vers:deviseCompta,conv});
   const achatsCompta=achatsEnDevise(achats,{vers:deviseCompta,conv});
   const banqueEcran=banqueEnDevise(banqueCompta,{vers:deviseCompta,conv});
-  const journal=journalCompta(cd.wallet,cd.factures,cd.notes,achatsCompta,banqueEcran);
+  const planJournal=reglesPays(activeCompany?.pays).planComptable;
+  const journal=journalCompta(cd.wallet,cd.factures,cd.notes,achatsCompta,banqueEcran,immos,planJournal==="LIBRE"?"PCG":planJournal);
+  // Biens durables a l'actif : valeur restante (achat - amortissements) des biens en service
+  const immosNettes=immos.filter(i=>i.statut==="en_service"&&i.en_compta).reduce((a,i)=>a+Number(i.situation?.vnc||0),0);
 
   const recettes=journal.filter(j=>j.type==="recette").reduce((a,j)=>a+j.montant,0);
   const depenses=journal.filter(j=>j.type==="depense").reduce((a,j)=>a+j.montant,0);
@@ -122,7 +130,7 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
   const planCompta=reglesCompta.planComptable==="LIBRE"?"PCG":reglesCompta.planComptable;
   const sirenExport=activeCompany&&aIdentiteLegale(activeCompany)?String(activeCompany.immatriculation||activeCompany.siret||""):siren;
   const exportFEC=()=>{
-    const fec=genererFEC(cd.wallet,cd.factures,cd.notes,Number(anneeFEC),sirenExport,planCompta,activeCompany?.nom,achatsCompta,banqueEcran);
+    const fec=genererFEC(cd.wallet,cd.factures,cd.notes,Number(anneeFEC),sirenExport,planCompta,activeCompany?.nom,achatsCompta,banqueEcran,immos);
     if(fec.nbEcritures===0)return showToast(`⚠️ Aucune écriture en ${anneeFEC}`);
     if(fec.desequilibres>0)return showToast(`❌ ${fec.desequilibres} écriture(s) déséquilibrée(s) : export bloqué, contactez le support`);
     const blob=new Blob([fec.contenu],{type:"text/plain;charset=utf-8"});
@@ -145,7 +153,7 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
     win.document.write(`<!DOCTYPE html><html><head><title>Bilan</title><style>body{font-family:sans-serif;padding:40px;max-width:700px;margin:0 auto;}h1{color:#C9A84C;font-family:Georgia,serif;}table{width:100%;border-collapse:collapse;margin-top:16px;}td{padding:8px 0;border-bottom:1px solid #eee;}.btn{background:#C9A84C;color:#000;border:none;padding:10px 24px;border-radius:6px;font-weight:700;cursor:pointer;margin-top:30px;}@media print{.btn{display:none;}}</style></head><body>
       <h1>XYRA — Bilan</h1>
       <h3>ACTIF</h3>
-      <table><tr><td>Trésorerie</td><td style="text-align:right;">${fmt(soldeReel,deviseCompta)}</td></tr><tr><td>Créances clients</td><td style="text-align:right;">${fmt(creancesClients,deviseCompta)}</td></tr><tr><td><b>TOTAL ACTIF</b></td><td style="text-align:right;"><b>${fmt((soldeReel+creancesClients),deviseCompta)}</b></td></tr></table>
+      <table>${immosNettes?`<tr><td>Immobilisations (valeur restante)</td><td style="text-align:right;">${fmt(immosNettes,deviseCompta)}</td></tr>`:""}<tr><td>Trésorerie</td><td style="text-align:right;">${fmt(soldeReel,deviseCompta)}</td></tr><tr><td>Créances clients</td><td style="text-align:right;">${fmt(creancesClients,deviseCompta)}</td></tr><tr><td><b>TOTAL ACTIF</b></td><td style="text-align:right;"><b>${fmt((immosNettes+soldeReel+creancesClients),deviseCompta)}</b></td></tr></table>
       <h3>PASSIF</h3>
       <table><tr><td>Résultat net</td><td style="text-align:right;">${fmt(resultatNet,deviseCompta)}</td></tr><tr><td>Dettes fournisseurs</td><td style="text-align:right;">${fmt(dettesFournisseurs,deviseCompta)}</td></tr><tr><td>Commissions partenaires à virer</td><td style="text-align:right;">${fmt(commissionsDues,deviseCompta)}</td></tr><tr><td><b>TOTAL PASSIF</b></td><td style="text-align:right;"><b>${fmt((resultatNet+dettesFournisseurs+commissionsDues),deviseCompta)}</b></td></tr></table>
       <button class="btn" onclick="window.print()">🖨 Imprimer / Enregistrer en PDF</button>
@@ -155,7 +163,7 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
 
   return <div style={{padding:20}}>
     <div style={{fontSize:18,fontWeight:700,color:C.text,fontFamily:"Georgia,serif",marginBottom:4}}>◉ Comptabilité</div>
-    <div style={{fontSize:11,color:C.muted,marginBottom:16}}>Journal · Bilan · TVA · Achats · Banque · Charges · Fournisseurs · IA Fiscale — données réelles</div>
+    <div style={{fontSize:11,color:C.muted,marginBottom:16}}>Journal · Bilan · TVA · Achats · Banque · Immobilisations · Charges · Fournisseurs · IA Fiscale — données réelles</div>
     <div style={{marginBottom:16}}><Tabs tabs={tabs} active={onglet} onChange={setOnglet}/></div>
     {loadingCompta&&<div style={{fontSize:11,color:C.muted,marginBottom:12}}>Chargement des données réelles...</div>}
     {onglet==="journal"&&<Card>
@@ -190,8 +198,8 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
     </Card>}
     {onglet==="bilan"&&<div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
       <Card><STitle>📈 ACTIF</STitle>
-        {[["Trésorerie",soldeReel,C.green],["Créances clients",creancesClients,C.blue]].map(([n,v,c],i)=><div key={i} style={{display:"flex",justifyContent:"space-between",padding:"7px 0",borderBottom:`1px solid ${C.border}22`,fontSize:12}}><span>{n}</span><span style={{color:c,fontWeight:700}}>{fmt(v,deviseCompta)}</span></div>)}
-        <div style={{marginTop:8,display:"flex",justifyContent:"space-between",fontWeight:700}}><span style={{color:C.gold}}>TOTAL ACTIF</span><span style={{color:C.gold}}>{fmt(soldeReel+creancesClients,deviseCompta)}</span></div>
+        {[...(immosNettes?[["Immobilisations (valeur restante)",immosNettes,C.teal]]:[]),["Trésorerie",soldeReel,C.green],["Créances clients",creancesClients,C.blue]].map(([n,v,c],i)=><div key={i} style={{display:"flex",justifyContent:"space-between",padding:"7px 0",borderBottom:`1px solid ${C.border}22`,fontSize:12}}><span>{n}</span><span style={{color:c,fontWeight:700}}>{fmt(v,deviseCompta)}</span></div>)}
+        <div style={{marginTop:8,display:"flex",justifyContent:"space-between",fontWeight:700}}><span style={{color:C.gold}}>TOTAL ACTIF</span><span style={{color:C.gold}}>{fmt(immosNettes+soldeReel+creancesClients,deviseCompta)}</span></div>
       </Card>
       <Card><STitle>📉 PASSIF</STitle>
         {[["Résultat net",resultatNet,C.green],["Dettes fournisseurs",dettesFournisseurs,C.red],["Commissions partenaires à virer",commissionsDues,C.orange]].map(([n,v,c],i)=><div key={i} style={{display:"flex",justifyContent:"space-between",padding:"7px 0",borderBottom:`1px solid ${C.border}22`,fontSize:12}}><span>{n}</span><span style={{color:c,fontWeight:700}}>{fmt(v,deviseCompta)}</span></div>)}
@@ -209,6 +217,7 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
     </Card>}
     {onglet==="achats"&&<TabAchats key={activeCompany?.id||"global"} showToast={showToast} activeCompany={activeCompany} onChange={()=>{loadCompta();enregistrerCompta();}}/>}
     {onglet==="banque"&&<TabBanque key={activeCompany?.id||"global"} showToast={showToast} activeCompany={activeCompany} onChange={()=>{loadCompta();enregistrerCompta();}}/>}
+    {onglet==="immobilisations"&&<TabImmobilisations key={activeCompany?.id||"global"} showToast={showToast} activeCompany={activeCompany} onChange={()=>{loadCompta();enregistrerCompta();}}/>}
     {onglet==="charges"&&<TabCharges showToast={showToast} activeCompany={activeCompany}/>}
     {onglet==="fournisseurs"&&<TabFournisseurs showToast={showToast} activeCompany={activeCompany}/>}
     {onglet==="cabinet"&&<TabCabinet showToast={showToast} activeCompany={activeCompany}/>}

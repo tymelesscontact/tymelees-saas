@@ -53,6 +53,20 @@ export async function achatsDuDossier(sb: Sb, tenantId: string, companyId: strin
 }
 
 /**
+ * Immobilisations du dossier (etape 3d). Tant que le script SQL n'a pas cree la table,
+ * la comptabilite continue sans elles, comme avant.
+ */
+export async function immosDuDossier(sb: Sb, tenantId: string, companyId: string | null): Promise<Ligne[]> {
+  try {
+    return await tout(() => duDossier(sb.from('immobilisations').select('*').eq('tenant_id', tenantId), companyId).order('date_mise_en_service').order('id'));
+  } catch (e) {
+    const err = e as { code?: string; message?: string };
+    if (err?.code === '42P01' || err?.code === 'PGRST205' || /immobilisations/.test(String(err?.message || ''))) return [];
+    throw e;
+  }
+}
+
+/**
  * Comptes bancaires et mouvements de banque du dossier (etape 3b). Tant que le script SQL n'a pas
  * cree les tables, la comptabilite continue sans eux, comme avant.
  */
@@ -99,17 +113,18 @@ function lignesPourBase(ecritureId: string, tenantId: string, lignes: EcritureEn
 export async function synchroniser(sb: Sb, tenantId: string, dossier: Dossier) {
   const { companyId, devise, plan } = dossier;
   // Documents du dossier (une societe ou, sans societe, la societe principale)
-  const [wallet, factures, notes, achats, banque] = await Promise.all([
+  const [wallet, factures, notes, achats, banque, immos] = await Promise.all([
     tout(() => duDossier(sb.from('wallet_transactions').select('*').eq('tenant_id', tenantId), companyId).order('created_at')),
     tout(() => duDossier(sb.from('factures').select('*').eq('tenant_id', tenantId), companyId).order('created_at')),
     tout(() => duDossier(sb.from('notes_frais').select('*').eq('tenant_id', tenantId), companyId).order('created_at')),
     achatsDuDossier(sb, tenantId, companyId),
     banqueDuDossier(sb, tenantId, companyId),
+    immosDuDossier(sb, tenantId, companyId),
   ]);
   const { taux } = await tauxDuJour();
   const cible = { vers: devise, conv: (m: number, de: string, vers: string) => convertir(m, de, vers, taux) };
   const cd = donneesEnDevise(wallet, factures, notes, cible);
-  const calculees = new Map(ecrituresAEnregistrer(cd.wallet, cd.factures, cd.notes, plan, achatsEnDevise(achats, cible), banqueEnDevise(banque, cible)).map(e => [e.cle, e]));
+  const calculees = new Map(ecrituresAEnregistrer(cd.wallet, cd.factures, cd.notes, plan, achatsEnDevise(achats, cible), banqueEnDevise(banque, cible), immos).map(e => [e.cle, e]));
 
   const verrous = await periodesVerrouillees(sb, tenantId, companyId);
   // Un mois est fige s'il est verrouille ou anterieur au dernier mois verrouille de la meme annee

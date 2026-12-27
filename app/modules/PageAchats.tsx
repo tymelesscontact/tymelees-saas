@@ -3,6 +3,8 @@
 // verifiees par l'entreprise une fois par fournisseur, puis payees par le Wallet ou hors Wallet.
 import { useState, useEffect, useRef, type CSSProperties } from "react";
 import { C, fmt, Card, STitle, Pill, Inp, Sel, KPI, Tabs, TH, Td } from "../lib/ui";
+import { FormulaireBien, actionImmo } from "./PageImmobilisations";
+import { ressembleAUnBien } from "../lib/immobilisations";
 
 type Achat = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 type Categorie = { id: string; libelle: string; nature: string; compte?: [string, string] };
@@ -43,6 +45,10 @@ export function TabAchats({ showToast, activeCompany, onChange }: { showToast: (
   const [survol, setSurvol] = useState(false);
   const [datePaiement, setDatePaiement] = useState(aujourdhui());
   const [adresse, setAdresse] = useState("");
+  // Immobilisations (etape 3d) : biens relies aux factures, types de biens, formulaire « Immobiliser »
+  const [biens, setBiens] = useState<Record<string, Achat>>({});
+  const [catsImmo, setCatsImmo] = useState<any[]>([]); // eslint-disable-line @typescript-eslint/no-explicit-any
+  const [formImmo, setFormImmo] = useState<Achat | null>(null);
   const fichierRef = useRef<HTMLInputElement>(null);
   // Une reponse arrivee apres un changement de societe est ignoree
   const societe = useRef("");
@@ -59,6 +65,7 @@ export function TabAchats({ showToast, activeCompany, onChange }: { showToast: (
       setCategories(d.categories || []);
       setDeviseDossier(d.devise || "EUR");
       setBaseAJour(d.base_a_jour !== false);
+      fetch(`/api/immobilisations${pour ? `?company_id=${pour}` : ""}`).then(x => x.json()).then(x => { if (societe.current !== pour) return; setBiens(Object.fromEntries((x.immobilisations || []).filter((i: Achat) => i.achat_id).map((i: Achat) => [i.achat_id, i]))); setCatsImmo(x.categories || []); }).catch(() => {});
       fetch(`/api/achats?action=adresse${pour ? `&company_id=${pour}` : ""}`).then(x => x.json()).then(x => { if (societe.current === pour) setAdresse(x.adresse || ""); }).catch(() => {});
     } catch { if (societe.current === pour) showToast("❌ Achats indisponibles"); }
     if (societe.current === pour) setChargement(false);
@@ -174,6 +181,40 @@ export function TabAchats({ showToast, activeCompany, onChange }: { showToast: (
       <Inp type={type} value={form[cle] ?? ""} onChange={(e: any) => setForm(f => ({ ...f, [cle]: e.target.value }))} {...props} /></div> // eslint-disable-line @typescript-eslint/no-explicit-any
   );
 
+  const agirImmo = async (corps: Record<string, unknown>, message: string) => {
+    if (occupe) return;
+    setOccupe(true);
+    const { ok, data } = await actionImmo({ ...corps, company_id: activeCompany?.id || null });
+    setOccupe(false);
+    if (!ok) { showToast(`❌ ${data.error || "Action impossible"}`); return; }
+    showToast(message);
+    setFormImmo(null);
+    await charger();
+    onChange?.();
+  };
+  // Bien durable : immobiliser la facture (amortie chaque mois), ou dire que c'est bien une charge
+  // Appele comme une fonction (pas un composant) : les champs gardent le focus pendant la saisie
+  const blocImmo = (a: Achat) => {
+    const b = biens[a.id];
+    const cadre: CSSProperties = { marginTop: 12, paddingTop: 10, borderTop: `1px solid ${C.border}`, fontSize: 12, color: C.text };
+    if (b?.statut === "ecartee") return <div style={cadre}>Marquée comme une charge (pas un bien durable). <button disabled={occupe} onClick={() => agirImmo({ action: "supprimer", id: b.id }, "↩ Choix annulé")} style={{ ...btn("transparent", C.muted), padding: "3px 8px", marginLeft: 6 }}>Annuler ce choix</button></div>;
+    if (b) return <div style={cadre} data-testid="achat-immobilise">🏗️ <b>Immobilisée</b> : {b.libelle}, amortie sur {Number(b.duree_mois) % 12 === 0 ? `${Number(b.duree_mois) / 12} an(s)` : `${b.duree_mois} mois`} ({b.mode === "degressif" ? "dégressif" : "linéaire"}) · valeur restante {fmt(Number(b.situation?.vnc || 0), deviseDossier)}. Détail dans l’onglet Immobilisations.</div>;
+    const suggere = ressembleAUnBien({ ...a, devise: a.devise || deviseDossier });
+    if (formImmo?.achat_id !== a.id) return <div style={cadre}>
+      {suggere && <div style={{ color: C.blue, marginBottom: 6 }}>ℹ️ Ce gros achat ressemble à un bien durable : il devrait être immobilisé et amorti sur plusieurs années, pas compté en dépense d’un coup.</div>}
+      <button disabled={occupe} data-testid="immobiliser" onClick={() => setFormImmo({ achat_id: a.id, libelle: `${a.fournisseur_nom || "Bien"}${a.numero ? " — " + a.numero : ""}`, date_mise_en_service: a.date_facture || aujourdhui(), mode: "lineaire" })} style={btn(suggere ? C.gold : "transparent", suggere ? "#000" : C.text)}>🏗️ Immobiliser ce bien</button>
+      {suggere && <button disabled={occupe} onClick={() => agirImmo({ action: "ecarter", achat_id: a.id }, "✅ Noté : c’est une charge")} style={{ ...btn("transparent", C.muted), marginLeft: 8 }}>C’est bien une charge</button>}
+    </div>;
+    return <div style={cadre}>
+      <div style={{ fontWeight: 700, marginBottom: 8 }}>Immobiliser : valeur {fmt(Number(a.montant_ht ?? 0), a.devise || deviseDossier)} HT, reprise de la facture</div>
+      <FormulaireBien categories={catsImmo} valeur={formImmo!} onChange={setFormImmo} depuisAchat devise={deviseDossier} />
+      <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+        <button disabled={occupe} data-testid="confirmer-immo" onClick={() => agirImmo({ action: "creer", achat_id: a.id, champs: { ...formImmo, achat_id: undefined } }, "✅ Bien immobilisé — le robot l’amortit chaque mois")} style={btn(C.gold, "#000")}>Immobiliser</button>
+        <button disabled={occupe} onClick={() => setFormImmo(null)} style={btn("transparent", C.muted)}>Annuler</button>
+      </div>
+    </div>;
+  };
+
   if (!baseAJour) return <Card><STitle>🧾 Factures fournisseurs</STitle>
     <div style={{ fontSize: 12, color: C.orange }}>La base de données doit être mise à jour (script SQL « factures fournisseurs ») avant d’utiliser les achats.</div></Card>;
 
@@ -274,6 +315,7 @@ export function TabAchats({ showToast, activeCompany, onChange }: { showToast: (
                     {(a.statut === "validee" || a.statut === "rejetee") && !a.paiement_wallet && <button disabled={occupe} onClick={() => agir(a, "remettre")} style={btn("transparent", C.muted)}>↩ Remettre à vérifier</button>}
                     {a.statut === "rejetee" && <button disabled={occupe} onClick={() => window.confirm("Supprimer cette facture et son fichier ?") && agir(a, "supprimer")} style={btn("transparent", C.red)}>Supprimer</button>}
                   </div>
+                  {(a.statut === "validee" || a.statut === "payee") && a.type_document !== "avoir" && Number(a.montant_ttc) > 0 && blocImmo(a)}
                 </>}
               </td></tr>];
             })}</tbody></table></div>}

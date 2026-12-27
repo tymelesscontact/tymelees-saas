@@ -229,6 +229,12 @@ function Dossier({ accesId, onRetour, showToast }: any) {
   const [voirTout, setVoirTout] = useState(false);
   const [selection, setSelection] = useState<{ tiers: string; cles: string[] }>({ tiers: "", cles: [] });
   const [actionLettrage, setActionLettrage] = useState(false);
+  // Immobilisations (etape 3d)
+  const [immos, setImmos] = useState<any>(null);
+  const [immoOuvert, setImmoOuvert] = useState<string | null>(null);
+  const [formImmo, setFormImmo] = useState<any>({});
+  const [typeBien, setTypeBien] = useState<Record<string, string>>({});
+  const [actionImmo, setActionImmo] = useState(false);
   const base = `/api/cabinet?acces=${encodeURIComponent(accesId)}`;
 
   const charger = useCallback(async () => {
@@ -270,6 +276,25 @@ function Dossier({ accesId, onRetour, showToast }: any) {
     fetch(`${base}&action=lettrage`).then(r => r.json()).then(x => { if (actif) setLettrage(x); }).catch(() => { if (actif) setLettrage({ resume: [], tiers: [] }); });
     return () => { actif = false; };
   }, [onglet, base]);
+  const chargerImmos = useCallback(() => fetch(`${base}&action=immobilisations`).then(r => r.json()).then(x => setImmos(x)).catch(() => setImmos({ immobilisations: [], a_examiner: [], categories: [] })), [base]);
+  useEffect(() => {
+    if (onglet !== "immobilisations") return;
+    let actif = true;
+    fetch(`${base}&action=immobilisations`).then(r => r.json()).then(x => { if (actif) setImmos(x); }).catch(() => { if (actif) setImmos({ immobilisations: [], a_examiner: [], categories: [] }); });
+    return () => { actif = false; };
+  }, [onglet, base]);
+  const agirImmo = async (corps: any, message: string) => {
+    if (actionImmo) return;
+    setActionImmo(true);
+    try {
+      const r = await fetch("/api/cabinet", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "immobilisation", acces_id: accesId, ...corps }) });
+      const x = await r.json().catch(() => ({}));
+      if (!r.ok) { showToast(`⚠️ ${x.error || "Action impossible"}`); return; }
+      showToast(message);
+      setImmoOuvert(null);
+      await chargerImmos();
+    } finally { setActionImmo(false); }
+  };
   const actionSurLettrage = async (t: any, corps: any, message: string) => {
     if (actionLettrage) return;
     setActionLettrage(true);
@@ -387,7 +412,7 @@ function Dossier({ accesId, onRetour, showToast }: any) {
   const bloquants = d.anomalies.filter((a: any) => a.niveau === "bloquant");
   const aVerifier = d.anomalies.filter((a: any) => a.niveau === "a_verifier");
   const nv = d.nouveautes;
-  const onglets = [["controles", `🤖 Contrôles (${d.resume.bloquants + d.resume.aVerifier})`], ["blocs", `🗂 Révision par blocs (${d.resumeCycles?.supervises || 0}/${d.resumeCycles?.total || 0})`], ["mois", "📅 Revue du mois"], ["echanges", `💬 Échanges (${(echanges?.resume ?? d.demandes)?.ouvertes + (echanges?.resume ?? d.demandes)?.repondues || 0})`], ["nouveautes", `🆕 Nouveautés (${nv.nb})`], ["journal", "📋 Journal"], ["balance", "⚖️ Balance mois par mois"], ["grandlivre", "📒 Grand livre"], ["lettrage", "🔗 Lettrage"], ["groupe", "🏢 Groupe"], ["exports", "📤 Exports"]];
+  const onglets = [["controles", `🤖 Contrôles (${d.resume.bloquants + d.resume.aVerifier})`], ["blocs", `🗂 Révision par blocs (${d.resumeCycles?.supervises || 0}/${d.resumeCycles?.total || 0})`], ["mois", "📅 Revue du mois"], ["echanges", `💬 Échanges (${(echanges?.resume ?? d.demandes)?.ouvertes + (echanges?.resume ?? d.demandes)?.repondues || 0})`], ["nouveautes", `🆕 Nouveautés (${nv.nb})`], ["journal", "📋 Journal"], ["balance", "⚖️ Balance mois par mois"], ["grandlivre", "📒 Grand livre"], ["lettrage", "🔗 Lettrage"], ["immobilisations", "🏗️ Immobilisations"], ["groupe", "🏢 Groupe"], ["exports", "📤 Exports"]];
   const expert = d.acces.role === "expert";
   const bilan = d.bilan;
   const VISA: Record<string, [string, string]> = { non_vise: ["Bilan non visé", C.muted], vise: ["🔏 Bilan visé", C.gold], modifie_apres_visa: ["⚠️ Modifié après le visa", C.red] };
@@ -709,6 +734,48 @@ function Dossier({ accesId, onRetour, showToast }: any) {
       </div>)}
     </Card>}
 
+    {onglet === "immobilisations" && <Card>
+      {!immos ? <div style={{ fontSize: 12, color: C.muted }}>Chargement du registre des biens…</div> : immos.base_a_jour === false ? <div style={{ fontSize: 12, color: C.orange }}>Le client n’a pas encore les immobilisations (base de données à mettre à jour).</div> : <>
+        <div style={{ fontSize: 12, color: C.muted, marginBottom: 12, lineHeight: 1.6 }}>Registre des biens durables du client. Le robot passe les dotations chaque mois (au jour près en linéaire, coefficient fiscal en dégressif) et la sortie des biens vendus ou jetés. Vous pouvez changer la durée, le mode et les comptes de chaque bien : le plan et les écritures sont recalculés (contre-passation si le mois est verrouillé).</div>
+        {(immos.a_examiner || []).length > 0 && <div style={{ background: C.card2, border: `1px solid ${C.orange}55`, borderRadius: 8, padding: 12, marginBottom: 14 }}>
+          <div style={{ fontSize: 12, fontWeight: 700, color: C.orange, marginBottom: 8 }}>Factures à examiner ({immos.a_examiner.length})</div>
+          {immos.a_examiner.map((a: any) => <div key={a.id} style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", fontSize: 12, padding: "6px 0", borderBottom: `1px solid ${C.border}55` }}>
+            <span style={{ flex: 1, minWidth: 220 }}><b>{a.fournisseur_nom || "Fournisseur"}</b> {a.numero || ""} · {dateFr(a.date_facture)} · {montantDevise(Number(a.montant_ht || 0), immos.devise || dev)} HT <span style={{ color: C.muted }}>· {a.raison === "compte_2" ? `sur ${a.compte_charge} sans plan d’amortissement` : `passée en charge (${a.compte_charge || a.categorie})`}</span></span>
+            <select value={typeBien[a.id] || ""} onChange={e => setTypeBien(t => ({ ...t, [a.id]: e.target.value }))} style={champ}><option value="">Type de bien…</option>{(immos.categories || []).map((c: any) => <option key={c.id} value={c.id}>{c.libelle}</option>)}</select>
+            <Btn disabled={actionImmo || !typeBien[a.id]} onClick={() => agirImmo({ op: "creer", achat_id: a.id, champs: { categorie: typeBien[a.id] } }, "✅ Facture immobilisée")} style={{ padding: "6px 12px" }}>Immobiliser</Btn>
+            {a.raison !== "compte_2" && <BtnGhost disabled={actionImmo} onClick={() => agirImmo({ op: "ecarter", achat_id: a.id }, "Noté : c’est une charge")}>C’est une charge</BtnGhost>}
+          </div>)}
+        </div>}
+        {!(immos.immobilisations || []).filter((i: any) => i.statut !== "ecartee").length ? <div style={{ fontSize: 12, color: C.muted }}>Aucun bien au registre.</div> :
+          <table style={{ width: "100%", borderCollapse: "collapse" }}>
+            <thead><tr><th style={th}>Bien</th><th style={th}>Comptes</th><th style={th}>Mise en service</th><th style={th}>Plan</th><th style={{ ...th, textAlign: "right" }}>Base</th><th style={{ ...th, textAlign: "right" }}>Amorti</th><th style={{ ...th, textAlign: "right" }}>Valeur restante</th></tr></thead>
+            <tbody>{(immos.immobilisations || []).filter((i: any) => i.statut !== "ecartee").map((i: any) => [
+              <tr key={i.id} onClick={() => { if (immoOuvert === i.id) return setImmoOuvert(null); setImmoOuvert(i.id); setFormImmo({ duree_mois: i.duree_mois, mode: i.mode, date_mise_en_service: i.date_mise_en_service, compte_immo: i.compte_immo || "", compte_amort: i.compte_amort || "", compte_dotation: i.compte_dotation || "" }); }} style={{ cursor: "pointer", background: immoOuvert === i.id ? C.card2 : "transparent" }}>
+                <td style={td}><b>{i.libelle}</b><div style={{ fontSize: 10, color: C.muted }}>{i.achat ? `Facture ${i.achat.numero || ""} ${i.achat.fournisseur_nom || ""}` : i.reference_piece ? `Pièce ${i.reference_piece}` : "Sans facture"}{i.statut === "cedee" ? ` · vendu le ${dateFr(i.date_sortie)}` : i.statut === "rebut" ? ` · rebut le ${dateFr(i.date_sortie)}` : ""}{!i.en_compta ? " · facture pas encore validée" : ""}</div></td>
+                <td style={td}>{i.comptes?.immo} · {i.comptes?.amort} · {i.comptes?.dotation}</td>
+                <td style={td}>{dateFr(i.date_mise_en_service)}</td>
+                <td style={td}>{i.mode === "degressif" ? "Dégressif" : "Linéaire"} {Number(i.duree_mois) % 12 === 0 ? `${Number(i.duree_mois) / 12} an(s)` : `${i.duree_mois} mois`}</td>
+                <td style={tdN}>{montantDevise(Number(i.base || 0), immos.devise || dev)}</td>
+                <td style={tdN}>{montantDevise(Number(i.situation?.cumul || 0), immos.devise || dev)}</td>
+                <td style={tdN}><b>{montantDevise(Number(i.situation?.vnc || 0), immos.devise || dev)}</b></td>
+              </tr>,
+              immoOuvert === i.id && <tr key={i.id + "-d"}><td colSpan={7} style={{ ...td, background: C.card2, padding: 14 }}>
+                <div style={{ display: "flex", gap: 24, flexWrap: "wrap", alignItems: "flex-start" }}>
+                  <table style={{ borderCollapse: "collapse", minWidth: 360 }}>
+                    <thead><tr><th style={th}>Année</th><th style={{ ...th, textAlign: "right" }}>Dotation</th><th style={{ ...th, textAlign: "right" }}>Cumul</th><th style={{ ...th, textAlign: "right" }}>Valeur restante</th></tr></thead>
+                    <tbody>{(i.plan_annuel || []).map((p: any) => <tr key={p.annee}><td style={td}>{p.annee}</td><td style={tdN}>{montantDevise(p.dotation, immos.devise || dev)}</td><td style={tdN}>{montantDevise(p.cumul, immos.devise || dev)}</td><td style={tdN}>{montantDevise(p.vnc, immos.devise || dev)}</td></tr>)}</tbody>
+                  </table>
+                  {i.statut === "en_service" && <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(120px, 1fr))", gap: 8, flex: 1, minWidth: 320 }}>
+                    {([["duree_mois", "Durée (mois)"], ["date_mise_en_service", "Mise en service"], ["compte_immo", "Compte du bien (2)"], ["compte_amort", "Amortissement (28)"], ["compte_dotation", "Dotation (6)"]] as [string, string][]).map(([k, l]) => <label key={k} style={{ fontSize: 10, color: C.muted }}>{l}<input type={k === "date_mise_en_service" ? "date" : k === "duree_mois" ? "number" : "text"} value={formImmo[k] ?? ""} placeholder={k.startsWith("compte") ? (i.comptes?.[k === "compte_immo" ? "immo" : k === "compte_amort" ? "amort" : "dotation"] || "") : ""} onChange={e => setFormImmo((f: any) => ({ ...f, [k]: e.target.value }))} style={{ ...champ, width: "100%", marginTop: 3 }} /></label>)}
+                    <label style={{ fontSize: 10, color: C.muted }}>Mode<select value={formImmo.mode || "lineaire"} onChange={e => setFormImmo((f: any) => ({ ...f, mode: e.target.value }))} style={{ ...champ, width: "100%", marginTop: 3 }}><option value="lineaire">Linéaire</option><option value="degressif">Dégressif</option></select></label>
+                    <div style={{ gridColumn: "span 3" }}><Btn disabled={actionImmo} onClick={() => agirImmo({ op: "modifier", id: i.id, champs: formImmo }, "✅ Bien modifié — plan et écritures recalculés")}>Enregistrer</Btn></div>
+                  </div>}
+                </div>
+              </td></tr>,
+            ])}</tbody>
+          </table>}
+      </>}
+    </Card>}
     {onglet === "lettrage" && <Card>
       {!lettrage ? <div style={{ fontSize: 12, color: C.muted }}>Le robot relie les factures et leurs paiements…</div> : <>
         <div style={{ fontSize: 12, color: C.muted, marginBottom: 10, lineHeight: 1.6 }}>Le robot relie chaque facture à son paiement (même numéro de pièce, sinon même montant quand il n’y a qu’une possibilité). Une lettre en minuscules = payée en partie. Cochez des lignes dont le total tombe juste pour les relier vous-même.{lettrage.manuelsIgnores ? <span style={{ color: C.orange }}> · {lettrage.manuelsIgnores} lettrage(s) fait(s) à la main ne tombe(nt) plus juste (écriture modifiée) : à refaire.</span> : null}</div>

@@ -3,6 +3,7 @@ import { getAdminClient } from '../../lib/supabaseServer';
 import { tout, duDossier, PERIODE_RE, UUID_RE } from '../../lib/comptaEnregistree';
 import { lettragesDuDossier } from '../../lib/cabinet';
 import { lettrer, resumeLettrage, type CompteTiers } from '../../lib/lettrage';
+import { lireImmobilisations, actionImmobilisation } from '../../lib/immobilisationsServeur';
 import { personneConnectee, situation, avecNoms, accesDuDossier, ecrituresDuDossier, periodesDuDossier, revueDossier, derniereVisite, dossierDeLAcces, aujourdhui, analyserDossier, cyclesDuDossier, EMAIL_RE, visasDuDossier } from '../../lib/cabinet';
 import { lireDossier } from '../../lib/comptaEnregistree';
 import { demandesDuDossier, resumeDemandes, creerDemande, ajouterMessage, deposerFichier, lienFichier, demanderPiecesManquantes, relancer } from '../../lib/echanges';
@@ -152,6 +153,11 @@ export async function GET(req: NextRequest) {
       });
       const nom = `Dossier-revision-${String(noms.societe || noms.entreprise).normalize('NFD').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '')}-${annee}.pdf`;
       return new NextResponse(new Uint8Array(pdf), { headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="${nom}"` } });
+    }
+
+    if (action === 'immobilisations') {
+      // Immobilisations (etape 3d) : registre des biens et plans d'amortissement du client
+      return lireImmobilisations(sb, tenantId, dossier);
     }
 
     if (action === 'lettrage') {
@@ -400,6 +406,15 @@ export async function POST(req: NextRequest) {
         });
       } catch { /* le collaborateur est ajoute ; l'email pourra etre renvoye */ }
       return NextResponse.json({ success: true });
+    }
+
+    if (body.action === 'immobilisation') {
+      // Immobilisations (etape 3d) : le cabinet immobilise une facture, change duree, mode ou comptes d'un bien
+      const acces = await accesDuDossier(sb, moi, body.acces_id);
+      if (!acces) return NextResponse.json({ error: 'Dossier introuvable' }, { status: 404 });
+      const dossier = await dossierDeLAcces(sb, acces);
+      if (!dossier) return NextResponse.json({ error: 'Société introuvable' }, { status: 404 });
+      return actionImmobilisation(sb, String(acces.tenant_id), dossier, { ...body, action: String(body.op || '') });
     }
 
     if (['lettrer', 'delettrer', 'rendre_au_robot'].includes(body.action)) {

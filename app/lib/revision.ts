@@ -9,6 +9,7 @@ import { comptesDuPlan, type PlanComptable } from './pays';
 import { deviseTx } from './chiffreAffaires';
 import { ENTETE_FEC } from './comptabilite';
 import { lettrer, alertesLettrage, type LettrageManuel } from './lettrage';
+import { ressembleAUnBien } from './immobilisations';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Ligne = Record<string, any>;
@@ -34,6 +35,7 @@ export type EntreeControles = {
   devise: string;
   aujourdhui: string; // AAAA-MM-JJ
   lettragesManuels?: LettrageManuel[]; // choix du cabinet sur le lettrage (etape 3c)
+  immos?: Ligne[]; // immobilisations (etape 3d)
 };
 
 const MAX_ELEMENTS = 50;
@@ -169,6 +171,22 @@ export function controler(x: EntreeControles): Anomalie[] {
     "Le robot n'a pas pu valider seul cette facture (lecture incertaine, doublon possible ou nouveau fournisseur) : elle n'est pas encore en comptabilité.",
     (x.achats || []).filter(a => a.statut === 'a_verifier')
       .map(a => ({ libelle: `Facture ${a.numero || '(sans numéro)'} ${a.fournisseur_nom || ''}`.trim(), date: a.date_facture || a.created_at, montant: r2(a.montant_ttc) }))));
+
+  // Immobilisations (etape 3d) : gros achat passe en charge, bien sans plan d'amortissement, bien sans piece
+  const immos = x.immos || [];
+  const liees = new Set(immos.filter(i => i.achat_id).map(i => String(i.achat_id)));
+  const comptabilises = (x.achats || []).filter(a => (a.statut === 'validee' || a.statut === 'payee') && !liees.has(String(a.id)));
+  const libAchat = (a: Ligne) => `Facture ${a.numero || '(sans numéro)'} ${a.fournisseur_nom || ''}`.trim();
+  res.push(anomalie('achat_a_immobiliser', 'a_verifier', 'Gros achat passé en charge : bien durable ?',
+    "Un bien durable (ordinateur, mobilier, machine, véhicule) de plus de 500 € HT s'immobilise et s'amortit sur plusieurs années. Immobilisez-le (Achats › la facture › Immobiliser), ou indiquez que c'est bien une charge.",
+    comptabilises.filter(a => ressembleAUnBien(a)).map(a => ({ libelle: libAchat(a), date: a.date_facture || a.created_at, montant: r2(a.montant_ht ?? n(a.montant_ttc) - n(a.montant_tva)) }))));
+  res.push(anomalie('immobilisation_sans_plan', 'a_verifier', "Bien à l'actif sans plan d'amortissement",
+    "Cette facture est sur un compte d'immobilisation (classe 2) mais aucun plan d'amortissement n'existe : le bien n'est jamais amorti. Immobilisez-le depuis la facture pour fixer sa durée.",
+    comptabilises.filter(a => /^2/.test(String(a.compte_charge || '')) && a.type_document !== 'avoir').map(a => ({ libelle: libAchat(a), date: a.date_facture || a.created_at, montant: r2(a.montant_ht ?? n(a.montant_ttc) - n(a.montant_tva)) }))));
+  res.push(anomalie('immobilisation_sans_facture', 'a_verifier', 'Bien sans facture',
+    "Ce bien a été ajouté à la main, sans facture d'achat ni numéro de pièce : gardez la facture d'origine (contrôle fiscal) et indiquez son numéro.",
+    immos.filter(i => ['en_service', 'cedee', 'rebut'].includes(String(i.statut || 'en_service')) && !i.achat_id && !String(i.reference_piece || '').trim())
+      .map(i => ({ libelle: String(i.libelle || 'Bien'), date: i.date_acquisition || i.date_mise_en_service, montant: r2(i.valeur_ht) }))));
 
   // Sens des comptes (soldes a ce jour)
   const soldes = new Map<string, { compte: string; aux: string; lib: string; solde: number }>();
@@ -359,7 +377,7 @@ export function cycleDuCompte(compte: string, plan: PlanComptable): CycleId {
 }
 
 // Bloc des anomalies qui ne portent pas sur une ecriture ou un compte precis
-const CYCLE_ANOMALIE: Record<string, CycleId> = { ecart_banque: 'tresorerie', banque_a_pointer: 'tresorerie', encaissement_sans_facture: 'ventes', reglement_partiel_ancien: 'ventes', paiement_fournisseur_sans_facture: 'achats', reglement_hors_wallet: 'tresorerie', reglement_achat_hors_wallet: 'tresorerie', achat_a_verifier: 'achats', justificatif_absent: 'achats', echeance_absente: 'ventes', creance_ancienne: 'ventes' };
+const CYCLE_ANOMALIE: Record<string, CycleId> = { ecart_banque: 'tresorerie', banque_a_pointer: 'tresorerie', encaissement_sans_facture: 'ventes', reglement_partiel_ancien: 'ventes', paiement_fournisseur_sans_facture: 'achats', reglement_hors_wallet: 'tresorerie', reglement_achat_hors_wallet: 'tresorerie', achat_a_immobiliser: 'capitaux', immobilisation_sans_plan: 'capitaux', immobilisation_sans_facture: 'capitaux', achat_a_verifier: 'achats', justificatif_absent: 'achats', echeance_absente: 'ventes', creance_ancienne: 'ventes' };
 // Anomalies qui concernent tout le dossier : elles bloquent tous les blocs
 const ANOMALIES_GLOBALES = ['non_enregistre', 'mois_non_verrouille'];
 
