@@ -20,7 +20,7 @@ export type EntreeSante = {
 
 const nb = (anomalies: Anomalie[], ...codes: string[]) => anomalies.filter(a => codes.includes(a.code)).reduce((s, a) => s + a.nb, 0);
 const proportion = (max: number, manque: number, total: number) => (total > 0 ? Math.round(max * Math.max(0, 1 - manque / total)) : max);
-const pluriel = (k: number, mot: string) => `${k} ${mot}${k > 1 ? 's' : ''}`;
+const pluriel = (k: number, mot: string) => `${k} ${mot}${k > 1 && !/[sx]$/.test(mot) ? 's' : ''}`;
 
 export function noteSante(x: EntreeSante): NoteSante {
   const a = x.anomalies || [];
@@ -44,7 +44,7 @@ export function noteSante(x: EntreeSante): NoteSante {
   const { echues, recues } = x.attendues;
   const manquantes = echues - recues;
   points.push({ id: 'attendues', titre: 'Factures attendues reçues', max: 15, points: proportion(15, manquantes, echues),
-    detail: echues ? (manquantes ? `${pluriel(manquantes, 'facture')} de charges fixes (loyer, abonnements…) pas encore reçue${manquantes > 1 ? 's' : ''} sur ${echues}.` : `Les ${echues} factures attendues sont arrivées.`) : (x.attendues.chargesSansFournisseur ? 'Aucune charge fixe n’est suivie : indiquez leur fournisseur pour que Xyra attende chaque facture.' : 'Aucune charge fixe à suivre pour l’instant.'),
+    detail: echues ? (manquantes ? `${pluriel(manquantes, 'facture')} de charges fixes (loyer, abonnements…) pas encore reçue${manquantes > 1 ? 's' : ''} sur ${echues}.` : (echues > 1 ? `Les ${echues} factures attendues sont arrivées.` : 'La facture attendue est arrivée.')) : (x.attendues.chargesSansFournisseur ? 'Aucune charge fixe n’est suivie : indiquez leur fournisseur pour que Xyra attende chaque facture.' : 'Aucune charge fixe à suivre pour l’instant.'),
     action: manquantes ? 'Comptabilité › Charges : demandez les factures en retard à vos fournisseurs.' : (!echues && x.attendues.chargesSansFournisseur ? 'Comptabilité › Charges : ajoutez le fournisseur de chaque charge.' : null), onglet: manquantes || (!echues && x.attendues.chargesSansFournisseur) ? 'charges' : null });
 
   const sansPiece = nb(a, 'justificatif_absent', 'immobilisation_sans_facture', 'piece_absente');

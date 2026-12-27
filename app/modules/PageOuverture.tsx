@@ -109,7 +109,7 @@ export function TabOuverture({ showToast, source, onChange, cle }: { showToast: 
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           <Pill color={C.muted}>Débit {fmt(totalD, devise)}</Pill>
           <Pill color={C.muted}>Crédit {fmt(totalC, devise)}</Pill>
-          <span data-testid="ouverture-ecart"><Pill color={Math.abs(ecart) < 0.01 ? C.green : C.red}>{Math.abs(ecart) < 0.01 ? "✓ Équilibré" : `Écart ${fmt(ecart, devise)}`}</Pill></span>
+          <span data-testid="ouverture-ecart">{totalD === 0 && totalC === 0 ? <Pill color={C.muted}>Rien de saisi</Pill> : <Pill color={Math.abs(ecart) < 0.01 ? C.green : C.red}>{Math.abs(ecart) < 0.01 ? "✓ Équilibré" : `Écart ${fmt(ecart, devise)}`}</Pill>}</span>
         </div>
       </div>
       <datalist id="comptes-ouverture">{(d.comptes || []).map((c: Donnees) => <option key={c.compte} value={c.compte}>{c.libelle}</option>)}</datalist>
