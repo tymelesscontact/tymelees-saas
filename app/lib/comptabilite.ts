@@ -17,6 +17,7 @@ import { refsFacturesDansWallet, type TxCA, type FactureCA } from './chiffreAffa
 import { deviseTx, type CibleDevise } from './chiffreAffaires';
 import { comptesDuPlan, deviseFacture, type CleCompte, type PlanComptable } from './pays';
 import { achatComptabilise, paiementsWalletParAchat, achatPaye, codeFournisseur, compteDeCategorie, compteChargeValide, type FactureAchat } from './achats';
+import { lettrer } from './lettrage';
 
 export type TxCompta = TxCA & { id?: string | null; commission?: number | string | null; destinataire_nom?: string | null; facture_achat_id?: string | null };
 /** Facture fournisseur (app/lib/achats.ts, etape 3a). */
@@ -431,10 +432,19 @@ export const ENTETE_FEC = ['JournalCode', 'JournalLib', 'EcritureNum', 'Ecriture
 /** Contenu du FEC d'une annee civile + nom de fichier reglementaire. */
 export function genererFEC(wallet: TxCompta[], factures: FactureCompta[], notes: NoteFraisCompta[], annee: number, siren?: string | null, plan: PlanComptable = 'PCG', nomSociete?: string | null, achats: FactureAchatCompta[] = [], banque: BanqueCompta = SANS_BANQUE) {
   const debut = new Date(annee, 0, 1), fin = new Date(annee + 1, 0, 1);
-  const ecritures = ecrituresFEC(wallet, factures, notes, plan, achats, banque)
-    .filter(e => !isNaN(e.date.getTime()) && e.date >= debut && e.date < fin)
+  const toutes = ecrituresFEC(wallet, factures, notes, plan, achats, banque)
+    .filter(e => !isNaN(e.date.getTime()))
     .map(e => ({ ...e, lignes: e.lignes.filter(l => arrondi(l.debit) !== 0 || arrondi(l.credit) !== 0) }))
-    .filter(e => e.lignes.length >= 2)
+    .filter(e => e.lignes.length >= 2);
+  // Lettrage (etape 3c) sur toutes les annees : une facture de decembre payee en janvier reste reliee
+  const lettres = lettrer(toutes.map((e, i) => ({
+    id: `e${i}`, cle: e.source ? `${e.journal}:${e.source.type}:${e.source.id}` : `e${i}`, source_type: e.source?.type || '', statut: 'active',
+    journal: e.journal, date_ecriture: dateISO(e.date), piece_ref: e.piece, libelle: e.libelle,
+    lignes_ecriture: e.lignes.map((l, k) => ({ id: `e${i}l${k}`, compte: l.compte, compte_aux: l.aux || null, lib_aux: l.libAux || null, debit: l.debit, credit: l.credit })),
+  })), plan).parLigne;
+  const indexDe = new Map(toutes.map((e, i) => [e, i]));
+  const ecritures = toutes
+    .filter(e => e.date >= debut && e.date < fin)
     .sort((a, b) => a.date.getTime() - b.date.getTime());
 
   const lignes = [ENTETE_FEC.join('\t')];
@@ -447,10 +457,11 @@ export function genererFEC(wallet: TxCompta[], factures: FactureCompta[], notes:
     if (totalD !== totalC) desequilibres++;
     // Ecriture convertie : montant et devise d'origine de chaque ligne (vides sinon, comme avant)
     const devOrigine = e.origine?._devise && e.origine._src ? e.origine._devise : null;
-    for (const l of e.lignes) {
+    e.lignes.forEach((l, k) => {
       const conv = devOrigine && l.o !== undefined;
-      lignes.push([e.journal, e.libJournal, num, d, l.compte, l.libCompte, l.aux || '', l.libAux || '', e.piece, d, e.libelle, montantFEC(l.debit), montantFEC(l.credit), '', '', d, conv ? montantFEC(l.o as number) : '', conv ? devOrigine : ''].map(champ).join('\t'));
-    }
+      const lt = lettres.get(`e${indexDe.get(e)}l${k}`);
+      lignes.push([e.journal, e.libJournal, num, d, l.compte, l.libCompte, l.aux || '', l.libAux || '', e.piece, d, e.libelle, montantFEC(l.debit), montantFEC(l.credit), lt?.lettre || '', lt?.date ? lt.date.replace(/-/g, '') : '', d, conv ? montantFEC(l.o as number) : '', conv ? devOrigine : ''].map(champ).join('\t'));
+    });
   });
   const sirenPropre = String(siren || '').replace(/\D/g, '').slice(0, 9);
   return {

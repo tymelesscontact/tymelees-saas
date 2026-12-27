@@ -8,6 +8,7 @@
 import { comptesDuPlan, type PlanComptable } from './pays';
 import { deviseTx } from './chiffreAffaires';
 import { ENTETE_FEC } from './comptabilite';
+import { lettrer, alertesLettrage, type LettrageManuel } from './lettrage';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Ligne = Record<string, any>;
@@ -32,6 +33,7 @@ export type EntreeControles = {
   plan: PlanComptable;
   devise: string;
   aujourdhui: string; // AAAA-MM-JJ
+  lettragesManuels?: LettrageManuel[]; // choix du cabinet sur le lettrage (etape 3c)
 };
 
 const MAX_ELEMENTS = 50;
@@ -150,6 +152,18 @@ export function controler(x: EntreeControles): Anomalie[] {
   res.push(anomalie('reglement_achat_hors_wallet', 'a_verifier', 'Facture fournisseur marquée payée hors Wallet',
     "Le paiement n'est pas passé par le Wallet : à pointer avec le relevé bancaire.",
     actNormales.filter(e => e.source_type === 'reglement_achat').map(e => ({ libelle: String(e.libelle || ''), date: e.date_ecriture, montant: totalDebit(e), ecritureId: e.id }))));
+
+  // Lettrage (etape 3c) : reglements sans facture en face, factures payees en partie depuis longtemps
+  const al = alertesLettrage(lettrer(x.ecritures, x.plan, x.lettragesManuels || []), x.aujourdhui);
+  res.push(anomalie('encaissement_sans_facture', 'a_verifier', 'Paiement client sans facture en face',
+    "Ce paiement reçu d'un client n'est relié à aucune facture : facture à créer, avoir, ou paiement à relier dans l'onglet Lettrage.",
+    al.encaissementsSansFacture.map(l => ({ libelle: `${l.libAux || l.aux || 'Client'} — ${l.libelle}`, date: l.date, montant: Math.abs(l.montant), ecritureId: l.ecritureId, compte: l.compte }))));
+  res.push(anomalie('paiement_fournisseur_sans_facture', 'a_verifier', 'Paiement fournisseur sans facture en face',
+    "Ce paiement à un fournisseur n'est relié à aucune facture d'achat : demandez la facture, ou reliez le paiement dans l'onglet Lettrage.",
+    al.paiementsSansFacture.map(l => ({ libelle: `${l.libAux || l.aux || 'Fournisseur'} — ${l.libelle}`, date: l.date, montant: Math.abs(l.montant), ecritureId: l.ecritureId, compte: l.compte }))));
+  res.push(anomalie('reglement_partiel_ancien', 'a_verifier', 'Facture payée en partie depuis plus de 30 jours',
+    'Il reste un montant dû sur cette facture : relancer le tiers, ou passer un avoir ou un escompte.',
+    al.partielsAnciens.map(p => { const doc = p.lettre.lignes.find(l => ['VT', 'AC'].includes(l.journal)) || p.lettre.lignes[0]; return { libelle: `${p.tiers.libelle || p.tiers.aux || p.tiers.compte} — ${doc.libelle} (reste ${Math.abs(p.lettre.reste)})`, date: doc.date, montant: Math.abs(p.lettre.reste), ecritureId: doc.ecritureId, compte: p.tiers.compte }; })));
 
   res.push(anomalie('achat_a_verifier', 'a_verifier', 'Facture fournisseur à vérifier',
     "Le robot n'a pas pu valider seul cette facture (lecture incertaine, doublon possible ou nouveau fournisseur) : elle n'est pas encore en comptabilité.",
@@ -287,8 +301,10 @@ const dateFEC = (iso: unknown) => String(iso || '').slice(0, 10).replace(/-/g, '
  * FEC tire de la compta enregistree. Mois verrouilles : numeros definitifs ; mois ouverts : numeros
  * provisoires a la suite (ils changeront si une ecriture du mois est modifiee avant le verrouillage).
  */
-export function fecDepuisBase(ecritures: EcritureBase[], annee: number, verrouilleesLe: Map<string, string>, siren: string | null, plan: PlanComptable, nomSociete?: string | null) {
+export function fecDepuisBase(ecritures: EcritureBase[], annee: number, verrouilleesLe: Map<string, string>, siren: string | null, plan: PlanComptable, nomSociete?: string | null, lettragesManuels: LettrageManuel[] = []) {
   const a = String(annee);
+  // Lettrage (etape 3c) : colonnes EcritureLet / DateLet (date seulement pour un lettrage complet)
+  const lettres = lettrer(ecritures, plan, lettragesManuels).parLigne;
   const duMois = ecritures.filter(e => String(e.periode || '').slice(0, 4) === a && lignesDe(e).length >= 2)
     .sort((x, y) => String(x.date_ecriture).localeCompare(String(y.date_ecriture)) || String(x.created_at).localeCompare(String(y.created_at)));
   let dernier = duMois.map(e => Number(String(e.numero || '').slice(6)) || 0).reduce((s, v) => Math.max(s, v), 0);
@@ -301,7 +317,7 @@ export function fecDepuisBase(ecritures: EcritureBase[], annee: number, verrouil
     numeros.set(String(e.id), num);
     const valid = verrouilleesLe.get(String(e.periode)) || e.date_ecriture;
     for (const l of [...lignesDe(e)].sort((x, y) => n(x.ordre) - n(y.ordre))) {
-      lignes.push([e.journal, JOURNAUX[e.journal] || e.journal, num, dateFEC(e.date_ecriture), l.compte, l.lib_compte, l.compte_aux || '', l.lib_aux || '', e.piece_ref || '', dateFEC(e.date_piece || e.date_ecriture), e.libelle, montantFEC(l.debit), montantFEC(l.credit), '', '', dateFEC(valid), l.montant_devise != null && l.devise_origine ? montantFEC(l.montant_devise) : '', l.devise_origine || ''].map(champ).join('\t'));
+      lignes.push([e.journal, JOURNAUX[e.journal] || e.journal, num, dateFEC(e.date_ecriture), l.compte, l.lib_compte, l.compte_aux || '', l.lib_aux || '', e.piece_ref || '', dateFEC(e.date_piece || e.date_ecriture), e.libelle, montantFEC(l.debit), montantFEC(l.credit), lettres.get(String(l.id))?.lettre || '', dateFEC(lettres.get(String(l.id))?.date || ''), dateFEC(valid), l.montant_devise != null && l.devise_origine ? montantFEC(l.montant_devise) : '', l.devise_origine || ''].map(champ).join('\t'));
     }
   }
   const sirenPropre = String(siren || '').replace(/\D/g, '').slice(0, 9);
@@ -343,7 +359,7 @@ export function cycleDuCompte(compte: string, plan: PlanComptable): CycleId {
 }
 
 // Bloc des anomalies qui ne portent pas sur une ecriture ou un compte precis
-const CYCLE_ANOMALIE: Record<string, CycleId> = { ecart_banque: 'tresorerie', banque_a_pointer: 'tresorerie', reglement_hors_wallet: 'tresorerie', reglement_achat_hors_wallet: 'tresorerie', achat_a_verifier: 'achats', justificatif_absent: 'achats', echeance_absente: 'ventes', creance_ancienne: 'ventes' };
+const CYCLE_ANOMALIE: Record<string, CycleId> = { ecart_banque: 'tresorerie', banque_a_pointer: 'tresorerie', encaissement_sans_facture: 'ventes', reglement_partiel_ancien: 'ventes', paiement_fournisseur_sans_facture: 'achats', reglement_hors_wallet: 'tresorerie', reglement_achat_hors_wallet: 'tresorerie', achat_a_verifier: 'achats', justificatif_absent: 'achats', echeance_absente: 'ventes', creance_ancienne: 'ventes' };
 // Anomalies qui concernent tout le dossier : elles bloquent tous les blocs
 const ANOMALIES_GLOBALES = ['non_enregistre', 'mois_non_verrouille'];
 

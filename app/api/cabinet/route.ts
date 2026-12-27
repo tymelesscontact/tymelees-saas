@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminClient } from '../../lib/supabaseServer';
 import { tout, duDossier, PERIODE_RE, UUID_RE } from '../../lib/comptaEnregistree';
+import { lettragesDuDossier } from '../../lib/cabinet';
+import { lettrer, resumeLettrage, type CompteTiers } from '../../lib/lettrage';
 import { personneConnectee, situation, avecNoms, accesDuDossier, ecrituresDuDossier, periodesDuDossier, revueDossier, derniereVisite, dossierDeLAcces, aujourdhui, analyserDossier, cyclesDuDossier, EMAIL_RE, visasDuDossier } from '../../lib/cabinet';
 import { lireDossier } from '../../lib/comptaEnregistree';
 import { demandesDuDossier, resumeDemandes, creerDemande, ajouterMessage, deposerFichier, lienFichier, demanderPiecesManquantes, relancer } from '../../lib/echanges';
@@ -152,6 +154,17 @@ export async function GET(req: NextRequest) {
       return new NextResponse(new Uint8Array(pdf), { headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="${nom}"` } });
     }
 
+    if (action === 'lettrage') {
+      // Lettrage (etape 3c) : comptes de tiers, lignes reliees (lettres) et lignes encore ouvertes
+      const [ecritures, manuels] = await Promise.all([ecrituresDuDossier(sb, tenantId, companyId), lettragesDuDossier(sb, tenantId, companyId)]);
+      const res = lettrer(ecritures, dossier.plan, manuels);
+      const ordre = (t: CompteTiers) => (t.nonLettrees.length ? 0 : 1);
+      return NextResponse.json({
+        resume: resumeLettrage(res), manuelsIgnores: res.manuelsIgnores.length,
+        tiers: [...res.tiers].sort((a, b) => ordre(a) - ordre(b) || a.compte.localeCompare(b.compte) || a.libelle.localeCompare(b.libelle)),
+      });
+    }
+
     if (action === 'ecritures') {
       const periode = searchParams.get('periode') || '';
       if (!PERIODE_RE.test(periode)) return NextResponse.json({ error: 'Période invalide (AAAA-MM)' }, { status: 400 });
@@ -168,9 +181,9 @@ export async function GET(req: NextRequest) {
 
     if (action === 'fec' || action === 'fec_zip') {
       const annee = anneeDe(searchParams.get('annee'));
-      const [ecritures, periodes, ident] = await Promise.all([ecrituresDuDossier(sb, tenantId, companyId), periodesDuDossier(sb, tenantId, companyId), sirenDuDossier(sb, tenantId, companyId)]);
+      const [ecritures, periodes, ident, manuels] = await Promise.all([ecrituresDuDossier(sb, tenantId, companyId), periodesDuDossier(sb, tenantId, companyId), sirenDuDossier(sb, tenantId, companyId), lettragesDuDossier(sb, tenantId, companyId)]);
       const verrouLe = new Map(periodes.filter(p => p.statut === 'verrouillee' && p.verrouillee_le).map(p => [String(p.periode), String(p.verrouillee_le).slice(0, 10)]));
-      const fec = fecDepuisBase(ecritures, annee, verrouLe, ident.siren, dossier.plan, ident.nom);
+      const fec = fecDepuisBase(ecritures, annee, verrouLe, ident.siren, dossier.plan, ident.nom, manuels);
       if (!fec.nbEcritures) return NextResponse.json({ error: `Aucune écriture en ${annee}` }, { status: 404 });
       if (action === 'fec') {
         return new NextResponse(fec.contenu, { headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Content-Disposition': `attachment; filename="${fec.nomFichier}"`, 'X-Ecritures-Provisoires': String(fec.provisoires) } });
@@ -387,6 +400,52 @@ export async function POST(req: NextRequest) {
         });
       } catch { /* le collaborateur est ajoute ; l'email pourra etre renvoye */ }
       return NextResponse.json({ success: true });
+    }
+
+    if (['lettrer', 'delettrer', 'rendre_au_robot'].includes(body.action)) {
+      // Lettrage (etape 3c) : choix du cabinet, verifies sur la compta recalculee maintenant
+      const acces = await accesDuDossier(sb, moi, body.acces_id);
+      if (!acces) return NextResponse.json({ error: 'Dossier introuvable' }, { status: 404 });
+      const tenantId = String(acces.tenant_id);
+      const dossier = await dossierDeLAcces(sb, acces);
+      if (!dossier) return NextResponse.json({ error: 'Société introuvable' }, { status: 404 });
+      const { companyId } = dossier;
+      const [ecritures, manuels] = await Promise.all([ecrituresDuDossier(sb, tenantId, companyId), lettragesDuDossier(sb, tenantId, companyId)]);
+      const res = lettrer(ecritures, dossier.plan, manuels);
+      const compte = String(body.compte || ''), aux = String(body.compte_aux || '');
+      const t = res.tiers.find(x => x.compte === compte && x.aux === aux);
+      if (!t) return NextResponse.json({ error: 'Compte introuvable' }, { status: 404 });
+      const enregistrer = async (type: 'lettrer' | 'delettrer', cles: string[]) => {
+        const { error } = await sb.from('lettrages_manuels').insert({ tenant_id: tenantId, company_id: companyId, cabinet_id: acces.cabinet_id, compte, compte_aux: aux || null, type, cles, created_by: moi.userId, created_by_email: moi.email });
+        if (error) {
+          if (error.code === '42P01' || error.code === 'PGRST205') return NextResponse.json({ error: 'Base de données à mettre à jour (script lettrage de l’étape 3c)' }, { status: 503 });
+          throw error;
+        }
+        return NextResponse.json({ success: true });
+      };
+      if (body.action === 'lettrer') {
+        const cles = Array.isArray(body.cles) ? [...new Set(body.cles.map(String))] as string[] : [];
+        if (cles.length < 2 || cles.length > 100) return NextResponse.json({ error: 'Choisissez au moins deux lignes' }, { status: 400 });
+        const ouvertes = new Map(t.nonLettrees.map(l => [l.cle, l]));
+        if (!cles.every(c => ouvertes.has(c))) return NextResponse.json({ error: 'Une des lignes est déjà reliée ou a changé : rechargez la page' }, { status: 409 });
+        const ecart = Math.round(cles.reduce((s, c) => s + ouvertes.get(c)!.montant, 0) * 100) / 100;
+        if (ecart !== 0) return NextResponse.json({ error: `Le total doit tomber juste : il reste ${Math.abs(ecart).toFixed(2)} ${ecart > 0 ? 'au débit' : 'au crédit'}` }, { status: 400 });
+        return enregistrer('lettrer', cles);
+      }
+      if (body.action === 'delettrer') {
+        const l = t.lettres.find(x => x.lettre === String(body.lettre || ''));
+        if (!l) return NextResponse.json({ error: 'Lettre introuvable : rechargez la page' }, { status: 404 });
+        if (l.mode === 'manuel') {
+          const m = manuels.find(x => x.type === 'lettrer' && x.cles.length === l.cles.length && x.cles.every(c => l.cles.includes(c)));
+          if (m?.id) await sb.from('lettrages_manuels').delete().eq('id', m.id).eq('tenant_id', tenantId);
+        }
+        // Le robot ne relie plus ces lignes entre elles tant que le cabinet ne les lui rend pas
+        return enregistrer('delettrer', l.cles);
+      }
+      // Rendre au robot : les lignes mises a part sur ce compte peuvent de nouveau etre reliees automatiquement
+      const ids = manuels.filter(m => m.type === 'delettrer' && m.cles.some(c => t.delettrees.includes(c))).map(m => m.id).filter(Boolean) as string[];
+      if (ids.length) await sb.from('lettrages_manuels').delete().eq('tenant_id', tenantId).in('id', ids);
+      return NextResponse.json({ success: true, rendues: ids.length });
     }
 
     const ACTIONS_ECHANGES = ['creer_demande', 'demander_pieces_manquantes', 'repondre', 'resoudre', 'annuler_demande', 'relancer', 'demandes_auto', 'valider_mois', 'annuler_mois', 'viser_bilan', 'retirer_visa'];

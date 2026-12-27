@@ -10,6 +10,7 @@ import { donneesEnDevise, achatsEnDevise, banqueEnDevise, ecrituresAEnregistrer 
 import { tauxDuJour, convertir } from './tauxChange';
 import { controler, resumeControles, avancement, nouveautes, etatCycles, resumeCycles, etatBilan, etatMois, type EcritureBase, type Validation, type Visa } from './revision';
 import { demandesDuDossier, resumeDemandes } from './echanges';
+import type { LettrageManuel } from './lettrage';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Ligne = Record<string, any>;
@@ -72,6 +73,16 @@ export async function ecrituresDuDossier(sb: Sb, tenantId: string, companyId: st
   return tout(() => duDossier(sb.from('ecritures_comptables').select('*, lignes_ecriture(*)').eq('tenant_id', tenantId), companyId).order('date_ecriture').order('id'), 500);
 }
 
+/**
+ * Choix du cabinet sur le lettrage (etape 3c). Tant que le script SQL n'a pas cree la table,
+ * le lettrage reste entierement automatique.
+ */
+export async function lettragesDuDossier(sb: Sb, tenantId: string, companyId: string | null): Promise<LettrageManuel[]> {
+  const { data, error } = await duDossier(sb.from('lettrages_manuels').select('id,type,cles,compte,compte_aux,created_at,created_by_email').eq('tenant_id', tenantId), companyId).order('created_at');
+  if (error) return [];
+  return (data || []) as LettrageManuel[];
+}
+
 export async function periodesDuDossier(sb: Sb, tenantId: string, companyId: string | null): Promise<Ligne[]> {
   const { data } = await duDossier(sb.from('periodes_comptables').select('periode,statut,verrouillee_le').eq('tenant_id', tenantId), companyId);
   return data || [];
@@ -97,7 +108,7 @@ export type OptionsRevue = { annee?: number; mode?: 'solo' | 'equipe'; role?: 'e
 export async function analyserDossier(sb: Sb, tenantId: string, dossier: Dossier) {
   await synchroniser(sb, tenantId, dossier);
   const { companyId, devise, plan } = dossier;
-  const [wallet, factures, notes, achats, ecritures, periodes, banque] = await Promise.all([
+  const [wallet, factures, notes, achats, ecritures, periodes, banque, lettragesManuels] = await Promise.all([
     tout(() => duDossier(sb.from('wallet_transactions').select('*').eq('tenant_id', tenantId), companyId).order('created_at')),
     tout(() => duDossier(sb.from('factures').select('*').eq('tenant_id', tenantId), companyId).order('created_at')),
     tout(() => duDossier(sb.from('notes_frais').select('*').eq('tenant_id', tenantId), companyId).order('created_at')),
@@ -105,6 +116,7 @@ export async function analyserDossier(sb: Sb, tenantId: string, dossier: Dossier
     ecrituresDuDossier(sb, tenantId, companyId),
     periodesDuDossier(sb, tenantId, companyId),
     banqueDuDossier(sb, tenantId, companyId),
+    lettragesDuDossier(sb, tenantId, companyId),
   ]);
   const { taux } = await tauxDuJour();
   const cible = { vers: devise, conv: (m: number, de: string, vers: string) => convertir(m, de, vers, taux) };
@@ -112,7 +124,7 @@ export async function analyserDossier(sb: Sb, tenantId: string, dossier: Dossier
   const clesCalculees = new Set(ecrituresAEnregistrer(cd.wallet, cd.factures, cd.notes, plan, achatsEnDevise(achats, cible), banqueEnDevise(banque, cible)).map(e => e.cle));
   const verrous = new Set(periodes.filter(p => p.statut === 'verrouillee').map(p => String(p.periode)));
   const jour = aujourdhui();
-  const anomalies = controler({ ecritures, wallet, factures, notes, achats, clesCalculees, periodesVerrouillees: verrous, plan, devise, aujourdhui: jour });
+  const anomalies = controler({ ecritures, wallet, factures, notes, achats, clesCalculees, periodesVerrouillees: verrous, plan, devise, aujourdhui: jour, lettragesManuels });
   return { ecritures, periodes, verrous, anomalies, jour };
 }
 

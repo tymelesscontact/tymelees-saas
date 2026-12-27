@@ -223,6 +223,12 @@ function Dossier({ accesId, onRetour, showToast }: any) {
   const [fichiersReponse, setFichiersReponse] = useState<Record<string, File | null>>({});
   const [filtreDemandes, setFiltreDemandes] = useState("actives");
   const [envoi, setEnvoi] = useState<string | null>(null);
+  // Lettrage (etape 3c)
+  const [lettrage, setLettrage] = useState<any>(null);
+  const [catLettrage, setCatLettrage] = useState("clients");
+  const [voirTout, setVoirTout] = useState(false);
+  const [selection, setSelection] = useState<{ tiers: string; cles: string[] }>({ tiers: "", cles: [] });
+  const [actionLettrage, setActionLettrage] = useState(false);
   const base = `/api/cabinet?acces=${encodeURIComponent(accesId)}`;
 
   const charger = useCallback(async () => {
@@ -257,6 +263,25 @@ function Dossier({ accesId, onRetour, showToast }: any) {
     fetch(`${base}&action=revue_mois&periode=${periode}`).then(r => r.json()).then(x => { if (actif) setRevueChargee({ cle: periode, donnees: x }); }).catch(() => { if (actif) setRevueChargee({ cle: periode, donnees: { etapes: [] } }); });
     return () => { actif = false; };
   }, [onglet, periode, base]);
+  const chargerLettrage = useCallback(() => fetch(`${base}&action=lettrage`).then(r => r.json()).then(x => setLettrage(x)).catch(() => setLettrage({ resume: [], tiers: [] })), [base]);
+  useEffect(() => {
+    if (onglet !== "lettrage") return;
+    let actif = true;
+    fetch(`${base}&action=lettrage`).then(r => r.json()).then(x => { if (actif) setLettrage(x); }).catch(() => { if (actif) setLettrage({ resume: [], tiers: [] }); });
+    return () => { actif = false; };
+  }, [onglet, base]);
+  const actionSurLettrage = async (t: any, corps: any, message: string) => {
+    if (actionLettrage) return;
+    setActionLettrage(true);
+    try {
+      const r = await fetch("/api/cabinet", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ acces_id: accesId, compte: t.compte, compte_aux: t.aux, ...corps }) });
+      const x = await r.json().catch(() => ({}));
+      if (!r.ok) { showToast(`⚠️ ${x.error || "Action impossible"}`); return; }
+      showToast(message);
+      setSelection({ tiers: "", cles: [] });
+      await chargerLettrage();
+    } finally { setActionLettrage(false); }
+  };
   const chargerEchanges = useCallback(async () => {
     const r = await fetch(`${base}&action=demandes`);
     const x = await r.json().catch(() => ({}));
@@ -362,7 +387,7 @@ function Dossier({ accesId, onRetour, showToast }: any) {
   const bloquants = d.anomalies.filter((a: any) => a.niveau === "bloquant");
   const aVerifier = d.anomalies.filter((a: any) => a.niveau === "a_verifier");
   const nv = d.nouveautes;
-  const onglets = [["controles", `🤖 Contrôles (${d.resume.bloquants + d.resume.aVerifier})`], ["blocs", `🗂 Révision par blocs (${d.resumeCycles?.supervises || 0}/${d.resumeCycles?.total || 0})`], ["mois", "📅 Revue du mois"], ["echanges", `💬 Échanges (${(echanges?.resume ?? d.demandes)?.ouvertes + (echanges?.resume ?? d.demandes)?.repondues || 0})`], ["nouveautes", `🆕 Nouveautés (${nv.nb})`], ["journal", "📋 Journal"], ["balance", "⚖️ Balance mois par mois"], ["grandlivre", "📒 Grand livre"], ["groupe", "🏢 Groupe"], ["exports", "📤 Exports"]];
+  const onglets = [["controles", `🤖 Contrôles (${d.resume.bloquants + d.resume.aVerifier})`], ["blocs", `🗂 Révision par blocs (${d.resumeCycles?.supervises || 0}/${d.resumeCycles?.total || 0})`], ["mois", "📅 Revue du mois"], ["echanges", `💬 Échanges (${(echanges?.resume ?? d.demandes)?.ouvertes + (echanges?.resume ?? d.demandes)?.repondues || 0})`], ["nouveautes", `🆕 Nouveautés (${nv.nb})`], ["journal", "📋 Journal"], ["balance", "⚖️ Balance mois par mois"], ["grandlivre", "📒 Grand livre"], ["lettrage", "🔗 Lettrage"], ["groupe", "🏢 Groupe"], ["exports", "📤 Exports"]];
   const expert = d.acces.role === "expert";
   const bilan = d.bilan;
   const VISA: Record<string, [string, string]> = { non_vise: ["Bilan non visé", C.muted], vise: ["🔏 Bilan visé", C.gold], modifie_apres_visa: ["⚠️ Modifié après le visa", C.red] };
@@ -682,6 +707,54 @@ function Dossier({ accesId, onRetour, showToast }: any) {
           </tbody>
         </table></div>
       </div>)}
+    </Card>}
+
+    {onglet === "lettrage" && <Card>
+      {!lettrage ? <div style={{ fontSize: 12, color: C.muted }}>Le robot relie les factures et leurs paiements…</div> : <>
+        <div style={{ fontSize: 12, color: C.muted, marginBottom: 10, lineHeight: 1.6 }}>Le robot relie chaque facture à son paiement (même numéro de pièce, sinon même montant quand il n’y a qu’une possibilité). Une lettre en minuscules = payée en partie. Cochez des lignes dont le total tombe juste pour les relier vous-même.{lettrage.manuelsIgnores ? <span style={{ color: C.orange }}> · {lettrage.manuelsIgnores} lettrage(s) fait(s) à la main ne tombe(nt) plus juste (écriture modifiée) : à refaire.</span> : null}</div>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
+          {(lettrage.resume || []).map((r: any) => <button key={r.categorie} onClick={() => { setCatLettrage(r.categorie); setSelection({ tiers: "", cles: [] }); }} style={{ background: catLettrage === r.categorie ? C.gold + "22" : C.card2, border: `1px solid ${catLettrage === r.categorie ? C.gold : C.border}`, borderRadius: 8, padding: "8px 12px", cursor: "pointer", textAlign: "left", fontFamily: "inherit", color: C.text }}>
+            <div style={{ fontSize: 12, fontWeight: 700 }}>{({ clients: "Clients", fournisseurs: "Fournisseurs", personnel: "Salariés", groupe: "Groupe" } as any)[r.categorie]}</div>
+            <div style={{ fontSize: 11, color: r.nonLettrees ? C.orange : C.green }}>{r.taux} % relié · {r.nonLettrees} ligne(s) ouverte(s)</div>
+          </button>)}
+          <label style={{ fontSize: 12, color: C.muted, display: "flex", alignItems: "center", gap: 6, marginLeft: "auto" }}><input type="checkbox" checked={voirTout} onChange={e => setVoirTout(e.target.checked)} /> Voir aussi les tiers tout reliés</label>
+        </div>
+        {(() => {
+          const liste = (lettrage.tiers || []).filter((t: any) => t.categorie === catLettrage && (voirTout || t.nonLettrees.length || t.lettres.some((l: any) => l.partiel)));
+          if (!(lettrage.resume || []).length) return <div style={{ fontSize: 12, color: C.muted }}>Aucun compte de tiers dans cette comptabilité.</div>;
+          if (!liste.length) return <div style={{ fontSize: 12, color: C.green }}>✅ Tout est relié dans cette catégorie.</div>;
+          return liste.map((t: any) => {
+            const idT = `${t.compte}|${t.aux}`;
+            const choisies = selection.tiers === idT ? selection.cles : [];
+            const totalSel = Math.round(t.nonLettrees.filter((l: any) => choisies.includes(l.cle)).reduce((s: number, l: any) => s + l.montant, 0) * 100) / 100;
+            const basculer = (cle: string) => setSelection(sel => { const c = sel.tiers === idT ? sel.cles : []; return { tiers: idT, cles: c.includes(cle) ? c.filter(x => x !== cle) : [...c, cle] }; });
+            const lignes = [...t.nonLettrees.map((l: any) => ({ ...l, lettre: null })), ...t.lettres.flatMap((g: any) => (voirTout || g.partiel ? g.lignes.map((l: any) => ({ ...l, lettre: g.lettre, groupe: g })) : []))].sort((a: any, b: any) => String(a.date).localeCompare(String(b.date)));
+            return <div key={idT} style={{ border: `1px solid ${C.border}`, borderRadius: 8, padding: 10, marginBottom: 10 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap", marginBottom: 6 }}>
+                <div style={{ fontSize: 13, fontWeight: 700, color: C.text }}>{t.libelle || t.aux || "Sans compte auxiliaire"} <span style={{ fontSize: 11, color: C.muted, fontWeight: 400 }}>{t.compte}{t.aux ? ` · ${t.aux}` : ""}</span></div>
+                <div style={{ fontSize: 12, color: Math.abs(t.solde) >= 0.01 ? C.orange : C.green }}>{Math.abs(t.solde) >= 0.01 ? `Reste ${m(Math.abs(t.solde))} ${t.solde > 0 ? "à recevoir" : "à payer"}` : "Soldé"}</div>
+              </div>
+              <div style={{ overflowX: "auto" }}><table style={{ width: "100%", borderCollapse: "collapse" }}>
+                <thead><tr><th style={th}></th><th style={th}>Date</th><th style={th}>Jnl</th><th style={th}>Pièce</th><th style={th}>Libellé</th><th style={{ ...th, textAlign: "right" }}>Débit</th><th style={{ ...th, textAlign: "right" }}>Crédit</th><th style={th}>Lettre</th></tr></thead>
+                <tbody>{lignes.map((l: any) => <tr key={l.cle} style={{ opacity: l.lettre && !l.groupe?.partiel ? 0.6 : 1 }}>
+                  <td style={td}>{!l.lettre && <input type="checkbox" checked={choisies.includes(l.cle)} onChange={() => basculer(l.cle)} />}</td>
+                  <td style={{ ...td, whiteSpace: "nowrap" }}>{dateFr(l.date)}</td><td style={td}>{l.journal}</td><td style={td}>{l.piece}</td><td style={td}>{l.libelle}{t.delettrees.includes(l.cle) && <span style={{ color: C.muted }}> (mis à part)</span>}</td>
+                  <td style={tdN}>{l.debit ? m(l.debit) : ""}</td><td style={tdN}>{l.credit ? m(l.credit) : ""}</td>
+                  <td style={{ ...td, whiteSpace: "nowrap" }}>{l.lettre ? <><b style={{ color: l.groupe?.partiel ? C.orange : C.green }}>{l.lettre}</b> <span style={{ fontSize: 10, color: C.muted }}>{({ manuel: "cabinet", annulation: "annulation", piece: "n° de pièce", montant: "montant", solde: "solde nul" } as any)[l.groupe?.mode] || ""}</span> <button onClick={() => actionSurLettrage(t, { action: "delettrer", lettre: l.lettre }, `✅ Lettre ${l.lettre} défaite`)} disabled={actionLettrage} style={{ background: "none", border: "none", color: C.muted, cursor: "pointer", fontSize: 11, padding: 0, fontFamily: "inherit", textDecoration: "underline" }}>défaire</button></> : <span style={{ color: C.muted }}>—</span>}</td>
+                </tr>)}</tbody>
+              </table></div>
+              <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 8, flexWrap: "wrap" }}>
+                {choisies.length > 0 && <>
+                  <span style={{ fontSize: 12, color: totalSel === 0 ? C.green : C.orange }}>{choisies.length} ligne(s) · {totalSel === 0 ? "le total tombe juste" : `écart ${m(Math.abs(totalSel))}`}</span>
+                  <Btn onClick={() => actionSurLettrage(t, { action: "lettrer", cles: choisies }, "✅ Lignes reliées")} disabled={actionLettrage || totalSel !== 0 || choisies.length < 2} style={{ padding: "6px 12px", fontSize: 12 }}>Relier ces lignes</Btn>
+                  <BtnGhost onClick={() => setSelection({ tiers: "", cles: [] })}>Annuler</BtnGhost>
+                </>}
+                {t.delettrees.length > 0 && <BtnGhost onClick={() => actionSurLettrage(t, { action: "rendre_au_robot" }, "✅ Le robot peut de nouveau relier ces lignes")} disabled={actionLettrage}>Rendre au robot ({t.delettrees.length} ligne(s) mise(s) à part)</BtnGhost>}
+              </div>
+            </div>;
+          });
+        })()}
+      </>}
     </Card>}
 
     {onglet === "exports" && <Card>
