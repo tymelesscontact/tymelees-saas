@@ -134,8 +134,9 @@ export async function POST(req: NextRequest) {
     const cle = cleFournisseurCharge(body.fournisseur);
     if (cle.length < 3) return NextResponse.json({ error: 'Fournisseur invalide' }, { status: 400 });
     const { error } = await sb.from('charges_suggestions_ecartees').insert({ tenant_id: tenantId, company_id: await societe(), cle: cle.slice(0, 120) });
+    if (error?.code === '23505') return NextResponse.json({ success: true }); // deja ecartee
     if (colonneAbsente(error) || error?.code === '42P01' || error?.code === 'PGRST205') return NextResponse.json({ error: BASE_A_JOUR }, { status: 503 });
-    if (error && error.code !== '23505') return NextResponse.json({ error: 'Enregistrement impossible' }, { status: 500 });
+    if (error) return NextResponse.json({ error: 'Enregistrement impossible' }, { status: 500 });
     return NextResponse.json({ success: true });
   }
 
