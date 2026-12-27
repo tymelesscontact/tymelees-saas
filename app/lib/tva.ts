@@ -20,14 +20,16 @@ import type { TxCompta, FactureCompta, NoteFraisCompta, FactureAchatCompta, Banq
 type Ligne = Record<string, any>;
 
 export type RegimeTva = 'franchise' | 'mensuel' | 'trimestriel' | 'annuel';
-export type ParametresFiscaux = { regime_tva: RegimeTva; exigibilite: 'encaissements' | 'debits'; impot: 'is' | 'ir'; jour_limite: number; confirme: boolean };
+// depuis : jour ou les reglages ont ete confirmes. Les echeances d'avant ne sont jamais « en retard » :
+// c'etait l'ancien comptable (ou rien n'etait suivi dans Xyra).
+export type ParametresFiscaux = { regime_tva: RegimeTva; exigibilite: 'encaissements' | 'debits'; impot: 'is' | 'ir'; jour_limite: number; confirme: boolean; depuis?: string | null };
 export const REGIMES_TVA: { id: RegimeTva; libelle: string; detail: string }[] = [
   { id: 'franchise', libelle: 'Franchise en base (pas de TVA)', detail: 'Tu ne factures pas de TVA et tu ne la récupères pas : aucune déclaration de TVA.' },
   { id: 'mensuel', libelle: 'Réel normal — CA3 chaque mois', detail: 'Une déclaration CA3 chaque mois, pour le mois précédent.' },
   { id: 'trimestriel', libelle: 'Réel normal — CA3 chaque trimestre', detail: 'Possible quand la TVA de l’année est inférieure à 4 000 € : une CA3 par trimestre.' },
   { id: 'annuel', libelle: 'Réel simplifié — CA12 une fois par an', detail: 'Une déclaration CA12 par an, avec deux acomptes (juillet et décembre).' },
 ];
-export const PARAMETRES_DEFAUT: ParametresFiscaux = { regime_tva: 'mensuel', exigibilite: 'encaissements', impot: 'is', jour_limite: 19, confirme: false };
+export const PARAMETRES_DEFAUT: ParametresFiscaux = { regime_tva: 'mensuel', exigibilite: 'encaissements', impot: 'is', jour_limite: 19, confirme: false, depuis: null };
 
 export type TypeDeclaration = 'CA3' | 'CA12' | 'acompte';
 export type Ajustements = { tva_due?: number | null; tva_deductible?: number | null; credit_anterieur?: number | null; montant?: number | null; motif?: string | null };
@@ -73,6 +75,7 @@ export function parametresFiscaux(row: Ligne | null | undefined): ParametresFisc
     impot: row.impot === 'ir' ? 'ir' : 'is',
     jour_limite: jour >= 1 && jour <= 31 ? jour : PARAMETRES_DEFAUT.jour_limite,
     confirme: true,
+    depuis: /^\d{4}-\d{2}-\d{2}/.test(String(row.created_at || '')) ? String(row.created_at).slice(0, 10) : null,
   };
 }
 
@@ -298,7 +301,7 @@ export function ecartDeclaration(depose: CalculTva | null | undefined, recalcul:
   return Math.abs(a) >= TOLERANCE || Math.abs(b) >= TOLERANCE ? r2(a - b) || TOLERANCE : 0;
 }
 
-export type StatutPeriode = 'en_cours' | 'a_deposer' | 'en_retard' | 'deposee' | 'validee';
+export type StatutPeriode = 'en_cours' | 'a_deposer' | 'en_retard' | 'deposee' | 'validee' | 'avant_suivi';
 export type PeriodeEtat = PeriodeTva & { statut: StatutPeriode; jours: number; declaration: DeclarationTva | null; calcul: CalculTva; recalcul: CalculTva; ecart: number };
 
 const joursEntre = (a: string, b: string) => Math.round((new Date(`${a}T12:00:00`).getTime() - new Date(`${b}T12:00:00`).getTime()) / 86400000);
@@ -332,7 +335,8 @@ export function situationTva(x: { docs: DocsTva; params: ParametresFiscaux; decl
     const deposee = d?.statut === 'deposee' && d.montants ? d.montants : null;
     const calcul = deposee || recalcul;
     if (per.type !== 'acompte') credit = n(calcul.credit);
-    const statut: StatutPeriode = deposee ? (d?.valide_le ? 'validee' : 'deposee') : per.fin >= x.aujourdhui ? 'en_cours' : per.limite < x.aujourdhui ? 'en_retard' : 'a_deposer';
+    const suivi = x.params.depuis || x.aujourdhui;
+    const statut: StatutPeriode = deposee ? (d?.valide_le ? 'validee' : 'deposee') : per.fin >= x.aujourdhui ? 'en_cours' : per.limite < suivi ? 'avant_suivi' : per.limite < x.aujourdhui ? 'en_retard' : 'a_deposer';
     res.push({ ...per, statut, jours: joursEntre(per.limite, x.aujourdhui), declaration: d, calcul, recalcul, ecart: deposee ? ecartDeclaration(deposee, recalcul) : 0 });
   }
   return res;
@@ -422,7 +426,9 @@ export function calendrierFiscal(x: {
     res.push({ cle: e.cle, categorie: e.categorie, libelle: e.libelle, limite: e.limite, montant: e.montant, detail: e.detail, aConfirmer: e.aConfirmer, periode: e.periode, statut: e.statut || statut(e.limite, fait), jours: joursEntre(e.limite, x.aujourdhui) });
   };
 
+  const suivi = x.params.depuis || x.aujourdhui;
   for (const p of x.periodes) {
+    if (p.statut === 'avant_suivi') continue;
     const fait = p.statut === 'deposee' || p.statut === 'validee';
     ajoute({
       cle: p.cle, categorie: 'tva', libelle: p.libelle, limite: p.limite, montant: p.calcul.aPayer || null, periode: p.cle, aConfirmer: p.aConfirmer, fait,
@@ -466,8 +472,9 @@ export function calendrierFiscal(x: {
   const min = veille(plusMois(x.aujourdhui, -3)), max = plusMois(x.aujourdhui, 12);
   return res
     .filter(e => e.limite <= max && (e.limite >= min || e.statut === 'en_retard'))
-    // Rien avant le debut de la compta dans Xyra (l'ancien comptable s'en occupait)
+    // Rien avant le debut de la compta dans Xyra, ni avant le suivi fiscal (l'ancien comptable s'en occupait)
     .filter(e => !x.debut || e.limite >= x.debut)
+    .filter(e => e.statut === 'fait' || e.limite >= suivi)
     // Une echeance tres ancienne jamais faite (avant la compta dans Xyra) n'encombre pas le calendrier
     .filter(e => !(e.statut === 'en_retard' && e.limite < plusMois(x.aujourdhui, -15)))
     .sort((a, b) => a.limite.localeCompare(b.limite) || a.libelle.localeCompare(b.libelle));

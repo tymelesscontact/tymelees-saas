@@ -30,7 +30,7 @@ const champ: CSSProperties = { background: C.card2, border: `1px solid ${C.borde
 const libelle: CSSProperties = { fontSize: 11, color: C.muted, display: "block", marginBottom: 4 };
 
 const STATUT_PERIODE: Record<string, [string, string]> = {
-  en_cours: ["En cours", C.muted], a_deposer: ["À déposer", C.orange], en_retard: ["En retard", C.red], deposee: ["Déposée", C.blue], validee: ["Validée par le cabinet", C.green],
+  en_cours: ["En cours", C.muted], avant_suivi: ["Avant le suivi dans Xyra", C.muted], a_deposer: ["À déposer", C.orange], en_retard: ["En retard", C.red], deposee: ["Déposée", C.blue], validee: ["Validée par le cabinet", C.green],
 };
 const STATUT_ECHEANCE: Record<string, [string, string]> = {
   fait: ["Fait", C.green], en_retard: ["En retard", C.red], bientot: ["Bientôt", C.orange], a_venir: ["À venir", C.muted], en_cours: ["Période en cours", C.muted],
@@ -58,7 +58,7 @@ export function TabTva({ showToast, source, cle, vue = "tva", onChange, onOnglet
       setReglages({ ...x.parametres });
       setOuvrirReglages(!x.parametres?.confirme);
       const periodes: Donnees[] = x.periodes || [];
-      setChoisie(c => (periodes.some(p => p.cle === c) ? c : (periodes.find(p => p.statut === "en_retard" || p.statut === "a_deposer") || periodes.find(p => p.statut !== "en_cours") || periodes[0])?.cle || ""));
+      setChoisie(c => (periodes.some(p => p.cle === c) ? c : (periodes.find(p => p.statut === "en_retard" || p.statut === "a_deposer") || periodes.find(p => p.statut !== "en_cours" && p.statut !== "avant_suivi") || periodes[0])?.cle || ""));
     } catch { if (pour.current === moi) setD({ erreur: "Lecture impossible" }); }
   };
   useEffect(() => { pour.current = cle; setD(null); charger(); }, [cle]); // eslint-disable-line react-hooks/exhaustive-deps, react-hooks/set-state-in-effect
@@ -203,6 +203,7 @@ export function TabTva({ showToast, source, cle, vue = "tva", onChange, onOnglet
           <span data-testid="declaration-statut"><Pill color={(STATUT_PERIODE[p.statut] || ["", C.muted])[1]}>{(STATUT_PERIODE[p.statut] || [p.statut])[0]}</Pill></span>
         </div>
         {p.ecart ? <div data-testid="declaration-ecart" style={{ background: `${C.red}12`, border: `1px solid ${C.red}44`, borderRadius: 8, padding: 10, fontSize: 12, marginBottom: 10 }}>⚠️ Des pièces ont changé depuis le dépôt. Aujourd’hui Xyra calcule {fmt(p.recalcul?.collectee || 0, devise)} de TVA collectée et {fmt(p.recalcul?.totalDeductible || 0, devise)} de TVA déductible. Régularise sur la prochaine déclaration (ligne saisie à la main) ou dépose une déclaration rectificative.</div> : null}
+        {p.statut === "avant_suivi" && <div style={{ fontSize: 12, color: C.muted, marginBottom: 10 }}>Échéance passée avant que le suivi fiscal commence dans Xyra : déclarée par ton ancien comptable ou à part. Si tu l’as déposée, tu peux la marquer déposée ici pour que la compta passe l’écriture de TVA.</div>}
         {p.statut === "en_cours" && <div style={{ fontSize: 12, color: C.muted, marginBottom: 10 }}>Période en cours : les montants bougeront jusqu’au {dateFr(p.fin)}.</div>}
         <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
           <thead><tr style={{ color: C.muted, fontSize: 10, textAlign: "left" }}><th style={{ padding: 6, width: 56 }}>{d.france ? "Ligne" : ""}</th><th style={{ padding: 6 }}>Libellé</th><th style={{ padding: 6, textAlign: "right" }}>Base HT</th><th style={{ padding: 6, textAlign: "right" }}>TVA</th></tr></thead>
