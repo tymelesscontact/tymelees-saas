@@ -412,6 +412,7 @@ export const JOURS_RAPPEL = 7;
 export function calendrierFiscal(x: {
   params: ParametresFiscaux; periodes: PeriodeEtat[]; aujourdhui: string; pays?: string | null; dateCloture?: string | null;
   faits?: Record<string, string | null>; debut?: string | null; juridiques?: { type: string; libelle: string; limite: string; exercice: number; fait_le: string | null; aConfirmer: boolean; base: string }[];
+  impots?: Record<string, { impot: number; soldeIs: number }>; // impot calcule a la cloture (etape 4b), par exercice
 }): EcheanceFiscale[] {
   const fr = reglesPays(x.pays).code === 'FR';
   const faits = x.faits || {};
@@ -446,14 +447,18 @@ export function calendrierFiscal(x: {
     if (x.params.impot === 'is') {
       for (const fin of [finPrec, finEnCours, plusMoisFin(finEnCours, 12)]) {
         const deb = debutExercice(fin);
+        // Impot de l'exercice precedent calcule a la cloture : acompte = le quart, rien sous 3 000 €
+        const prec = x.impots?.[String(Number(fin.slice(0, 4)) - 1)];
+        const acompte = prec ? (prec.impot > 3000 ? Math.round(prec.impot * 25) / 100 : 0) : null;
         for (const k of [3, 6, 9, 12]) {
           const [a, m] = deb.split('-').map(Number);
           const limite = jourDuMois(a, m - 1 + k - 1, 15);
-          ajoute({ cle: `IS-ACOMPTE:${limite}`, categorie: 'is', libelle: `Acompte d’impôt sur les sociétés n°${k / 3}`, limite, montant: null, aConfirmer: false, detail: 'Seulement si l’impôt de l’an dernier dépasse 3 000 €. Relevé 2571 sur impots.gouv.' });
+          ajoute({ cle: `IS-ACOMPTE:${limite}`, categorie: 'is', libelle: `Acompte d’impôt sur les sociétés n°${k / 3}`, limite, montant: acompte || null, aConfirmer: false, detail: acompte === null ? 'Seulement si l’impôt de l’an dernier dépasse 3 000 €. Relevé 2571 sur impots.gouv.' : acompte ? 'Le quart de l’impôt de l’an dernier (calculé à la clôture). Relevé 2571 sur impots.gouv.' : 'Pas d’acompte : l’impôt de l’an dernier ne dépasse pas 3 000 € (calculé à la clôture).' });
         }
         // Cloture au 31 decembre : le 15 mai ; sinon le 15 du 4e mois apres la cloture
         const solde = fin.slice(5) === '12-31' ? `${Number(fin.slice(0, 4)) + 1}-05-15` : jourDuMois(Number(fin.slice(0, 4)), Number(fin.slice(5, 7)) - 1 + 4, 15);
-        ajoute({ cle: `IS-SOLDE:${fin.slice(0, 4)}`, categorie: 'is', libelle: `Solde de l’impôt sur les sociétés (exercice ${fin.slice(0, 4)})`, limite: solde, montant: null, aConfirmer: false, detail: 'Relevé de solde 2572.' });
+        const imp = x.impots?.[fin.slice(0, 4)];
+        ajoute({ cle: `IS-SOLDE:${fin.slice(0, 4)}`, categorie: 'is', libelle: `Solde de l’impôt sur les sociétés (exercice ${fin.slice(0, 4)})`, limite: solde, montant: imp && imp.soldeIs > 0 ? Math.round(imp.soldeIs * 100) / 100 : null, aConfirmer: false, detail: imp ? (imp.soldeIs > 0 ? 'Impôt calculé à la clôture, moins les acomptes payés. Relevé de solde 2572.' : 'Rien à payer : les acomptes couvrent l’impôt calculé à la clôture (excédent remboursable). Relevé de solde 2572.') : 'Relevé de solde 2572.' });
       }
     }
     // Liasse fiscale (2065 + 2033 ou 2050 ; IR : 2031 ou 2035) de l'exercice clos

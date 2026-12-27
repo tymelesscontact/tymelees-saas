@@ -21,7 +21,9 @@ import { lettrer } from './lettrage';
 import { ecrituresImmobilisations, immosParAchat, resultatImmobilisations, comptesDuBien, comptesImmoDuPlan, type Immobilisation } from './immobilisations';
 import { debutCompta, ecritureOuverture, avantDebut, type OuvertureCompta } from './ouverture';
 import { ecrituresTva, type DeclarationTva } from './tva';
+import { ecrituresCloture, lignesANouveaux, type ClotureCompta } from './cloture';
 export type { DeclarationTva } from './tva';
+export type { ClotureCompta } from './cloture';
 export type { OuvertureCompta } from './ouverture';
 
 /** Mois en cours (AAAA-MM) : les dotations aux amortissements sont passees jusqu'a ce mois inclus. */
@@ -133,7 +135,7 @@ export function numerosComptesBanque(comptes: CompteBanqueCompta[], plan: PlanCo
 }
 
 // Mouvement mis « sans document » : compte selon la raison choisie, sinon compte d'attente (le cabinet tranche)
-const RAISONS_COMPTE: [RegExp, CleCompte][] = [[/frais bancaires/i, 'fraisBancaires'], [/virement entre mes comptes/i, 'virementsInternes'], [/^salaire/i, 'personnel'], [/^paiement de (la )?tva/i, 'tvaADecaisser']];
+const RAISONS_COMPTE: [RegExp, CleCompte][] = [[/frais bancaires/i, 'fraisBancaires'], [/virement entre mes comptes/i, 'virementsInternes'], [/^salaire/i, 'personnel'], [/^paiement de (la )?tva/i, 'tvaADecaisser'], [/imp[oô]t sur les soci[eé]t[eé]s/i, 'impotBenefices']];
 export function compteSansDocument(note: unknown): CleCompte {
   const t = String(note || '').trim();
   return RAISONS_COMPTE.find(([re]) => re.test(t))?.[1] || 'attente';
@@ -255,7 +257,7 @@ function codeClient(nom: string) {
   return 'C' + (base || 'DIVERS');
 }
 
-function ecrituresFEC(wallet: TxCompta[], factures: FactureCompta[], notes: NoteFraisCompta[], plan: PlanComptable = 'PCG', achats: FactureAchatCompta[] = [], banque: BanqueCompta = SANS_BANQUE, immos: Immobilisation[] = [], jusquAu: string = moisEnCours(), ouverture: OuvertureCompta = null, declarations: DeclarationTva[] = []): Ecriture[] {
+function ecrituresFEC(wallet: TxCompta[], factures: FactureCompta[], notes: NoteFraisCompta[], plan: PlanComptable = 'PCG', achats: FactureAchatCompta[] = [], banque: BanqueCompta = SANS_BANQUE, immos: Immobilisation[] = [], jusquAu: string = moisEnCours(), ouverture: OuvertureCompta = null, declarations: DeclarationTva[] = [], clotures: ClotureCompta[] = []): Ecriture[] {
   const K = comptesDuPlan(plan);
   const cp = (cle: CleCompte) => ({ compte: K[cle][0], libCompte: K[cle][1] });
   const ecritures: Ecriture[] = [];
@@ -441,6 +443,9 @@ function ecrituresFEC(wallet: TxCompta[], factures: FactureCompta[], notes: Note
   // Declarations de TVA deposees (etape 4a) : TVA collectee et deductible soldees vers la TVA a payer ou le credit
   for (const e of ecrituresTva(declarations, plan)) ecritures.push({ ...e, lignes: e.lignes.map(l => ({ ...l })) });
 
+  // Cloture de l'exercice (etape 4b) : inventaire au 31/12 et son extourne, impot, affectation du resultat
+  for (const e of ecrituresCloture(clotures, plan)) ecritures.push({ ...e, lignes: e.lignes.map(l => ({ ...l })) });
+
   // Immobilisations (etape 3d) : entree des biens saisis sans facture, dotations du mois, ventes et mises au rebut
   const debut = debutCompta(ouverture);
   for (const e of ecrituresImmobilisations(immos, achatsParId, plan, jusquAu, debut)) ecritures.push({ ...e, lignes: e.lignes.map(l => ({ ...l })) });
@@ -460,9 +465,9 @@ const dateFEC = (d: Date) => `${d.getFullYear()}${String(d.getMonth() + 1).padSt
 export const ENTETE_FEC = ['JournalCode', 'JournalLib', 'EcritureNum', 'EcritureDate', 'CompteNum', 'CompteLib', 'CompAuxNum', 'CompAuxLib', 'PieceRef', 'PieceDate', 'EcritureLib', 'Debit', 'Credit', 'EcritureLet', 'DateLet', 'ValidDate', 'Montantdevise', 'Idevise'];
 
 /** Contenu du FEC d'une annee civile + nom de fichier reglementaire. */
-export function genererFEC(wallet: TxCompta[], factures: FactureCompta[], notes: NoteFraisCompta[], annee: number, siren?: string | null, plan: PlanComptable = 'PCG', nomSociete?: string | null, achats: FactureAchatCompta[] = [], banque: BanqueCompta = SANS_BANQUE, immos: Immobilisation[] = [], jusquAu: string = moisEnCours(), ouverture: OuvertureCompta = null, declarations: DeclarationTva[] = []) {
+export function genererFEC(wallet: TxCompta[], factures: FactureCompta[], notes: NoteFraisCompta[], annee: number, siren?: string | null, plan: PlanComptable = 'PCG', nomSociete?: string | null, achats: FactureAchatCompta[] = [], banque: BanqueCompta = SANS_BANQUE, immos: Immobilisation[] = [], jusquAu: string = moisEnCours(), ouverture: OuvertureCompta = null, declarations: DeclarationTva[] = [], clotures: ClotureCompta[] = []) {
   const debut = new Date(annee, 0, 1), fin = new Date(annee + 1, 0, 1);
-  const toutes = ecrituresFEC(wallet, factures, notes, plan, achats, banque, immos, jusquAu, ouverture, declarations)
+  const toutes = ecrituresFEC(wallet, factures, notes, plan, achats, banque, immos, jusquAu, ouverture, declarations, clotures)
     .filter(e => !isNaN(e.date.getTime()))
     .map(e => ({ ...e, lignes: e.lignes.filter(l => arrondi(l.debit) !== 0 || arrondi(l.credit) !== 0) }))
     .filter(e => e.lignes.length >= 2);
@@ -473,15 +478,21 @@ export function genererFEC(wallet: TxCompta[], factures: FactureCompta[], notes:
     lignes_ecriture: e.lignes.map((l, k) => ({ id: `e${i}l${k}`, compte: l.compte, compte_aux: l.aux || null, lib_aux: l.libAux || null, debit: l.debit, credit: l.credit })),
   })), plan).parLigne;
   const indexDe = new Map(toutes.map((e, i) => [e, i]));
-  const ecritures = toutes
-    .filter(e => e.date >= debut && e.date < fin)
+  // A-nouveaux (etape 4b) : soldes des comptes de bilan au 31/12 precedent et resultats des annees passees
+  const lignesAN = lignesANouveaux(toutes.filter(e => e.date < debut).flatMap(e => e.lignes.map(l => ({ annee: e.date.getFullYear(), compte: l.compte, libCompte: l.libCompte, aux: l.aux, libAux: l.libAux, debit: l.debit, credit: l.credit }))), annee, plan);
+  const reprise: Ecriture[] = lignesAN.length >= 2 ? [{ journal: 'AN', libJournal: JOURNAUX.AN, date: new Date(annee, 0, 1, 12), piece: `AN-${annee}`, libelle: `A-nouveaux au 01/01/${annee}`, lignes: lignesAN }] : [];
+  const ecritures = [...reprise, ...toutes
+    .filter(e => e.date >= debut && e.date < fin)]
     // Les a-nouveaux ouvrent l'exercice (A47 A-1 : reprise des soldes en tete du fichier)
     .sort((a, b) => (a.journal === 'AN' ? 0 : 1) - (b.journal === 'AN' ? 0 : 1) || a.date.getTime() - b.date.getTime());
 
   const lignes = [ENTETE_FEC.join('\t')];
   let desequilibres = 0;
+  // Les a-nouveaux ont leur propre numero (AN{annee}000001, comme le FEC du cabinet) : les numeros
+  // des autres ecritures restent ceux d'avant la cloture
+  const decalage = reprise.length;
   ecritures.forEach((e, i) => {
-    const num = `${e.journal}${String(i + 1).padStart(6, '0')}`;
+    const num = e.journal === 'AN' ? `AN${annee}000001` : `${e.journal}${String(i + 1 - decalage).padStart(6, '0')}`;
     const d = dateFEC(e.date);
     const totalD = arrondi(e.lignes.reduce((a, l) => a + l.debit, 0));
     const totalC = arrondi(e.lignes.reduce((a, l) => a + l.credit, 0));
@@ -533,9 +544,9 @@ function hacher(s: string) {
  * document d'origine. L'empreinte est calculee sur les montants d'origine : un simple changement
  * de taux de change ne fait pas croire qu'un document a change.
  */
-export function ecrituresAEnregistrer(wallet: TxCompta[], factures: FactureCompta[], notes: NoteFraisCompta[], plan: PlanComptable = 'PCG', achats: FactureAchatCompta[] = [], banque: BanqueCompta = SANS_BANQUE, immos: Immobilisation[] = [], jusquAu: string = moisEnCours(), ouverture: OuvertureCompta = null, declarations: DeclarationTva[] = []): EcritureEnregistrable[] {
+export function ecrituresAEnregistrer(wallet: TxCompta[], factures: FactureCompta[], notes: NoteFraisCompta[], plan: PlanComptable = 'PCG', achats: FactureAchatCompta[] = [], banque: BanqueCompta = SANS_BANQUE, immos: Immobilisation[] = [], jusquAu: string = moisEnCours(), ouverture: OuvertureCompta = null, declarations: DeclarationTva[] = [], clotures: ClotureCompta[] = []): EcritureEnregistrable[] {
   const res: EcritureEnregistrable[] = [];
-  for (const e of ecrituresFEC(wallet, factures, notes, plan, achats, banque, immos, jusquAu, ouverture, declarations)) {
+  for (const e of ecrituresFEC(wallet, factures, notes, plan, achats, banque, immos, jusquAu, ouverture, declarations, clotures)) {
     if (!e.source?.id || isNaN(e.date.getTime())) continue;
     const lignes = e.lignes.filter(l => arrondi(l.debit) !== 0 || arrondi(l.credit) !== 0);
     if (lignes.length < 2) continue;

@@ -11,7 +11,7 @@ const dateFr = (d?: string | null) => (d ? new Date(String(d).slice(0, 10) + "T1
 const quand = (d?: string | null) => (d ? new Date(d).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "jamais");
 const masque = (iban?: string) => { const s = String(iban || "").replace(/\s/g, ""); return s.length > 8 ? `${s.slice(0, 4)} •••• ${s.slice(-4)}` : s; };
 const PAYS = [["FR", "France"], ["BE", "Belgique"], ["LU", "Luxembourg"], ["ES", "Espagne"], ["IT", "Italie"], ["DE", "Allemagne"], ["NL", "Pays-Bas"], ["PT", "Portugal"], ["IE", "Irlande"], ["AT", "Autriche"], ["FI", "Finlande"], ["SE", "Suède"], ["DK", "Danemark"], ["NO", "Norvège"], ["PL", "Pologne"], ["LT", "Lituanie"], ["LV", "Lettonie"], ["EE", "Estonie"]];
-const SANS_DOC = ["Virement entre mes comptes", "Frais bancaires", "Apport ou prêt", "Impôts ou cotisations", "Paiement de TVA", "Salaire", "Remboursement personnel"];
+const SANS_DOC = ["Virement entre mes comptes", "Frais bancaires", "Apport ou prêt", "Impôts ou cotisations", "Paiement de TVA", "Paiement d’impôt sur les sociétés", "Salaire", "Remboursement personnel"];
 const NOMS_DOC: Record<string, string> = { facture: "Facture client", achat: "Facture fournisseur", wallet: "Paiement Wallet" };
 const bouton = (couleur: string, plein = false) => ({ background: plein ? couleur : "transparent", color: plein ? "#000" : couleur, border: `1px solid ${couleur}`, borderRadius: 6, padding: "4px 10px", fontSize: 11, cursor: "pointer", fontFamily: "inherit", fontWeight: 600 as const });
 

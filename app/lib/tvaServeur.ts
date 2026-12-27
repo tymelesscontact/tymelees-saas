@@ -1,10 +1,11 @@
 import { NextResponse } from 'next/server';
-import { tout, duDossier, achatsDuDossier, banqueDuDossier, immosDuDossier, ouvertureDuDossier, declarationsDuDossier, synchroniser, lireDossier, type Sb, type Dossier } from './comptaEnregistree';
+import { tout, duDossier, achatsDuDossier, banqueDuDossier, immosDuDossier, ouvertureDuDossier, declarationsDuDossier, cloturesDuDossier, synchroniser, lireDossier, type Sb, type Dossier } from './comptaEnregistree';
 import { donneesEnDevise, achatsEnDevise, banqueEnDevise } from './comptabilite';
 import { tauxDuJour, convertir } from './tauxChange';
 import { debutCompta } from './ouverture';
 import { echeancesSociete } from './echeancesJuridiques';
 import { reglesPays } from './pays';
+import { impotsParAnnee } from './cloture';
 import { echapHtml } from './walletValidation';
 import {
   parametresFiscaux, situationTva, calculerTva, calendrierFiscal, echeancesARappeler, resumeCalendrier, REGIMES_TVA,
@@ -26,7 +27,7 @@ export const BASE_A_JOUR_TVA = 'La base de données doit être mise à jour (scr
 const moisEntre = (debut: string, fin: string) => { const res: string[] = []; let [a, m] = debut.split('-').map(Number); const f = fin.slice(0, 7); for (;;) { const p = `${a}-${String(m).padStart(2, '0')}`; if (p > f) return res; res.push(p); m++; if (m > 12) { m = 1; a++; } } };
 
 /** Pays et date de cloture du dossier (la societe, sinon le compte). */
-async function identiteDossier(sb: Sb, tenantId: string, dossier: Dossier) {
+export async function identiteDossier(sb: Sb, tenantId: string, dossier: Dossier) {
   if (dossier.companyId) {
     const { data } = await sb.from('companies').select('pays,date_cloture,nom').eq('id', dossier.companyId).eq('tenant_id', tenantId).maybeSingle();
     return { pays: data?.pays || 'FR', dateCloture: String(data?.date_cloture || '12-31'), nom: data?.nom || null };
@@ -52,7 +53,7 @@ export async function documentsTva(sb: Sb, tenantId: string, dossier: Dossier): 
   return { wallet: cd.wallet, factures: cd.factures, notes: cd.notes, achats: achatsEnDevise(achats, cible), banque: banqueEnDevise(banque, cible), immos };
 }
 
-async function parametresDuDossier(sb: Sb, tenantId: string, companyId: string | null) {
+export async function parametresDuDossier(sb: Sb, tenantId: string, companyId: string | null) {
   const { data, error } = await duDossier(sb.from('parametres_fiscaux').select('*').eq('tenant_id', tenantId), companyId).maybeSingle();
   if (error) { if (tableAbsente(error)) return { row: null, baseAJour: false }; throw error; }
   return { row: data || null, baseAJour: true };
@@ -72,7 +73,7 @@ async function obligationsJuridiques(sb: Sb, tenantId: string, companyId: string
 
 /** Tout ce qu'il faut pour la TVA et le calendrier d'un dossier (docs deja charges : passes en option). */
 export async function contexteTva(sb: Sb, tenantId: string, dossier: Dossier, docs?: DocsTva) {
-  const [p, declarations, faits, ouverture, identite, oblig, periodes, documents] = await Promise.all([
+  const [p, declarations, faits, ouverture, identite, oblig, periodes, documents, clotures] = await Promise.all([
     parametresDuDossier(sb, tenantId, dossier.companyId),
     declarationsDuDossier(sb, tenantId, dossier.companyId),
     faitsDuDossier(sb, tenantId, dossier.companyId),
@@ -81,6 +82,7 @@ export async function contexteTva(sb: Sb, tenantId: string, dossier: Dossier, do
     obligationsJuridiques(sb, tenantId, dossier.companyId),
     duDossier(sb.from('periodes_comptables').select('periode').eq('tenant_id', tenantId).eq('statut', 'verrouillee'), dossier.companyId).then((r: Ligne) => (r.data || []).map((x: Ligne) => String(x.periode))),
     docs ? Promise.resolve(docs) : documentsTva(sb, tenantId, dossier),
+    cloturesDuDossier(sb, tenantId, dossier.companyId),
   ]);
   const params = parametresFiscaux(p.row);
   const jour = aujourdhui();
@@ -88,7 +90,7 @@ export async function contexteTva(sb: Sb, tenantId: string, dossier: Dossier, do
   const situation = situationTva({ docs: documents, params, declarations, aujourdhui: jour, debut, dateCloture: identite.dateCloture, pays: identite.pays });
   const juridiques = echeancesSociete({ pays: identite.pays, date_cloture: identite.dateCloture }, oblig.map(o => ({ type: String(o.type), exercice: Number(o.exercice), fait_le: o.fait_le || null })));
   const faitsParCle = Object.fromEntries(faits.filter(f => f.fait_le).map(f => [String(f.cle), String(f.fait_le)]));
-  const calendrier = calendrierFiscal({ params, periodes: situation, aujourdhui: jour, pays: identite.pays, dateCloture: identite.dateCloture, faits: faitsParCle, debut, juridiques });
+  const calendrier = calendrierFiscal({ params, periodes: situation, aujourdhui: jour, pays: identite.pays, dateCloture: identite.dateCloture, faits: faitsParCle, debut, juridiques, impots: impotsParAnnee(clotures) });
   return { params, baseAJour: p.baseAJour, declarations, situation, calendrier, faits, docs: documents, debut, identite, verrous: new Set(periodes as string[]), jour };
 }
 

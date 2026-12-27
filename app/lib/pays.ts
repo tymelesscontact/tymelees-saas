@@ -126,7 +126,9 @@ export type CleCompte = 'clients' | 'ventes' | 'tvaCollectee' | 'tvaDeductible' 
   // Banque (etape 3b) : mouvement pas encore explique, virement entre ses comptes, frais de la banque
   | 'attente' | 'virementsInternes' | 'fraisBancaires'
   // Declarations de TVA (etape 4a) : TVA a payer apres declaration, credit de TVA a reporter
-  | 'tvaADecaisser' | 'creditTva';
+  | 'tvaADecaisser' | 'creditTva'
+  // Cloture (etape 4b) : impot sur les benefices du (acomptes et solde)
+  | 'impotBenefices';
 
 export const COMPTES: Record<Exclude<PlanComptable, 'LIBRE'>, Record<CleCompte, [string, string]>> = {
   PCG: {
@@ -137,6 +139,7 @@ export const COMPTES: Record<Exclude<PlanComptable, 'LIBRE'>, Record<CleCompte, 
     fraisDefaut: ['625100', 'Voyages et deplacements'], fournisseurs: ['401000', 'Fournisseurs'],
     attente: ['471000', 'Compte d attente'], virementsInternes: ['580000', 'Virements internes'], fraisBancaires: ['627000', 'Services bancaires et assimiles'],
     tvaADecaisser: ['445510', 'TVA a decaisser'], creditTva: ['445670', 'Credit de TVA a reporter'],
+    impotBenefices: ['444000', 'Etat - impots sur les benefices'],
   },
   SYSCOHADA: {
     clients: ['411000', 'Clients'], ventes: ['706000', 'Services vendus'], tvaCollectee: ['443200', 'TVA facturee sur prestations de services'],
@@ -146,6 +149,7 @@ export const COMPTES: Record<Exclude<PlanComptable, 'LIBRE'>, Record<CleCompte, 
     fraisDefaut: ['618100', 'Voyages et deplacements'], fournisseurs: ['401100', 'Fournisseurs'],
     attente: ['471000', 'Comptes d attente'], virementsInternes: ['585000', 'Virements de fonds'], fraisBancaires: ['631000', 'Frais bancaires'],
     tvaADecaisser: ['444100', 'Etat TVA due'], creditTva: ['444900', 'Etat credit de TVA a reporter'],
+    impotBenefices: ['441000', 'Etat impot sur les benefices'],
   },
   CGNC: {
     clients: ['342100', 'Clients'], ventes: ['712400', 'Ventes de services produits au Maroc'], tvaCollectee: ['445500', 'Etat TVA facturee'],
@@ -155,6 +159,7 @@ export const COMPTES: Record<Exclude<PlanComptable, 'LIBRE'>, Record<CleCompte, 
     fraisDefaut: ['614300', 'Deplacements missions et receptions'], fournisseurs: ['441100', 'Fournisseurs'],
     attente: ['350000', 'Comptes transitoires ou d attente'], virementsInternes: ['511500', 'Virements de fonds'], fraisBancaires: ['614700', 'Services bancaires'],
     tvaADecaisser: ['445600', 'Etat TVA due'], creditTva: ['345600', 'Etat credit de TVA'],
+    impotBenefices: ['445300', 'Etat impots sur les resultats'],
   },
 };
 

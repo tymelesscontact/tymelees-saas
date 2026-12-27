@@ -6,6 +6,7 @@ import { lettrer, resumeLettrage, type CompteTiers } from '../../lib/lettrage';
 import { lireImmobilisations, actionImmobilisation } from '../../lib/immobilisationsServeur';
 import { lireOuverture, actionOuverture } from '../../lib/ouvertureServeur';
 import { lireTva, actionTva } from '../../lib/tvaServeur';
+import { lireCloture, actionCloture } from '../../lib/clotureServeur';
 import { personneConnectee, situation, avecNoms, accesDuDossier, ecrituresDuDossier, periodesDuDossier, revueDossier, derniereVisite, dossierDeLAcces, aujourdhui, analyserDossier, cyclesDuDossier, EMAIL_RE, visasDuDossier } from '../../lib/cabinet';
 import { lireDossier } from '../../lib/comptaEnregistree';
 import { demandesDuDossier, resumeDemandes, creerDemande, ajouterMessage, deposerFichier, lienFichier, demanderPiecesManquantes, relancer } from '../../lib/echanges';
@@ -143,7 +144,7 @@ export async function GET(req: NextRequest) {
       const pdf = await genererPdfDossier({
         client: noms.societe || noms.entreprise, cabinet: cab?.nom || 'Cabinet', annee, devise: dossier.devise, plan: dossier.plan, editeLe: new Date().toISOString(),
         resume: resumeControles(an.anomalies), avancement: avancement(an.verrous, an.jour), cycles, anomalies: an.anomalies,
-        balance: balanceMensuelle(an.ecritures, annee), pieces,
+        balance: balanceMensuelle(an.ecritures, annee, dossier.plan), pieces,
         ...(await (async () => {
           const visas = await visasDuDossier(sb, tenantId, companyId);
           const demandes = (await demandesDuDossier(sb, tenantId, companyId, 'cabinet')).filter(x => x.visibilite === 'client' && ['ouverte', 'repondue'].includes(String(x.statut)));
@@ -166,6 +167,12 @@ export async function GET(req: NextRequest) {
       // TVA et calendrier fiscal (etape 4a) : declarations pre-remplies, a verifier et valider
       const res = await lireTva(sb, tenantId, dossier);
       return NextResponse.json({ ...(await res.json()), peutModifier: true, peutValider: true }, { status: res.status });
+    }
+
+    if (action === 'cloture') {
+      // Cloture de l'exercice (etape 4b) : inventaire, impot, cloture et affectation du resultat
+      const res = await lireCloture(sb, tenantId, dossier, searchParams.get('annee'));
+      return NextResponse.json({ ...(await res.json()), peutModifier: true }, { status: res.status });
     }
 
     if (action === 'ouverture') {
@@ -192,11 +199,11 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ ecritures });
     }
 
-    if (action === 'balance') return NextResponse.json(balanceMensuelle(await ecrituresDuDossier(sb, tenantId, companyId), anneeDe(searchParams.get('annee'))));
+    if (action === 'balance') return NextResponse.json(balanceMensuelle(await ecrituresDuDossier(sb, tenantId, companyId), anneeDe(searchParams.get('annee')), dossier.plan));
 
     if (action === 'grandlivre') {
       const compte = searchParams.get('compte');
-      return NextResponse.json({ comptes: grandLivre(await ecrituresDuDossier(sb, tenantId, companyId), anneeDe(searchParams.get('annee')), compte && /^\d{3,10}$/.test(compte) ? compte : null) });
+      return NextResponse.json({ comptes: grandLivre(await ecrituresDuDossier(sb, tenantId, companyId), anneeDe(searchParams.get('annee')), compte && /^\d{3,10}$/.test(compte) ? compte : null, dossier.plan) });
     }
 
     if (action === 'fec' || action === 'fec_zip') {
@@ -439,6 +446,16 @@ export async function POST(req: NextRequest) {
       if (!dossier) return NextResponse.json({ error: 'Société introuvable' }, { status: 404 });
       if (body.op === 'valider' && acces.mode === 'equipe' && acces.role !== 'expert') return NextResponse.json({ error: "En mode équipe, seul l'expert-comptable valide les déclarations" }, { status: 403 });
       return actionTva(sb, String(acces.tenant_id), dossier, { ...body, action: String(body.op || '') }, { cabinet: { email: moi.email } });
+    }
+
+    if (body.action === 'cloture') {
+      // Cloture de l'exercice (etape 4b) : le cabinet passe l'inventaire, calcule l'impot et cloture
+      const acces = await accesDuDossier(sb, moi, body.acces_id);
+      if (!acces) return NextResponse.json({ error: 'Dossier introuvable' }, { status: 404 });
+      const dossier = await dossierDeLAcces(sb, acces);
+      if (!dossier) return NextResponse.json({ error: 'Société introuvable' }, { status: 404 });
+      if (body.op === 'cloturer' && acces.mode === 'equipe' && acces.role !== 'expert') return NextResponse.json({ error: "En mode équipe, seul l'expert-comptable clôture l'exercice" }, { status: 403 });
+      return actionCloture(sb, String(acces.tenant_id), dossier, { ...body, action: String(body.op || '') }, { cabinet: { email: moi.email } });
     }
 
     if (body.action === 'ouverture') {

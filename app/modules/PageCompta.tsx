@@ -9,6 +9,7 @@ import { TabBanque } from "./PageBanque";
 import { TabImmobilisations } from "./PageImmobilisations";
 import { TabOuverture, BandeauSante, sourceEntreprise } from "./PageOuverture";
 import { TabTva, sourceTvaEntreprise } from "./PageTva";
+import { TabCloture, sourceClotureEntreprise } from "./PageCloture";
 import { TabCharges, TabFournisseurs } from "./PageInvestissement";
 import { reglesPays, aIdentiteLegale, sommeFactures } from "../lib/pays";
 
@@ -24,6 +25,7 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
   const[ouverture,setOuverture]=useState<any>(null); // eslint-disable-line @typescript-eslint/no-explicit-any
   const[sante,setSante]=useState<any>(null); // eslint-disable-line @typescript-eslint/no-explicit-any
   const[declarationsTva,setDeclarationsTva]=useState<any[]>([]); // eslint-disable-line @typescript-eslint/no-explicit-any
+  const[clotures,setClotures]=useState<any[]>([]); // eslint-disable-line @typescript-eslint/no-explicit-any
   const[siren,setSiren]=useState("");
   const[anneeFEC,setAnneeFEC]=useState(new Date().getFullYear());
   const[loadingCompta,setLoadingCompta]=useState(true);
@@ -68,6 +70,9 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
       // Declarations de TVA deposees (etape 4a) : leur ecriture entre dans le FEC
       const dRes=await fetch(`/api/tva?declarations=1${pour?`&company_id=${pour}`:""}`).then(r=>r.json()).catch(()=>({}));
       if(actuelle())setDeclarationsTva(Array.isArray(dRes.declarations)?dRes.declarations:[]);
+      // Clotures d'exercice (etape 4b) : inventaire, impot et affectation entrent dans le FEC
+      const clRes=await fetch(`/api/cloture?clotures=1${pour?`&company_id=${pour}`:""}`).then(r=>r.json()).catch(()=>({}));
+      if(actuelle())setClotures(Array.isArray(clRes.clotures)?clRes.clotures:[]);
     }catch(e){console.error("Compta:",e);}
     if(actuelle())setLoadingCompta(false);
   };
@@ -93,7 +98,8 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
   const nomMois=(p:string)=>{const[a,m]=String(p).split("-");return new Date(Number(a),Number(m)-1,1).toLocaleDateString("fr-FR",{month:"long",year:"numeric"});};
   const verrouillerMois=async()=>{
     if(verrouEnCours)return;
-    if(!window.confirm(`Verrouiller ${nomMois(moisAVerrouiller)} ? Plus aucune écriture de ce mois ne pourra être modifiée : une correction passera dans le mois en cours.`))return;
+    const avertDecembre=moisAVerrouiller.endsWith("-12")?"\n\nDécembre : fais plutôt la clôture (onglet 🔒 Clôture). Elle passe l’inventaire et l’impôt au 31/12 puis verrouille décembre elle-même ; verrouiller maintenant les en empêchera.":"";
+    if(!window.confirm(`Verrouiller ${nomMois(moisAVerrouiller)} ? Plus aucune écriture de ce mois ne pourra être modifiée : une correction passera dans le mois en cours.${avertDecembre}`))return;
     setVerrouEnCours(true);
     try{
       const r=await fetch('/api/comptabilite',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'verrouiller',periode:moisAVerrouiller,company_id:activeCompany?.id||null})});
@@ -105,7 +111,7 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
     setVerrouEnCours(false);
   };
 
-  const tabs=[{id:"journal",label:"📋 Journal"},{id:"bilan",label:"📊 Bilan"},{id:"tva",label:"💶 TVA"},{id:"calendrier",label:"📅 Calendrier fiscal"},{id:"achats",label:"🧾 Achats"},{id:"banque",label:"🏦 Banque"},{id:"immobilisations",label:"🏗️ Immobilisations"},{id:"ouverture",label:"🏁 Bilan d’ouverture"},{id:"charges",label:"💸 Charges"},{id:"fournisseurs",label:"🏭 Fournisseurs"},{id:"ia",label:"🤖 IA Fiscale"},{id:"export",label:"📤 Export"},{id:"cabinet",label:"🧑‍💼 Mon cabinet"}];
+  const tabs=[{id:"journal",label:"📋 Journal"},{id:"bilan",label:"📊 Bilan"},{id:"tva",label:"💶 TVA"},{id:"calendrier",label:"📅 Calendrier fiscal"},{id:"achats",label:"🧾 Achats"},{id:"banque",label:"🏦 Banque"},{id:"immobilisations",label:"🏗️ Immobilisations"},{id:"ouverture",label:"🏁 Bilan d’ouverture"},{id:"cloture",label:"🔒 Clôture"},{id:"charges",label:"💸 Charges"},{id:"fournisseurs",label:"🏭 Fournisseurs"},{id:"ia",label:"🤖 IA Fiscale"},{id:"export",label:"📤 Export"},{id:"cabinet",label:"🧑‍💼 Mon cabinet"}];
   if(!hasAccess(plan,"compta",modulesActifs))return <div style={{padding:20}}><UpgradeWall page="compta" plan={plan}/></div>;
 
   // Journal hors taxes, chaque mouvement une seule fois : factures payées (HT), encaissements sans
@@ -144,7 +150,7 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
   const planCompta=reglesCompta.planComptable==="LIBRE"?"PCG":reglesCompta.planComptable;
   const sirenExport=activeCompany&&aIdentiteLegale(activeCompany)?String(activeCompany.immatriculation||activeCompany.siret||""):siren;
   const exportFEC=()=>{
-    const fec=genererFEC(cd.wallet,cd.factures,cd.notes,Number(anneeFEC),sirenExport,planCompta,activeCompany?.nom,achatsCompta,banqueEcran,immos,undefined,ouverture,declarationsTva);
+    const fec=genererFEC(cd.wallet,cd.factures,cd.notes,Number(anneeFEC),sirenExport,planCompta,activeCompany?.nom,achatsCompta,banqueEcran,immos,undefined,ouverture,declarationsTva,clotures);
     if(fec.nbEcritures===0)return showToast(`⚠️ Aucune écriture en ${anneeFEC}`);
     if(fec.desequilibres>0)return showToast(`❌ ${fec.desequilibres} écriture(s) déséquilibrée(s) : export bloqué, contactez le support`);
     const blob=new Blob([fec.contenu],{type:"text/plain;charset=utf-8"});
@@ -177,7 +183,7 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
 
   return <div style={{padding:20}}>
     <div style={{fontSize:18,fontWeight:700,color:C.text,fontFamily:"Georgia,serif",marginBottom:4}}>◉ Comptabilité</div>
-    <div style={{fontSize:11,color:C.muted,marginBottom:16}}>Journal · Bilan · TVA · Calendrier fiscal · Achats · Banque · Immobilisations · Bilan d’ouverture · Charges · Fournisseurs · IA Fiscale — données réelles</div>
+    <div style={{fontSize:11,color:C.muted,marginBottom:16}}>Journal · Bilan · TVA · Calendrier fiscal · Achats · Banque · Immobilisations · Bilan d’ouverture · Clôture · Charges · Fournisseurs · IA Fiscale — données réelles</div>
     <BandeauSante sante={sante} onOnglet={setOnglet}/>
     <div style={{marginBottom:16}}><Tabs tabs={tabs} active={onglet} onChange={setOnglet}/></div>
     {loadingCompta&&<div style={{fontSize:11,color:C.muted,marginBottom:12}}>Chargement des données réelles...</div>}
@@ -236,6 +242,7 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
     {onglet==="achats"&&<TabAchats key={activeCompany?.id||"global"} showToast={showToast} activeCompany={activeCompany} onChange={()=>{loadCompta();enregistrerCompta();}}/>}
     {onglet==="banque"&&<TabBanque key={activeCompany?.id||"global"} showToast={showToast} activeCompany={activeCompany} onChange={()=>{loadCompta();enregistrerCompta();}}/>}
     {onglet==="immobilisations"&&<TabImmobilisations key={activeCompany?.id||"global"} showToast={showToast} activeCompany={activeCompany} onChange={()=>{loadCompta();enregistrerCompta();}}/>}
+    {onglet==="cloture"&&<TabCloture key={`clo-${activeCompany?.id||"global"}`} cle={activeCompany?.id||"global"} showToast={showToast} source={sourceClotureEntreprise(activeCompany?.id)} onChange={()=>{loadCompta();enregistrerCompta();}}/>}
     {onglet==="ouverture"&&<TabOuverture key={activeCompany?.id||"global"} cle={activeCompany?.id||"global"} showToast={showToast} source={sourceEntreprise(activeCompany?.id)} onChange={()=>{loadCompta();enregistrerCompta();}}/>}
     {onglet==="charges"&&<TabCharges showToast={showToast} activeCompany={activeCompany} onOnglet={setOnglet}/>}
     {onglet==="fournisseurs"&&<TabFournisseurs showToast={showToast} activeCompany={activeCompany}/>}
