@@ -19,6 +19,8 @@ import { comptesDuPlan, deviseFacture, type CleCompte, type PlanComptable } from
 import { achatComptabilise, paiementsWalletParAchat, achatPaye, codeFournisseur, compteDeCategorie, compteChargeValide, type FactureAchat } from './achats';
 import { lettrer } from './lettrage';
 import { ecrituresImmobilisations, immosParAchat, resultatImmobilisations, comptesDuBien, comptesImmoDuPlan, type Immobilisation } from './immobilisations';
+import { debutCompta, ecritureOuverture, avantDebut, type OuvertureCompta } from './ouverture';
+export type { OuvertureCompta } from './ouverture';
 
 /** Mois en cours (AAAA-MM) : les dotations aux amortissements sont passees jusqu'a ce mois inclus. */
 export const moisEnCours = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
@@ -165,7 +167,8 @@ function tvaNoteFrais(nf: NoteFraisCompta) {
 }
 
 /** Journal de la periode : recettes HT et depenses, chaque mouvement une seule fois. */
-export function journalCompta(wallet: TxCompta[], factures: FactureCompta[], notes: NoteFraisCompta[], achats: FactureAchatCompta[] = [], banque: BanqueCompta = SANS_BANQUE, immos: Immobilisation[] = [], plan: PlanComptable = 'PCG', jusquAu: string = moisEnCours()): LigneJournal[] {
+export function journalCompta(wallet: TxCompta[], factures: FactureCompta[], notes: NoteFraisCompta[], achats: FactureAchatCompta[] = [], banque: BanqueCompta = SANS_BANQUE, immos: Immobilisation[] = [], plan: PlanComptable = 'PCG', jusquAu: string = moisEnCours(), ouverture: OuvertureCompta = null): LigneJournal[] {
+  const debut = debutCompta(ouverture);
   const refs = refsFacturesDansWallet(wallet);
   const lignes: LigneJournal[] = [];
   // Paiement Wallet d'une facture fournisseur comptabilisee : la depense est deja comptee par la facture (HT)
@@ -210,8 +213,9 @@ export function journalCompta(wallet: TxCompta[], factures: FactureCompta[], not
     if (l.statut !== 'ignoree' || compteSansDocument(l.note) !== 'fraisBancaires' || !n(l.montant)) continue;
     lignes.push({ date: String(l.date_operation || ''), libelle: `Frais bancaires — ${l.libelle || l.contrepartie || ''}`.trim(), montant: arrondi(-n(l.montant)), type: 'depense' });
   }
-  if (immos.length) lignes.push(...resultatImmobilisations(immos, new Map(achats.filter(a => a.id && achatComptabilise(a)).map(a => [String(a.id), a])), plan, jusquAu));
-  return lignes.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+  if (immos.length) lignes.push(...resultatImmobilisations(immos, new Map(achats.filter(a => a.id && achatComptabilise(a)).map(a => [String(a.id), a])), plan, jusquAu, debut));
+  // Bilan d'ouverture (etape 3e) : ce qui precede le debut de la compta dans Xyra est dans les soldes repris
+  return lignes.filter(l => !avantDebut(l.date, debut)).sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
 }
 
 /** TVA collectee sur les encaissements : factures payees (les avoirs negatifs se deduisent). */
@@ -238,9 +242,9 @@ export function tvaDeductibleNotes(notes: NoteFraisCompta[]): number {
 // o = montant de la ligne dans la devise d'origine (seulement pour une donnee convertie)
 type Ligne = { compte: string; libCompte: string; aux?: string; libAux?: string; debit: number; credit: number; o?: number };
 // source = document d'origine (type + id), pour enregistrer l'ecriture en base (app/api/comptabilite)
-type Ecriture = { journal: 'VT' | 'BQ' | 'AC' | 'OD'; libJournal: string; date: Date; piece: string; libelle: string; lignes: Ligne[]; origine?: Origine; source?: { type: string; id: string } };
+type Ecriture = { journal: 'VT' | 'BQ' | 'AC' | 'OD' | 'AN'; libJournal: string; date: Date; piece: string; libelle: string; lignes: Ligne[]; origine?: Origine; source?: { type: string; id: string } };
 
-const JOURNAUX = { VT: 'Ventes', BQ: 'Banque', AC: 'Achats', OD: 'Operations diverses' } as const;
+const JOURNAUX = { VT: 'Ventes', BQ: 'Banque', AC: 'Achats', OD: 'Operations diverses', AN: 'A-nouveaux' } as const;
 // Comptes du paiement sortant, selon le plan comptable (PCG par defaut)
 const cleSortie: Record<string, CleCompte> = { commission: 'commissions', fournisseur: 'achats', remboursement: 'rabais', transfert_sortant: 'groupe', note_frais: 'personnel' };
 
@@ -249,7 +253,7 @@ function codeClient(nom: string) {
   return 'C' + (base || 'DIVERS');
 }
 
-function ecrituresFEC(wallet: TxCompta[], factures: FactureCompta[], notes: NoteFraisCompta[], plan: PlanComptable = 'PCG', achats: FactureAchatCompta[] = [], banque: BanqueCompta = SANS_BANQUE, immos: Immobilisation[] = [], jusquAu: string = moisEnCours()): Ecriture[] {
+function ecrituresFEC(wallet: TxCompta[], factures: FactureCompta[], notes: NoteFraisCompta[], plan: PlanComptable = 'PCG', achats: FactureAchatCompta[] = [], banque: BanqueCompta = SANS_BANQUE, immos: Immobilisation[] = [], jusquAu: string = moisEnCours(), ouverture: OuvertureCompta = null): Ecriture[] {
   const K = comptesDuPlan(plan);
   const cp = (cle: CleCompte) => ({ compte: K[cle][0], libCompte: K[cle][1] });
   const ecritures: Ecriture[] = [];
@@ -433,8 +437,15 @@ function ecrituresFEC(wallet: TxCompta[], factures: FactureCompta[], notes: Note
   }
 
   // Immobilisations (etape 3d) : entree des biens saisis sans facture, dotations du mois, ventes et mises au rebut
-  for (const e of ecrituresImmobilisations(immos, achatsParId, plan, jusquAu)) ecritures.push({ ...e, lignes: e.lignes.map(l => ({ ...l })) });
-  return ecritures;
+  const debut = debutCompta(ouverture);
+  for (const e of ecrituresImmobilisations(immos, achatsParId, plan, jusquAu, debut)) ecritures.push({ ...e, lignes: e.lignes.map(l => ({ ...l })) });
+  if (!debut) return ecritures;
+  // Bilan d'ouverture (etape 3e) : a-nouveaux au jour de debut, rien de ce qui precede (deja dans les soldes repris)
+  const debutDate = new Date(`${debut}T00:00:00`);
+  const res = ecritures.filter(e => isNaN(e.date.getTime()) || e.date >= debutDate);
+  const an = ecritureOuverture(ouverture, immos, achatsParId, plan);
+  if (an) res.unshift({ ...an, lignes: an.lignes.map(l => ({ compte: l.compte, libCompte: l.libCompte, aux: l.aux, libAux: l.libAux, debit: l.debit, credit: l.credit })) });
+  return res;
 }
 
 const champ = (s: unknown) => String(s ?? '').replace(/[\t\r\n|]+/g, ' ').trim();
@@ -444,9 +455,9 @@ const dateFEC = (d: Date) => `${d.getFullYear()}${String(d.getMonth() + 1).padSt
 export const ENTETE_FEC = ['JournalCode', 'JournalLib', 'EcritureNum', 'EcritureDate', 'CompteNum', 'CompteLib', 'CompAuxNum', 'CompAuxLib', 'PieceRef', 'PieceDate', 'EcritureLib', 'Debit', 'Credit', 'EcritureLet', 'DateLet', 'ValidDate', 'Montantdevise', 'Idevise'];
 
 /** Contenu du FEC d'une annee civile + nom de fichier reglementaire. */
-export function genererFEC(wallet: TxCompta[], factures: FactureCompta[], notes: NoteFraisCompta[], annee: number, siren?: string | null, plan: PlanComptable = 'PCG', nomSociete?: string | null, achats: FactureAchatCompta[] = [], banque: BanqueCompta = SANS_BANQUE, immos: Immobilisation[] = [], jusquAu: string = moisEnCours()) {
+export function genererFEC(wallet: TxCompta[], factures: FactureCompta[], notes: NoteFraisCompta[], annee: number, siren?: string | null, plan: PlanComptable = 'PCG', nomSociete?: string | null, achats: FactureAchatCompta[] = [], banque: BanqueCompta = SANS_BANQUE, immos: Immobilisation[] = [], jusquAu: string = moisEnCours(), ouverture: OuvertureCompta = null) {
   const debut = new Date(annee, 0, 1), fin = new Date(annee + 1, 0, 1);
-  const toutes = ecrituresFEC(wallet, factures, notes, plan, achats, banque, immos, jusquAu)
+  const toutes = ecrituresFEC(wallet, factures, notes, plan, achats, banque, immos, jusquAu, ouverture)
     .filter(e => !isNaN(e.date.getTime()))
     .map(e => ({ ...e, lignes: e.lignes.filter(l => arrondi(l.debit) !== 0 || arrondi(l.credit) !== 0) }))
     .filter(e => e.lignes.length >= 2);
@@ -459,7 +470,8 @@ export function genererFEC(wallet: TxCompta[], factures: FactureCompta[], notes:
   const indexDe = new Map(toutes.map((e, i) => [e, i]));
   const ecritures = toutes
     .filter(e => e.date >= debut && e.date < fin)
-    .sort((a, b) => a.date.getTime() - b.date.getTime());
+    // Les a-nouveaux ouvrent l'exercice (A47 A-1 : reprise des soldes en tete du fichier)
+    .sort((a, b) => (a.journal === 'AN' ? 0 : 1) - (b.journal === 'AN' ? 0 : 1) || a.date.getTime() - b.date.getTime());
 
   const lignes = [ENTETE_FEC.join('\t')];
   let desequilibres = 0;
@@ -516,9 +528,9 @@ function hacher(s: string) {
  * document d'origine. L'empreinte est calculee sur les montants d'origine : un simple changement
  * de taux de change ne fait pas croire qu'un document a change.
  */
-export function ecrituresAEnregistrer(wallet: TxCompta[], factures: FactureCompta[], notes: NoteFraisCompta[], plan: PlanComptable = 'PCG', achats: FactureAchatCompta[] = [], banque: BanqueCompta = SANS_BANQUE, immos: Immobilisation[] = [], jusquAu: string = moisEnCours()): EcritureEnregistrable[] {
+export function ecrituresAEnregistrer(wallet: TxCompta[], factures: FactureCompta[], notes: NoteFraisCompta[], plan: PlanComptable = 'PCG', achats: FactureAchatCompta[] = [], banque: BanqueCompta = SANS_BANQUE, immos: Immobilisation[] = [], jusquAu: string = moisEnCours(), ouverture: OuvertureCompta = null): EcritureEnregistrable[] {
   const res: EcritureEnregistrable[] = [];
-  for (const e of ecrituresFEC(wallet, factures, notes, plan, achats, banque, immos, jusquAu)) {
+  for (const e of ecrituresFEC(wallet, factures, notes, plan, achats, banque, immos, jusquAu, ouverture)) {
     if (!e.source?.id || isNaN(e.date.getTime())) continue;
     const lignes = e.lignes.filter(l => arrondi(l.debit) !== 0 || arrondi(l.credit) !== 0);
     if (lignes.length < 2) continue;

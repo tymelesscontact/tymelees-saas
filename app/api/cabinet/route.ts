@@ -4,6 +4,7 @@ import { tout, duDossier, PERIODE_RE, UUID_RE } from '../../lib/comptaEnregistre
 import { lettragesDuDossier } from '../../lib/cabinet';
 import { lettrer, resumeLettrage, type CompteTiers } from '../../lib/lettrage';
 import { lireImmobilisations, actionImmobilisation } from '../../lib/immobilisationsServeur';
+import { lireOuverture, actionOuverture } from '../../lib/ouvertureServeur';
 import { personneConnectee, situation, avecNoms, accesDuDossier, ecrituresDuDossier, periodesDuDossier, revueDossier, derniereVisite, dossierDeLAcces, aujourdhui, analyserDossier, cyclesDuDossier, EMAIL_RE, visasDuDossier } from '../../lib/cabinet';
 import { lireDossier } from '../../lib/comptaEnregistree';
 import { demandesDuDossier, resumeDemandes, creerDemande, ajouterMessage, deposerFichier, lienFichier, demanderPiecesManquantes, relancer } from '../../lib/echanges';
@@ -158,6 +159,12 @@ export async function GET(req: NextRequest) {
     if (action === 'immobilisations') {
       // Immobilisations (etape 3d) : registre des biens et plans d'amortissement du client
       return lireImmobilisations(sb, tenantId, dossier);
+    }
+
+    if (action === 'ouverture') {
+      // Bilan d'ouverture (etape 3e) : soldes repris de l'ancien comptable, a comparer et valider
+      const res = await lireOuverture(sb, tenantId, dossier);
+      return NextResponse.json({ ...(await res.json()), peutModifier: true, peutValider: true }, { status: res.status });
     }
 
     if (action === 'lettrage') {
@@ -415,6 +422,16 @@ export async function POST(req: NextRequest) {
       const dossier = await dossierDeLAcces(sb, acces);
       if (!dossier) return NextResponse.json({ error: 'Société introuvable' }, { status: 404 });
       return actionImmobilisation(sb, String(acces.tenant_id), dossier, { ...body, action: String(body.op || '') });
+    }
+
+    if (body.action === 'ouverture') {
+      // Bilan d'ouverture (etape 3e) : le cabinet saisit les soldes de depart et les valide
+      const acces = await accesDuDossier(sb, moi, body.acces_id);
+      if (!acces) return NextResponse.json({ error: 'Dossier introuvable' }, { status: 404 });
+      const dossier = await dossierDeLAcces(sb, acces);
+      if (!dossier) return NextResponse.json({ error: 'Société introuvable' }, { status: 404 });
+      if (body.op === 'valider' && acces.mode === 'equipe' && acces.role !== 'expert') return NextResponse.json({ error: "En mode équipe, seul l'expert-comptable valide le bilan d'ouverture" }, { status: 403 });
+      return actionOuverture(sb, String(acces.tenant_id), dossier, { ...body, action: String(body.op || '') }, { cabinet: { email: moi.email } });
     }
 
     if (['lettrer', 'delettrer', 'rendre_au_robot'].includes(body.action)) {

@@ -2,13 +2,13 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getAdminClient, verifierAccesModule } from '../../lib/supabaseServer';
 import { estAutoriseGererEquipe } from '../../lib/permissions';
 import { lireDossier, synchroniser, etat, verrouillerPeriode, tout, duDossier, PERIODE_RE, type Sb } from '../../lib/comptaEnregistree';
-import { revueDossier, EMAIL_RE } from '../../lib/cabinet';
+import { revueDossier, analyserDossier, EMAIL_RE } from '../../lib/cabinet';
 import { demandesDuDossier, ajouterMessage, deposerFichier, lienFichier, prevenirCabinet } from '../../lib/echanges';
 import { urlRetourInvitation } from '../../lib/invitation';
 import { echapHtml } from '../../lib/walletValidation';
 
 // Comptabilite enregistree : logique dans app/lib/comptaEnregistree.ts.
-// GET action=etat | ecritures&periode=AAAA-MM | cabinet ; POST action=synchroniser | verrouiller | inviter_cabinet | retirer_cabinet
+// GET action=etat | sante | ecritures&periode=AAAA-MM | cabinet ; POST action=synchroniser | verrouiller | inviter_cabinet | retirer_cabinet
 // (verrouillage et cabinet : proprietaire/Admin). Espace du cabinet : app/api/cabinet.
 
 // Acces du cabinet au dossier (invitation en attente ou cabinet actif)
@@ -28,6 +28,11 @@ export async function GET(req: NextRequest) {
   const action = searchParams.get('action') || 'etat';
   try {
     if (action === 'etat') return NextResponse.json(await etat(sb, tenantId, dossier.companyId));
+    if (action === 'sante') {
+      // Note de sante de la compta (etape 3e) : la meme revue du robot que celle du cabinet, resumee sur 100
+      const an = await analyserDossier(sb, tenantId, dossier);
+      return NextResponse.json({ sante: an.sante, attendues: an.resumeAttendues, ouverture: an.ouverture ? { debut: an.ouverture.debut, equilibre: an.ouverture.equilibre, valide: an.ouverture.valide } : null });
+    }
     if (action === 'ecritures') {
       const periode = searchParams.get('periode') || '';
       if (!PERIODE_RE.test(periode)) return NextResponse.json({ error: 'Periode invalide (AAAA-MM)' }, { status: 400 });

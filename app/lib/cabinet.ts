@@ -5,7 +5,11 @@
 // Le cabinet n'est jamais membre du compte de son client : aucune autre donnee ne lui est ouverte.
 
 import { NextRequest } from 'next/server';
-import { lireDossier, synchroniser, tout, duDossier, achatsDuDossier, banqueDuDossier, immosDuDossier, UUID_RE, type Sb, type Dossier } from './comptaEnregistree';
+import { lireDossier, synchroniser, tout, duDossier, achatsDuDossier, banqueDuDossier, immosDuDossier, ouvertureDuDossier, chargesDuDossier, UUID_RE, type Sb, type Dossier } from './comptaEnregistree';
+import { etatOuverture, avantDebut } from './ouverture';
+import { suivreFacturesAttendues, resumeAttendues } from './facturesAttendues';
+import { noteSante } from './sante';
+import { achatComptabilise } from './achats';
 import { donneesEnDevise, achatsEnDevise, banqueEnDevise, ecrituresAEnregistrer } from './comptabilite';
 import { tauxDuJour, convertir } from './tauxChange';
 import { controler, resumeControles, avancement, nouveautes, etatCycles, resumeCycles, etatBilan, etatMois, type EcritureBase, type Validation, type Visa } from './revision';
@@ -119,14 +123,30 @@ export async function analyserDossier(sb: Sb, tenantId: string, dossier: Dossier
     lettragesDuDossier(sb, tenantId, companyId),
     immosDuDossier(sb, tenantId, companyId),
   ]);
+  const [ouvertureBrute, charges] = await Promise.all([ouvertureDuDossier(sb, tenantId, companyId), chargesDuDossier(sb, tenantId, companyId)]);
   const { taux } = await tauxDuJour();
   const cible = { vers: devise, conv: (m: number, de: string, vers: string) => convertir(m, de, vers, taux) };
   const cd = donneesEnDevise(wallet, factures, notes, cible);
-  const clesCalculees = new Set(ecrituresAEnregistrer(cd.wallet, cd.factures, cd.notes, plan, achatsEnDevise(achats, cible), banqueEnDevise(banque, cible), immos).map(e => e.cle));
+  const achatsConv = achatsEnDevise(achats, cible);
+  const clesCalculees = new Set(ecrituresAEnregistrer(cd.wallet, cd.factures, cd.notes, plan, achatsConv, banqueEnDevise(banque, cible), immos, undefined, ouvertureBrute).map(e => e.cle));
   const verrous = new Set(periodes.filter(p => p.statut === 'verrouillee').map(p => String(p.periode)));
   const jour = aujourdhui();
-  const anomalies = controler({ ecritures, wallet, factures, notes, achats, clesCalculees, periodesVerrouillees: verrous, plan, devise, aujourdhui: jour, lettragesManuels, immos });
-  return { ecritures, periodes, verrous, anomalies, jour };
+  // Bilan d'ouverture et factures attendues (etape 3e)
+  const ouverture = etatOuverture(ouvertureBrute, immos, new Map(achatsConv.filter(a => a.id && achatComptabilise(a)).map(a => [String(a.id), a])), plan);
+  const debut = ouverture?.debut || null;
+  const attendues = suivreFacturesAttendues(charges, achats, banque.lignes || [], jour, debut);
+  const anomalies = controler({ ecritures, wallet, factures, notes, achats, clesCalculees, periodesVerrouillees: verrous, plan, devise, aujourdhui: jour, lettragesManuels, immos, ouverture, attendues });
+  const lignesBanque = (banque.lignes || []).filter(l => !avantDebut(l.date_operation, debut));
+  const actives = ecritures.filter(e => e.statut === 'active' && e.source_type !== 'contrepassation');
+  const resAtt = resumeAttendues(attendues);
+  const sante = noteSante({
+    anomalies,
+    mouvementsBanque: { total: lignesBanque.length, aPointer: lignesBanque.filter(l => l.statut === 'a_pointer').length },
+    reglements: actives.filter(e => e.journal === 'BQ' && (e.lignes_ecriture || []).some((l: Ligne) => l.compte_aux)).length,
+    attendues: resAtt,
+    documents: achats.filter(a => !avantDebut(a.date_facture || a.created_at, debut)).length + notes.filter(nf => !avantDebut(nf.date || nf.created_at, debut)).length + immos.length,
+  });
+  return { ecritures, periodes, verrous, anomalies, jour, ouverture, attendues, resumeAttendues: resAtt, sante };
 }
 
 export async function cyclesDuDossier(sb: Sb, tenantId: string, dossier: Dossier, analyse: Awaited<ReturnType<typeof analyserDossier>>, opts: OptionsRevue = {}) {
@@ -136,7 +156,7 @@ export async function cyclesDuDossier(sb: Sb, tenantId: string, dossier: Dossier
 
 export async function revueDossier(sb: Sb, tenantId: string, dossier: Dossier, depuis: string | null, opts: OptionsRevue = {}) {
   const analyse = await analyserDossier(sb, tenantId, dossier);
-  const { ecritures, periodes, verrous, anomalies, jour } = analyse;
+  const { ecritures, periodes, verrous, anomalies, jour, ouverture, resumeAttendues: attendues, sante } = analyse;
   const { annee, cycles } = await cyclesDuDossier(sb, tenantId, dossier, analyse, opts);
   const [visas, demandes] = await Promise.all([visasDuDossier(sb, tenantId, dossier.companyId), demandesDuDossier(sb, tenantId, dossier.companyId, 'cabinet').catch(() => [])]);
   const resumeDem = resumeDemandes(demandes);
@@ -150,6 +170,8 @@ export async function revueDossier(sb: Sb, tenantId: string, dossier: Dossier, d
     nbEcritures: ecritures.filter(e => e.statut === 'active').length,
     periodesVerrouillees: [...verrous].sort(),
     anomalies, resume: resumeControles(anomalies),
+    sante, attendues,
+    ouverture: ouverture ? { debut: ouverture.debut, equilibre: ouverture.equilibre, ecart: ouverture.ecart, valide: ouverture.valide } : null,
     avancement: avancement(verrous, jour),
     nouveautes: nouveautes(ecritures, periodes, depuis),
   };

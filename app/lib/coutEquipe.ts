@@ -54,6 +54,7 @@ export function chargesFixesMensuelles(charges: { montant?: number | string | nu
   return (charges || []).reduce((a, c) => {
     const m = versCible(Number(c.montant || 0), deviseTx(c), cible);
     if (c.frequence === 'annuelle') return a + m / 12;
+    if (c.frequence === 'trimestrielle') return a + m / 3; // etape 3e : charges trimestrielles
     if (c.frequence === 'ponctuelle') return a;
     return a + m;
   }, 0);

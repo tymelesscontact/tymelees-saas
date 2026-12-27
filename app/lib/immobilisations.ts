@@ -32,6 +32,7 @@ export type Immobilisation = {
   statut?: string | null; // 'en_service' | 'cedee' | 'rebut' | 'ecartee' (achat qui n'est pas un bien durable)
   date_sortie?: string | null;
   prix_cession?: number | string | null;
+  amort_anterieur?: number | string | null; // amortissements deja passes par l'ancien comptable (bilan d'ouverture)
   created_at?: string | null;
 };
 
@@ -244,6 +245,57 @@ export function planAmortissement(immo: Immobilisation, base: number, plan: Plan
   return lignes.filter(l => l.dotation !== 0 || l.mois === mois(debut));
 }
 
+// ── Reprise d'un bien achete avant Xyra (bilan d'ouverture) ─────────────────
+
+export type RepriseImmo = {
+  repris: boolean;          // achete avant le debut de la compta dans Xyra : il entre par le bilan d'ouverture
+  horsCompta: boolean;      // vendu ou jete avant ce debut : il ne concerne plus Xyra
+  anterieurPropose: number; // ce que le plan aurait amorti avant le debut (proposition de Xyra)
+  anterieur: number;        // amortissements anterieurs retenus (saisis, sinon la proposition)
+  anterieurSaisi: boolean;
+  lignes: LignePlan[];      // plan a partir du debut seulement (cumuls avec l'anterieur)
+};
+
+/** Date d'achat du bien (a defaut, sa mise en service). */
+export const dateAchatImmo = (immo: Immobilisation) => String(dateValide(immo.date_acquisition) ? immo.date_acquisition : immo.date_mise_en_service || '');
+
+/**
+ * Plan d'un bien quand la compta commence dans Xyra a la date debut (AAAA-MM-01).
+ * Sans debut, ou bien achete apres : plan normal. Bien achete avant : Xyra reprend les amortissements
+ * deja passes (saisis, sinon ceux du plan) et ne passe que la suite. Si l'ancien comptable a amorti
+ * plus ou moins que le plan, le reste a amortir est reparti sur la duree restante, au meme rythme.
+ */
+export function repriseImmo(immo: Immobilisation, base: number, plan: PlanComptable, debut: string | null | undefined): RepriseImmo {
+  const theorique = planAmortissement(immo, base, plan);
+  const sans: RepriseImmo = { repris: false, horsCompta: false, anterieurPropose: 0, anterieur: 0, anterieurSaisi: false, lignes: theorique };
+  if (!debut || !dateValide(debut) || !immoActive(immo) || !(base > 0)) return sans;
+  const achat = dateAchatImmo(immo);
+  if (!achat || achat >= debut) return sans;
+  if (immoSortie(immo) && String(immo.date_sortie) < debut) return { ...sans, repris: true, horsCompta: true, lignes: [] };
+  const mDebut = mois(debut);
+  const avant = theorique.filter(l => l.mois < mDebut);
+  const propose = avant.length ? avant[avant.length - 1].cumul : 0;
+  const saisi = immo.amort_anterieur != null && String(immo.amort_anterieur).trim() !== '' && isFinite(Number(immo.amort_anterieur));
+  const anterieur = r2(Math.min(base, Math.max(0, saisi ? n(immo.amort_anterieur) : propose)));
+  const apres = theorique.filter(l => l.mois >= mDebut);
+  const resteTheo = r2(base - propose), resteReel = r2(base - anterieur);
+  const lignes: LignePlan[] = [];
+  if (resteReel > 0 && resteTheo > 0 && apres.length) {
+    const f = resteReel / resteTheo;
+    let precedent = anterieur;
+    for (const l of apres) {
+      const cumul = r2(Math.min(base, anterieur + (l.cumul - propose) * f));
+      const dotation = r2(cumul - precedent);
+      if (dotation !== 0) lignes.push({ mois: l.mois, dotation, cumul, vnc: r2(base - cumul) });
+      precedent = cumul;
+    }
+  } else if (resteReel > 0 && !(immoSortie(immo) && mois(String(immo.date_sortie)) <= mDebut && apres.length === 0)) {
+    // Le plan etait fini, l'ancien comptable n'avait pas tout amorti : le reste passe au 1er mois
+    lignes.push({ mois: mDebut, dotation: resteReel, cumul: base, vnc: 0 });
+  }
+  return { repris: true, horsCompta: false, anterieurPropose: propose, anterieur, anterieurSaisi: saisi, lignes };
+}
+
 /** Plan regroupe par annee (exercice civil), pour l'affichage. */
 export function planAnnuel(lignes: LignePlan[]) {
   const parAnnee = new Map<string, { annee: string; dotation: number; cumul: number; vnc: number }>();
@@ -288,7 +340,7 @@ const court = (id: unknown) => String(id || '').replace(/-/g, '').slice(0, 8).to
  * - vente ou mise au rebut : sortie du bien et prix de vente.
  * achats : factures fournisseurs comptabilisees, par id (un bien relie a une facture non comptabilisee est ignore).
  */
-export function ecrituresImmobilisations(immos: Immobilisation[], achats: Map<string, AchatBase>, plan: PlanComptable, jusquAu: string): EcritureImmo[] {
+export function ecrituresImmobilisations(immos: Immobilisation[], achats: Map<string, AchatBase>, plan: PlanComptable, jusquAu: string, debut: string | null = null): EcritureImmo[] {
   const K = comptesImmoDuPlan(plan);
   const res: EcritureImmo[] = [];
   const dotations = new Map<string, Map<string, LigneImmo>>();
@@ -309,13 +361,16 @@ export function ecrituresImmobilisations(immos: Immobilisation[], achats: Map<st
     const libelle = String(immo.libelle || 'Bien').slice(0, 120);
     const piece = immo.reference_piece ? String(immo.reference_piece).slice(0, 30) : `IMMO-${court(immo.id)}`;
     const acquisition = dateValide(immo.date_acquisition) ? String(immo.date_acquisition) : String(immo.date_mise_en_service);
-    if (!achat && mois(acquisition) <= jusquAu) {
+    if (!achat && mois(acquisition) <= jusquAu && !(debut && acquisition < debut)) {
       res.push({ journal: 'OD', libJournal: 'Operations diverses', date: jour(acquisition), piece, libelle: `Acquisition ${libelle}`.slice(0, 200), lignes: [
         { compte: c.immo[0], libCompte: c.immo[1], debit: base, credit: 0 },
         { compte: K.fournisseursImmo[0], libCompte: K.fournisseursImmo[1], debit: 0, credit: base },
       ], source: { type: 'immobilisation', id: String(immo.id) } });
     }
-    const lignes = planAmortissement(immo, base, plan);
+    // Bien achete avant le debut de la compta dans Xyra : il entre par le bilan d'ouverture (app/lib/ouverture.ts)
+    const rep = repriseImmo(immo, base, plan, debut);
+    if (rep.horsCompta) continue;
+    const lignes = rep.lignes;
     for (const l of lignes) {
       if (l.mois > jusquAu || !l.dotation) continue;
       ajouter(l.mois, c.dot, l.dotation, 0);
@@ -323,7 +378,7 @@ export function ecrituresImmobilisations(immos: Immobilisation[], achats: Map<st
     }
     if (immoSortie(immo) && mois(String(immo.date_sortie)) <= jusquAu) {
       const sortie = String(immo.date_sortie);
-      const cumul = lignes.length ? lignes[lignes.length - 1].cumul : 0;
+      const cumul = lignes.length ? lignes[lignes.length - 1].cumul : rep.anterieur;
       const vnc = r2(base - cumul), prix = r2(Math.max(0, n(immo.prix_cession)));
       const lignesSortie: LigneImmo[] = [
         { compte: c.amort[0], libCompte: c.amort[1], debit: cumul, credit: 0 },
@@ -350,9 +405,10 @@ export function immosParAchat(immos: Immobilisation[]) {
 }
 
 /** Mouvements du resultat pour le journal de l'ecran : dotations par mois, valeur restante et prix des biens sortis. */
-export function resultatImmobilisations(immos: Immobilisation[], achats: Map<string, AchatBase>, plan: PlanComptable, jusquAu: string) {
+export function resultatImmobilisations(immos: Immobilisation[], achats: Map<string, AchatBase>, plan: PlanComptable, jusquAu: string, debut: string | null = null) {
   const lignes: { date: string; libelle: string; montant: number; type: 'recette' | 'depense' }[] = [];
-  for (const e of ecrituresImmobilisations(immos, achats, plan, jusquAu)) {
+  for (const e of ecrituresImmobilisations(immos, achats, plan, jusquAu, debut)) {
+    if (debut && e.date < jour(debut)) continue;
     const date = `${e.date.getFullYear()}-${String(e.date.getMonth() + 1).padStart(2, '0')}-${String(e.date.getDate()).padStart(2, '0')}`;
     const charges = r2(e.lignes.filter(l => /^6/.test(l.compte) || (/^8/.test(l.compte) && l.debit > 0)).reduce((s, l) => s + l.debit - l.credit, 0));
     const produits = r2(e.lignes.filter(l => /^7/.test(l.compte) || (/^8/.test(l.compte) && l.credit > 0)).reduce((s, l) => s + l.credit - l.debit, 0));

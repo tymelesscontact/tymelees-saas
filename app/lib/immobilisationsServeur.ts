@@ -1,11 +1,12 @@
 import { NextResponse } from 'next/server';
-import { immosDuDossier, achatsDuDossier, UUID_RE, type Sb, type Dossier } from './comptaEnregistree';
+import { immosDuDossier, achatsDuDossier, ouvertureDuDossier, UUID_RE, type Sb, type Dossier } from './comptaEnregistree';
+import { debutCompta } from './ouverture';
 import { achatsEnDevise } from './comptabilite';
 import { achatComptabilise } from './achats';
 import { tauxDuJour, convertir } from './tauxChange';
 import {
   CATEGORIES_IMMO, categorieImmoValide, comptesDeCategorieImmo, comptesDuBien, compteImmoValide, compteAmortValide, compteDotationValide,
-  dateValide, dureeValide, degressifPossible, planAmortissement, planAnnuel, situationAu, baseImmo, immoActive, ressembleAUnBien,
+  dateValide, dureeValide, degressifPossible, repriseImmo, planAnnuel, baseImmo, immoActive, ressembleAUnBien,
 } from './immobilisations';
 
 // Immobilisations (etape 3d) cote serveur : registre et actions, communs a l'entreprise
@@ -27,20 +28,25 @@ async function achatsConvertis(sb: Sb, tenantId: string, dossier: Dossier) {
 }
 
 /** Registre : chaque bien avec sa base, son plan et sa situation a ce jour. */
-function registre(immos: Ligne[], achats: Ligne[], dossier: Dossier) {
+function registre(immos: Ligne[], achats: Ligne[], dossier: Dossier, debut: string | null) {
   const parId = new Map(achats.map(a => [String(a.id), a]));
   const m = jour().slice(0, 7);
   return immos.map(i => {
     const achat = i.achat_id ? parId.get(String(i.achat_id)) : undefined;
     const enCompta = !i.achat_id || (!!achat && achatComptabilise(achat));
     const base = baseImmo(i, achat);
-    const plan = planAmortissement(i, base, dossier.plan);
+    // Bien achete avant le debut de la compta dans Xyra : amortissements deja passes repris (etape 3e)
+    const rep = repriseImmo(i, base, dossier.plan, debut);
+    const plan = rep.lignes;
     const c = comptesDuBien(i, dossier.plan);
+    const passees = plan.filter(l => l.mois <= m);
+    const cumul = passees.length ? passees[passees.length - 1].cumul : (rep.repris && (!debut || m >= debut.slice(0, 7)) ? rep.anterieur : 0);
     return {
-      ...i, base, en_compta: enCompta && immoActive(i),
+      ...i, base, en_compta: enCompta && immoActive(i) && !rep.horsCompta,
+      reprise: rep.repris ? { debut, anterieur: rep.anterieur, propose: rep.anterieurPropose, saisi: rep.anterieurSaisi, hors_compta: rep.horsCompta } : null,
       achat: achat ? { id: achat.id, numero: achat.numero, fournisseur_nom: achat.fournisseur_nom, date_facture: achat.date_facture, statut: achat.statut } : null,
       comptes: { immo: c.immo[0], amort: c.amort[0], dotation: c.dot[0] },
-      situation: situationAu(plan, base, m), plan_annuel: planAnnuel(plan),
+      situation: { cumul, vnc: r2(base - cumul), dotationMois: plan.find(l => l.mois === m)?.dotation || 0 }, plan_annuel: planAnnuel(plan),
       fin_plan: plan.length ? plan[plan.length - 1].mois : null,
     };
   });
@@ -63,6 +69,13 @@ function champsSaisis(body: Ligne, existant: Ligne | null, depuisAchat: boolean)
     maj.valeur_ht = r2(v);
   }
   if (a('reference_piece')) maj.reference_piece = court(c.reference_piece, 40);
+  // Deja amorti par l'ancien comptable (bien achete avant le debut de la compta dans Xyra) ; vide = calcule par Xyra
+  if (a('amort_anterieur')) {
+    const brut = String(c.amort_anterieur ?? '').replace(',', '.').trim();
+    // Vide : effacer seulement si la colonne existe deja (base a jour) ; sinon rien a enregistrer
+    if (!brut) { if (existant && 'amort_anterieur' in existant) maj.amort_anterieur = null; }
+    else { const v = Number(brut); if (!Number.isFinite(v) || v < 0 || v > 1e10) return { erreur: 'Montant déjà amorti invalide' }; maj.amort_anterieur = r2(v); }
+  }
   // Comptes : modifiables par le cabinet ; vide = compte propose pour le type de bien
   const compte = (k: string, valide: (v: unknown) => boolean, message: string) => {
     if (!a(k)) return null;
@@ -89,6 +102,7 @@ function champsSaisis(body: Ligne, existant: Ligne | null, depuisAchat: boolean)
   if (f.mode === 'degressif' && !degressifPossible(f.duree_mois)) return { erreur: "Le dégressif suppose une durée d'au moins 3 ans, en années entières" };
   if (!depuisAchat && !f.achat_id && !(Number(f.valeur_ht) > 0)) return { erreur: 'Indiquez la valeur HT du bien' };
   if (f.date_sortie && f.date_sortie < f.date_mise_en_service) return { erreur: 'La sortie ne peut pas être avant la mise en service' };
+  if (f.amort_anterieur != null && !f.achat_id && Number(f.valeur_ht) > 0 && Number(f.amort_anterieur) > Number(f.valeur_ht)) return { erreur: 'Le montant déjà amorti dépasse la valeur du bien' };
   return { maj };
 }
 
@@ -97,7 +111,8 @@ export async function lireImmobilisations(sb: Sb, tenantId: string, dossier: Dos
   try {
     const { error } = await sb.from('immobilisations').select('id').limit(1);
     if (error && tableAbsente(error)) return NextResponse.json({ immobilisations: [], categories: [], base_a_jour: false });
-    const [immos, achats] = await Promise.all([immosDuDossier(sb, tenantId, dossier.companyId), achatsConvertis(sb, tenantId, dossier)]);
+    const [immos, achats, ouverture] = await Promise.all([immosDuDossier(sb, tenantId, dossier.companyId), achatsConvertis(sb, tenantId, dossier), ouvertureDuDossier(sb, tenantId, dossier.companyId)]);
+    const debut = debutCompta(ouverture);
     // Factures comptabilisees qui ressemblent a un bien durable, ou deja sur un compte 2 sans plan : a examiner
     const liees = new Set(immos.filter(i => i.achat_id).map(i => String(i.achat_id)));
     const brutes = new Map((await achatsDuDossier(sb, tenantId, dossier.companyId)).map(a => [String(a.id), a]));
@@ -106,7 +121,7 @@ export async function lireImmobilisations(sb: Sb, tenantId: string, dossier: Dos
       .filter(({ brute }) => /^2/.test(String(brute.compte_charge || '')) || ressembleAUnBien(brute))
       .map(({ a, brute }) => ({ id: a.id, numero: a.numero, fournisseur_nom: a.fournisseur_nom, date_facture: a.date_facture, montant_ht: a.montant_ht, categorie: a.categorie, compte_charge: a.compte_charge, raison: /^2/.test(String(brute.compte_charge || '')) ? 'compte_2' : 'gros_achat' }));
     return NextResponse.json({
-      immobilisations: registre(immos, achats, dossier), a_examiner: aExaminer, devise: dossier.devise, plan: dossier.plan, base_a_jour: true,
+      immobilisations: registre(immos, achats, dossier, debut), a_examiner: aExaminer, devise: dossier.devise, plan: dossier.plan, base_a_jour: true, debut_compta: debut,
       categories: CATEGORIES_IMMO.map(c => ({ ...c, comptes: comptesDeCategorieImmo(c.id, dossier.plan) })),
     });
   } catch (e) {
@@ -138,7 +153,8 @@ export async function actionImmobilisation(sb: Sb, tenantId: string, dossier: Do
   };
   const reponse = async (ligne: Ligne | null, extra: Ligne = {}) => {
     const achats = await achatsConvertis(sb, tenantId, dossier);
-    return NextResponse.json({ success: true, immobilisation: ligne ? registre([ligne], achats, dossier)[0] : null, ...extra });
+    const debut = debutCompta(await ouvertureDuDossier(sb, tenantId, dossier.companyId));
+    return NextResponse.json({ success: true, immobilisation: ligne ? registre([ligne], achats, dossier, debut)[0] : null, ...extra });
   };
 
   try {

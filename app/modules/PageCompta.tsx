@@ -7,6 +7,7 @@ import { achatComptabilise, paiementsWalletParAchat, achatPaye } from "../lib/ac
 import { TabAchats } from "./PageAchats";
 import { TabBanque } from "./PageBanque";
 import { TabImmobilisations } from "./PageImmobilisations";
+import { TabOuverture, BandeauSante, sourceEntreprise } from "./PageOuverture";
 import { TabCharges, TabFournisseurs } from "./PageInvestissement";
 import { reglesPays, aIdentiteLegale, sommeFactures } from "../lib/pays";
 
@@ -19,6 +20,8 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
   const[achats,setAchats]=useState<any[]>([]); // eslint-disable-line @typescript-eslint/no-explicit-any
   const[banqueCompta,setBanqueCompta]=useState<BanqueCompta>({comptes:[],lignes:[]});
   const[immos,setImmos]=useState<any[]>([]); // eslint-disable-line @typescript-eslint/no-explicit-any
+  const[ouverture,setOuverture]=useState<any>(null); // eslint-disable-line @typescript-eslint/no-explicit-any
+  const[sante,setSante]=useState<any>(null); // eslint-disable-line @typescript-eslint/no-explicit-any
   const[siren,setSiren]=useState("");
   const[anneeFEC,setAnneeFEC]=useState(new Date().getFullYear());
   const[loadingCompta,setLoadingCompta]=useState(true);
@@ -57,6 +60,9 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
       // Immobilisations (etape 3d) : dotations du mois et biens sortis dans le resultat
       const iRes=await fetch(`/api/immobilisations${pour?`?company_id=${pour}`:""}`).then(r=>r.json()).catch(()=>({}));
       if(actuelle())setImmos(iRes.immobilisations||[]);
+      // Bilan d'ouverture (etape 3e) : rien avant la date de debut, soldes repris en a-nouveaux
+      const oRes=await fetch(`/api/ouverture${pour?`?company_id=${pour}`:""}`).then(r=>r.json()).catch(()=>({}));
+      if(actuelle())setOuverture(oRes.ouverture||null);
     }catch(e){console.error("Compta:",e);}
     if(actuelle())setLoadingCompta(false);
   };
@@ -73,6 +79,9 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
       const r=await fetch('/api/comptabilite',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'synchroniser',company_id:pour||null})});
       const d=await r.json().catch(()=>({}));
       if(societeCompta.current===pour)setEtatCompta(r.ok?d:{erreur:d.error||"Comptabilité enregistrée indisponible"});
+      // Note de sante (etape 3e), une fois la compta a jour
+      const sRes=await fetch(`/api/comptabilite?action=sante${pour?`&company_id=${pour}`:""}`).then(x=>x.ok?x.json():null).catch(()=>null);
+      if(societeCompta.current===pour)setSante(sRes?.sante||null);
     }catch{if(societeCompta.current===pour)setEtatCompta({erreur:"Comptabilité enregistrée indisponible"});}
   };
   useEffect(()=>{enregistrerCompta();},[activeCompany?.id]);
@@ -91,7 +100,7 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
     setVerrouEnCours(false);
   };
 
-  const tabs=[{id:"journal",label:"📋 Journal"},{id:"bilan",label:"📊 Bilan"},{id:"tva",label:"💶 TVA"},{id:"achats",label:"🧾 Achats"},{id:"banque",label:"🏦 Banque"},{id:"immobilisations",label:"🏗️ Immobilisations"},{id:"charges",label:"💸 Charges"},{id:"fournisseurs",label:"🏭 Fournisseurs"},{id:"ia",label:"🤖 IA Fiscale"},{id:"export",label:"📤 Export"},{id:"cabinet",label:"🧑‍💼 Mon cabinet"}];
+  const tabs=[{id:"journal",label:"📋 Journal"},{id:"bilan",label:"📊 Bilan"},{id:"tva",label:"💶 TVA"},{id:"achats",label:"🧾 Achats"},{id:"banque",label:"🏦 Banque"},{id:"immobilisations",label:"🏗️ Immobilisations"},{id:"ouverture",label:"🏁 Bilan d’ouverture"},{id:"charges",label:"💸 Charges"},{id:"fournisseurs",label:"🏭 Fournisseurs"},{id:"ia",label:"🤖 IA Fiscale"},{id:"export",label:"📤 Export"},{id:"cabinet",label:"🧑‍💼 Mon cabinet"}];
   if(!hasAccess(plan,"compta",modulesActifs))return <div style={{padding:20}}><UpgradeWall page="compta" plan={plan}/></div>;
 
   // Journal hors taxes, chaque mouvement une seule fois : factures payées (HT), encaissements sans
@@ -103,7 +112,7 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
   const achatsCompta=achatsEnDevise(achats,{vers:deviseCompta,conv});
   const banqueEcran=banqueEnDevise(banqueCompta,{vers:deviseCompta,conv});
   const planJournal=reglesPays(activeCompany?.pays).planComptable;
-  const journal=journalCompta(cd.wallet,cd.factures,cd.notes,achatsCompta,banqueEcran,immos,planJournal==="LIBRE"?"PCG":planJournal);
+  const journal=journalCompta(cd.wallet,cd.factures,cd.notes,achatsCompta,banqueEcran,immos,planJournal==="LIBRE"?"PCG":planJournal,undefined,ouverture);
   // Biens durables a l'actif : valeur restante (achat - amortissements) des biens en service
   const immosNettes=immos.filter(i=>i.statut==="en_service"&&i.en_compta).reduce((a,i)=>a+Number(i.situation?.vnc||0),0);
 
@@ -130,7 +139,7 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
   const planCompta=reglesCompta.planComptable==="LIBRE"?"PCG":reglesCompta.planComptable;
   const sirenExport=activeCompany&&aIdentiteLegale(activeCompany)?String(activeCompany.immatriculation||activeCompany.siret||""):siren;
   const exportFEC=()=>{
-    const fec=genererFEC(cd.wallet,cd.factures,cd.notes,Number(anneeFEC),sirenExport,planCompta,activeCompany?.nom,achatsCompta,banqueEcran,immos);
+    const fec=genererFEC(cd.wallet,cd.factures,cd.notes,Number(anneeFEC),sirenExport,planCompta,activeCompany?.nom,achatsCompta,banqueEcran,immos,undefined,ouverture);
     if(fec.nbEcritures===0)return showToast(`⚠️ Aucune écriture en ${anneeFEC}`);
     if(fec.desequilibres>0)return showToast(`❌ ${fec.desequilibres} écriture(s) déséquilibrée(s) : export bloqué, contactez le support`);
     const blob=new Blob([fec.contenu],{type:"text/plain;charset=utf-8"});
@@ -163,7 +172,8 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
 
   return <div style={{padding:20}}>
     <div style={{fontSize:18,fontWeight:700,color:C.text,fontFamily:"Georgia,serif",marginBottom:4}}>◉ Comptabilité</div>
-    <div style={{fontSize:11,color:C.muted,marginBottom:16}}>Journal · Bilan · TVA · Achats · Banque · Immobilisations · Charges · Fournisseurs · IA Fiscale — données réelles</div>
+    <div style={{fontSize:11,color:C.muted,marginBottom:16}}>Journal · Bilan · TVA · Achats · Banque · Immobilisations · Bilan d’ouverture · Charges · Fournisseurs · IA Fiscale — données réelles</div>
+    <BandeauSante sante={sante} onOnglet={setOnglet}/>
     <div style={{marginBottom:16}}><Tabs tabs={tabs} active={onglet} onChange={setOnglet}/></div>
     {loadingCompta&&<div style={{fontSize:11,color:C.muted,marginBottom:12}}>Chargement des données réelles...</div>}
     {onglet==="journal"&&<Card>
@@ -218,7 +228,8 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
     {onglet==="achats"&&<TabAchats key={activeCompany?.id||"global"} showToast={showToast} activeCompany={activeCompany} onChange={()=>{loadCompta();enregistrerCompta();}}/>}
     {onglet==="banque"&&<TabBanque key={activeCompany?.id||"global"} showToast={showToast} activeCompany={activeCompany} onChange={()=>{loadCompta();enregistrerCompta();}}/>}
     {onglet==="immobilisations"&&<TabImmobilisations key={activeCompany?.id||"global"} showToast={showToast} activeCompany={activeCompany} onChange={()=>{loadCompta();enregistrerCompta();}}/>}
-    {onglet==="charges"&&<TabCharges showToast={showToast} activeCompany={activeCompany}/>}
+    {onglet==="ouverture"&&<TabOuverture key={activeCompany?.id||"global"} cle={activeCompany?.id||"global"} showToast={showToast} source={sourceEntreprise(activeCompany?.id)} onChange={()=>{loadCompta();enregistrerCompta();}}/>}
+    {onglet==="charges"&&<TabCharges showToast={showToast} activeCompany={activeCompany} onOnglet={setOnglet}/>}
     {onglet==="fournisseurs"&&<TabFournisseurs showToast={showToast} activeCompany={activeCompany}/>}
     {onglet==="cabinet"&&<TabCabinet showToast={showToast} activeCompany={activeCompany}/>}
     {onglet==="ia"&&<Card><STitle>🤖 Conseils IA Fiscale — Claude</STitle>

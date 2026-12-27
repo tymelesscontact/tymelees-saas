@@ -9,7 +9,9 @@ import { comptesDuPlan, type PlanComptable } from './pays';
 import { deviseTx } from './chiffreAffaires';
 import { ENTETE_FEC } from './comptabilite';
 import { lettrer, alertesLettrage, type LettrageManuel } from './lettrage';
-import { ressembleAUnBien } from './immobilisations';
+import { ressembleAUnBien, immoActive, dateAchatImmo } from './immobilisations';
+import type { BilanOuverture } from './ouverture';
+import type { SuiviCharge } from './facturesAttendues';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Ligne = Record<string, any>;
@@ -17,7 +19,7 @@ export type EcritureBase = Ligne & { lignes_ecriture?: Ligne[] };
 
 const r2 = (v: unknown) => Math.round(Number(v || 0) * 100) / 100;
 const n = (v: unknown) => Number(v || 0);
-const JOURNAUX: Record<string, string> = { VT: 'Ventes', BQ: 'Banque', AC: 'Achats', OD: 'Operations diverses' };
+const JOURNAUX: Record<string, string> = { VT: 'Ventes', BQ: 'Banque', AC: 'Achats', OD: 'Operations diverses', AN: 'A-nouveaux' };
 const STATUTS_SORTIE_PAYEE = ['viré', 'confirmé'];
 const lignesDe = (e: EcritureBase) => (e.lignes_ecriture || []) as Ligne[];
 
@@ -36,6 +38,8 @@ export type EntreeControles = {
   aujourdhui: string; // AAAA-MM-JJ
   lettragesManuels?: LettrageManuel[]; // choix du cabinet sur le lettrage (etape 3c)
   immos?: Ligne[]; // immobilisations (etape 3d)
+  ouverture?: BilanOuverture | null; // bilan d'ouverture (etape 3e)
+  attendues?: SuiviCharge[]; // factures attendues des charges fixes (etape 3e)
 };
 
 const MAX_ELEMENTS = 50;
@@ -88,7 +92,10 @@ export function controler(x: EntreeControles): Anomalie[] {
     }
   }
   const reel = new Map<string, number>();
+  const debut = x.ouverture?.debut || null;
   for (const t of x.wallet) {
+    // Avant le debut de la compta dans Xyra : le solde du Wallet est dans le bilan d'ouverture
+    if (debut && String(t.created_at || '').slice(0, 10) < debut) continue;
     const d = deviseTx(t);
     let mt = 0;
     if (t.type === 'entree') { if (t.statut === 'confirmé') mt = n(t.montant) - n(t.commission); }
@@ -187,6 +194,34 @@ export function controler(x: EntreeControles): Anomalie[] {
     "Ce bien a été ajouté à la main, sans facture d'achat ni numéro de pièce : gardez la facture d'origine (contrôle fiscal) et indiquez son numéro.",
     immos.filter(i => ['en_service', 'cedee', 'rebut'].includes(String(i.statut || 'en_service')) && !i.achat_id && !String(i.reference_piece || '').trim())
       .map(i => ({ libelle: String(i.libelle || 'Bien'), date: i.date_acquisition || i.date_mise_en_service, montant: r2(i.valeur_ht) }))));
+
+  // Bilan d'ouverture (etape 3e) : equilibre, validation du cabinet, comptes comptes deux fois
+  const ouv = x.ouverture;
+  if (ouv) {
+    res.push(anomalie('ouverture_desequilibree', 'bloquant', "Bilan d'ouverture déséquilibré",
+      "Le total des débits doit être égal au total des crédits : tant qu'il ne l'est pas, les soldes de départ ne sont pas passés en comptabilité. Vérifiez les montants recopiés du dernier bilan (souvent : capitaux propres ou résultat de l'année d'avant).",
+      ouv.equilibre ? [] : [{ libelle: `Débit ${ouv.totalDebit} / crédit ${ouv.totalCredit} (écart ${ouv.ecart})`, date: ouv.debut, montant: ouv.ecart }]));
+    res.push(anomalie('ouverture_a_valider', 'a_verifier', "Bilan d'ouverture à valider par le cabinet",
+      "Les soldes de départ viennent du dernier bilan de l'ancien comptable : le cabinet les compare à ce bilan puis les valide.",
+      !ouv.valide && ouv.equilibre ? [{ libelle: `Soldes repris au ${ouv.debut}`, date: ouv.debut, montant: ouv.totalDebit }] : []));
+    res.push(anomalie('ouverture_compte_double', 'a_verifier', "Bien compté deux fois dans le bilan d'ouverture ?",
+      "Ce compte est saisi à la main alors que Xyra y met déjà les biens du registre des immobilisations : retirez la ligne saisie, ou le bien du registre.",
+      ouv.comptesEnDouble.map(c => ({ libelle: `Compte ${c}`, date: ouv.debut, compte: c }))));
+    res.push(anomalie('amortissements_anterieurs', 'a_verifier', 'Amortissements déjà passés à confirmer',
+      "Ce bien a été acheté avant le début de la compta dans Xyra : Xyra a repris le chiffre de son plan. Recopiez celui du dernier bilan de l'ancien comptable (Immobilisations › le bien › Déjà amorti).",
+      immos.filter(i => immoActive(i) && dateAchatImmo(i) < ouv.debut && String(i.date_mise_en_service) < ouv.debut && (i.amort_anterieur == null || String(i.amort_anterieur).trim() === '') && !((i.statut === 'cedee' || i.statut === 'rebut') && String(i.date_sortie || '') < ouv.debut))
+        .map(i => ({ libelle: String(i.libelle || 'Bien'), date: i.date_mise_en_service, montant: r2(i.valeur_ht) }))));
+  }
+
+  // Factures attendues (etape 3e) : charge fixe dont la facture n'est pas arrivee
+  const attendues = x.attendues || [];
+  const occ = (statut: string) => attendues.flatMap(c => c.occurrences.filter(o => o.statut === statut).map(o => ({ c, o })));
+  res.push(anomalie('facture_attendue_manquante', 'a_verifier', 'Facture attendue pas reçue',
+    "Cette charge fixe revient à chaque échéance, mais sa facture n'est pas arrivée dans Achats plus de 7 jours après : demandez-la au fournisseur (ou transférez son e-mail à l'adresse Achats).",
+    occ('en_retard').map(({ c, o }) => ({ libelle: `${c.fournisseur} — ${c.libelle} (échéance du ${o.echeance})`, date: o.echeance, montant: c.montant }))));
+  res.push(anomalie('facture_attendue_payee_sans_facture', 'a_verifier', 'Charge payée sans sa facture',
+    "Le paiement à ce fournisseur est passé à la banque, mais sa facture manque : sans elle, la TVA n'est pas récupérable et la charge peut être refusée en contrôle.",
+    occ('payee_sans_facture').map(({ c, o }) => ({ libelle: `${c.fournisseur} — payé le ${o.paiement?.date} (échéance du ${o.echeance})`, date: o.paiement?.date || o.echeance, montant: o.paiement?.montant ?? c.montant }))));
 
   // Sens des comptes (soldes a ce jour)
   const soldes = new Map<string, { compte: string; aux: string; lib: string; solde: number }>();
@@ -377,7 +412,7 @@ export function cycleDuCompte(compte: string, plan: PlanComptable): CycleId {
 }
 
 // Bloc des anomalies qui ne portent pas sur une ecriture ou un compte precis
-const CYCLE_ANOMALIE: Record<string, CycleId> = { ecart_banque: 'tresorerie', banque_a_pointer: 'tresorerie', encaissement_sans_facture: 'ventes', reglement_partiel_ancien: 'ventes', paiement_fournisseur_sans_facture: 'achats', reglement_hors_wallet: 'tresorerie', reglement_achat_hors_wallet: 'tresorerie', achat_a_immobiliser: 'capitaux', immobilisation_sans_plan: 'capitaux', immobilisation_sans_facture: 'capitaux', achat_a_verifier: 'achats', justificatif_absent: 'achats', echeance_absente: 'ventes', creance_ancienne: 'ventes' };
+const CYCLE_ANOMALIE: Record<string, CycleId> = { ecart_banque: 'tresorerie', banque_a_pointer: 'tresorerie', encaissement_sans_facture: 'ventes', reglement_partiel_ancien: 'ventes', paiement_fournisseur_sans_facture: 'achats', reglement_hors_wallet: 'tresorerie', reglement_achat_hors_wallet: 'tresorerie', achat_a_immobiliser: 'capitaux', immobilisation_sans_plan: 'capitaux', immobilisation_sans_facture: 'capitaux', ouverture_desequilibree: 'capitaux', ouverture_a_valider: 'capitaux', ouverture_compte_double: 'capitaux', amortissements_anterieurs: 'capitaux', facture_attendue_manquante: 'achats', facture_attendue_payee_sans_facture: 'achats', achat_a_verifier: 'achats', justificatif_absent: 'achats', echeance_absente: 'ventes', creance_ancienne: 'ventes' };
 // Anomalies qui concernent tout le dossier : elles bloquent tous les blocs
 const ANOMALIES_GLOBALES = ['non_enregistre', 'mois_non_verrouille'];
 

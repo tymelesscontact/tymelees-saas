@@ -113,16 +113,20 @@ const PageInvestissement=({plan, modulesActifs,showToast,UpgradeWall,activeCompa
 };
 
 // ─── TAB CHARGES ──────────────────────────────────────────────
-export const TabCharges=({showToast,activeCompany})=>{
+export const TabCharges=({showToast,activeCompany,onOnglet}:any)=>{ // eslint-disable-line @typescript-eslint/no-explicit-any
   // Devise de l'ecran : celle de la societe active (EUR en vue globale)
   const deviseEcran=String(activeCompany?.devise||reglesPays(activeCompany?.pays).devise||"EUR").toUpperCase();
-  const formVide={categorie:"",libelle:"",montant:"",frequence:"mensuelle",devise:deviseEcran};
-  const enEcran=(c)=>{const v=Number(c?.montant||0),d=String(c?.devise||"EUR").toUpperCase();return d===deviseEcran?v:conv(v,d,deviseEcran);};
-  const[charges,setCharges]=useState([]);
+  const formVide={categorie:"",libelle:"",montant:"",frequence:"mensuelle",devise:deviseEcran,fournisseur:"",jour_echeance:"",premiere_echeance:""};
+  // Montant ramene au mois : annuelle /12, trimestrielle /3, ponctuelle hors du total mensuel
+  const parMois=(c)=>{const f=c?.frequence;return f==="annuelle"?1/12:f==="trimestrielle"?1/3:f==="ponctuelle"?0:1;};
+  const enEcran=(c)=>{const v=Number(c?.montant||0)*parMois(c),d=String(c?.devise||"EUR").toUpperCase();return d===deviseEcran?v:conv(v,d,deviseEcran);};
+  const[charges,setCharges]=useState<any[]>([]); // eslint-disable-line @typescript-eslint/no-explicit-any
   const[loading,setLoading]=useState(true);
   const[showForm,setShowForm]=useState(false);
-  const[form,setForm]=useState(formVide);
-  const[editId,setEditId]=useState(null);
+  const[form,setForm]=useState<any>(formVide); // eslint-disable-line @typescript-eslint/no-explicit-any
+  const[editId,setEditId]=useState<any>(null); // eslint-disable-line @typescript-eslint/no-explicit-any
+  // Factures attendues (etape 3e) : suivi par le robot et charges qu'il repere seul
+  const[suivi,setSuivi]=useState<any>(null); // eslint-disable-line @typescript-eslint/no-explicit-any
 
   const load=async()=>{
     try{
@@ -130,6 +134,8 @@ export const TabCharges=({showToast,activeCompany})=>{
       const res=await fetch('/api/charges'+companyParam);
       const data=await res.json();
       if(data.charges)setCharges(data.charges);
+      const s=await fetch('/api/charges?suivi=1'+(activeCompany?.id?`&company_id=${activeCompany.id}`:'')).then(r=>r.ok?r.json():null).catch(()=>null);
+      setSuivi(s);
     }catch(e){console.error("Charges:",e);}
     setLoading(false);
   };
@@ -137,17 +143,18 @@ export const TabCharges=({showToast,activeCompany})=>{
 
   // Total dans la devise de l'ecran : chaque charge convertie depuis sa devise
   const total=charges.reduce((a,c)=>a+enEcran(c),0);
+  const suiviDe=(id)=>(suivi?.suivi||[]).find(x=>x.id===id);
 
-  const sauvegarder=async()=>{
-    if(!form.categorie||!form.montant)return showToast("⚠️ Catégorie et montant requis");
+  const sauvegarder=async(donnees=form,id=editId)=>{
+    if(!donnees.categorie||!donnees.montant)return showToast("⚠️ Catégorie et montant requis");
     try{
-      const res=await fetch('/api/charges',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:editId?'modifier':'creer',id:editId,...form,company_id:activeCompany?.id||null})});
-      const data=await res.json();
+      const res=await fetch('/api/charges',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:id?'modifier':'creer',id,...donnees,company_id:activeCompany?.id||null})});
+      const data=await res.json().catch(()=>({}));
       if(data.success){
-        showToast(editId?"✅ Charge modifiée":"✅ Charge ajoutée");
+        showToast(id?"✅ Charge modifiée":"✅ Charge ajoutée");
         setForm(formVide);setEditId(null);setShowForm(false);
         load();
-      }else showToast("❌ Erreur");
+      }else showToast(`❌ ${data.error||"Erreur"}`);
     }catch(e){showToast("❌ Erreur de connexion");}
   };
 
@@ -157,40 +164,74 @@ export const TabCharges=({showToast,activeCompany})=>{
       showToast("✅ Charge supprimée");load();
     }catch(e){showToast("❌ Erreur");}
   };
+  const ecarterSuggestion=async(fournisseur)=>{
+    const r=await fetch('/api/charges',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'ecarter_suggestion',fournisseur,company_id:activeCompany?.id||null})}).then(x=>x.json()).catch(()=>({}));
+    if(r.success){showToast("Xyra ne la proposera plus");load();}else showToast(`❌ ${r.error||"Erreur"}`);
+  };
+
+  const STATUT:Record<string,[string,string]>={recue:["✓ reçue",C.green],payee_sans_facture:["payée sans facture",C.orange],en_retard:["en retard",C.red],attendue:["attendue",C.gold],a_venir:["à venir",C.muted]};
+  const dateCourte=(d)=>d?new Date(String(d).slice(0,10)+"T12:00:00").toLocaleDateString("fr-FR",{day:"2-digit",month:"short"}):"";
+  const res=suivi?.resume;
+  const label=(t)=><div style={{fontSize:10,color:C.muted,marginBottom:3}}>{t}</div>;
 
   return <div>
     <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12}}>
-      <STitle>📊 Charges mensuelles</STitle>
+      <STitle>📊 Charges fixes</STitle>
       <div style={{display:"flex",gap:8,alignItems:"center"}}>
         <Pill color={C.red}>{fmt(total,deviseEcran)} / mois</Pill>
         <Btn onClick={()=>{setShowForm(s=>!s);setEditId(null);setForm(formVide);}} style={{fontSize:11,padding:"5px 12px"}}>+ Ajouter</Btn>
       </div>
     </div>
+    <div style={{fontSize:11,color:C.muted,marginBottom:12,lineHeight:1.5}}>Indiquez le <b>fournisseur</b> et le <b>jour d’échéance</b> de chaque charge : Xyra attend sa facture à chaque échéance, la coche seule quand elle arrive dans Achats, et vous prévient si elle manque.</div>
+    {res&&res.echues>0&&<div data-testid="resume-attendues" style={{display:"flex",gap:8,flexWrap:"wrap",marginBottom:12}}>
+      <Pill color={C.green}>{res.recues}/{res.echues} factures reçues</Pill>
+      {res.enRetard>0&&<Pill color={C.red}>{res.enRetard} en retard</Pill>}
+      {res.payeesSansFacture>0&&<Pill color={C.orange}>{res.payeesSansFacture} payée{res.payeesSansFacture>1?"s":""} sans facture : à demander</Pill>}
+    </div>}
+    {suivi&&suivi.base_a_jour===false&&<div style={{fontSize:11,color:C.orange,marginBottom:10}}>La base de données doit être mise à jour (script SQL « factures attendues ») pour suivre le fournisseur et l’échéance des charges.</div>}
     {showForm&&<div style={{background:C.card2,borderRadius:8,padding:12,marginBottom:12,border:`1px solid ${C.gold}33`}}>
       <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8,marginBottom:8}}>
-        <Inp value={form.categorie} onChange={e=>setForm(f=>({...f,categorie:e.target.value}))} placeholder="Catégorie (ex: Loyer, Assurance)"/>
-        <div style={{display:"flex",gap:6}}>
-          <Inp value={form.montant} onChange={e=>setForm(f=>({...f,montant:e.target.value}))} placeholder="Montant"/>
+        <div>{label("Catégorie")}<Inp value={form.categorie} onChange={e=>setForm(f=>({...f,categorie:e.target.value}))} placeholder="Catégorie (ex: Loyer, Assurance)" data-testid="charge-categorie"/></div>
+        <div>{label("Montant TTC")}<div style={{display:"flex",gap:6}}>
+          <Inp value={form.montant} onChange={e=>setForm(f=>({...f,montant:e.target.value}))} placeholder="Montant" data-testid="charge-montant"/>
           <Sel value={form.devise||deviseEcran} onChange={e=>setForm(f=>({...f,devise:e.target.value}))} style={{width:96}}>{DEVISES.map(d=><option key={d.code} value={d.code}>{d.code}</option>)}</Sel>
+        </div></div>
+        <div>{label("Fournisseur (tel qu’il apparaît sur la facture)")}<Inp value={form.fournisseur||""} onChange={e=>setForm(f=>({...f,fournisseur:e.target.value}))} placeholder="Ex. SCI Les Tilleuls, EDF, Orange" data-testid="charge-fournisseur"/></div>
+        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:6}}>
+          <div>{label("Fréquence")}<Sel value={form.frequence||"mensuelle"} onChange={e=>setForm(f=>({...f,frequence:e.target.value}))} style={{width:"100%"}}>
+            <option value="mensuelle">Chaque mois</option><option value="trimestrielle">Chaque trimestre</option><option value="annuelle">Chaque année</option><option value="ponctuelle">Une seule fois</option>
+          </Sel></div>
+          <div>{label("Jour d’échéance")}<Inp type="number" min="1" max="31" value={form.jour_echeance??""} onChange={e=>setForm(f=>({...f,jour_echeance:e.target.value}))} placeholder="Ex. 5" data-testid="charge-jour"/></div>
         </div>
-        <Inp value={form.libelle} onChange={e=>setForm(f=>({...f,libelle:e.target.value}))} placeholder="Détail (optionnel)" style={{gridColumn:"span 2"}}/>
+        {(form.frequence==="trimestrielle"||form.frequence==="annuelle")&&<div>{label("Première échéance (pour caler le trimestre ou l’année)")}<Inp type="date" value={form.premiere_echeance||""} onChange={e=>setForm(f=>({...f,premiere_echeance:e.target.value}))}/></div>}
+        <div style={{gridColumn:"span 2"}}>{label("Détail (optionnel)")}<Inp value={form.libelle} onChange={e=>setForm(f=>({...f,libelle:e.target.value}))} placeholder="Détail (optionnel)"/></div>
       </div>
-      <div style={{display:"flex",gap:8}}><Btn onClick={sauvegarder}>✅ Enregistrer</Btn><BtnGhost onClick={()=>setShowForm(false)}>Annuler</BtnGhost></div>
+      <div style={{display:"flex",gap:8}}><Btn onClick={()=>sauvegarder()}>✅ Enregistrer</Btn><BtnGhost onClick={()=>setShowForm(false)}>Annuler</BtnGhost></div>
+    </div>}
+    {(suivi?.suggestions||[]).length>0&&<div data-testid="suggestions-charges" style={{background:C.card2,borderRadius:8,padding:12,marginBottom:12,border:`1px solid ${C.blue}44`}}>
+      <div style={{fontSize:12,fontWeight:700,color:C.text,marginBottom:6}}>🤖 Xyra a repéré des charges qui reviennent</div>
+      {suivi.suggestions.map(sg=><div key={sg.cle} style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap",fontSize:12,padding:"5px 0",borderTop:`1px solid ${C.border}`}}>
+        <span style={{flex:1,minWidth:200}}><b>{sg.fournisseur}</b> — environ {fmt(sg.montant,sg.devise)} vers le {sg.jour} du mois, {sg.mois} mois sur les 6 derniers <span style={{color:C.muted}}>({sg.source==="achats"?"factures d’achat":"paiements à la banque"})</span></span>
+        <BtnGhost onClick={()=>sauvegarder({...formVide,categorie:sg.fournisseur,montant:String(sg.montant),devise:sg.devise,fournisseur:sg.fournisseur,jour_echeance:String(sg.jour)},null)} style={{fontSize:10,padding:"3px 8px",color:C.green}}>+ L’ajouter</BtnGhost>
+        <BtnGhost onClick={()=>ecarterSuggestion(sg.fournisseur)} style={{fontSize:10,padding:"3px 8px"}}>Ce n’est pas une charge fixe</BtnGhost>
+      </div>)}
     </div>}
     {loading&&<div style={{fontSize:11,color:C.muted}}>Chargement...</div>}
     {!loading&&charges.length===0&&<div style={{fontSize:12,color:C.muted,textAlign:"center",padding:16}}>Aucune charge enregistrée — ajoute tes charges récurrentes pour suivre tes coûts réels.</div>}
     {charges.length>0&&<table style={{width:"100%",borderCollapse:"collapse"}}>
-      <thead><tr><TH>Catégorie</TH><TH>Montant/mois</TH><TH>% du total</TH><TH>Action</TH></tr></thead>
-      <tbody>{charges.map((c,i)=><tr key={c.id}>
-        <Td style={{fontWeight:600}}>{c.categorie}{c.libelle?` — ${c.libelle}`:""}</Td>
-        <Td style={{color:C.red,fontWeight:700}}>{fmt(c.montant,String(c.devise||"EUR").toUpperCase())}</Td>
+      <thead><tr><TH>Catégorie</TH><TH>Montant</TH><TH>% du total</TH><TH>Factures attendues</TH><TH>Action</TH></tr></thead>
+      <tbody>{charges.map((c,i)=>{const sv=suiviDe(c.id);const occ=(sv?.occurrences||[]).slice(-4);return <tr key={c.id}>
+        <Td style={{fontWeight:600}}>{c.categorie}{c.libelle?` — ${c.libelle}`:""}{c.fournisseur&&<div style={{fontSize:10,color:C.muted,fontWeight:400}}>{c.fournisseur}{c.jour_echeance?` · le ${c.jour_echeance}`:""}</div>}</Td>
+        <Td style={{color:C.red,fontWeight:700}}>{fmt(c.montant,String(c.devise||"EUR").toUpperCase())}<span style={{fontSize:10,color:C.muted,fontWeight:400}}>{c.frequence==="annuelle"?" / an":c.frequence==="trimestrielle"?" / trim.":c.frequence==="ponctuelle"?" (une fois)":" / mois"}</span></Td>
         <Td><div style={{display:"flex",alignItems:"center",gap:6}}><SM val={enEcran(c)} max={total} color={C.red}/><span style={{fontSize:10,color:C.muted}}>{total>0?Math.round(enEcran(c)/total*100):0}%</span></div></Td>
+        <Td>{!c.fournisseur?<span style={{fontSize:10,color:C.muted}}>Ajoutez le fournisseur pour que Xyra attende la facture</span>:c.frequence==="ponctuelle"?<span style={{fontSize:10,color:C.muted}}>—</span>:<div style={{display:"flex",gap:4,flexWrap:"wrap"}} data-testid={`attendues-${i}`}>{occ.map(o=>{const[t,col]=STATUT[o.statut]||[o.statut,C.muted];return <span key={o.echeance} title={o.achat?`Facture ${o.achat.numero||""} du ${o.achat.date}${o.ecartMontant?` (écart ${o.ecartMontant})`:""}`:o.paiement?`Paiement du ${o.paiement.date} : ${o.paiement.libelle}`:`Échéance du ${o.echeance}`} style={{fontSize:10,padding:"2px 6px",borderRadius:10,border:`1px solid ${col}66`,color:col,whiteSpace:"nowrap"}}>{dateCourte(o.echeance)} {t}{o.ecartMontant?" ≠":""}</span>;})}</div>}</Td>
         <Td><div style={{display:"flex",gap:4}}>
-          <BtnGhost onClick={()=>{setEditId(c.id);setForm({categorie:c.categorie,libelle:c.libelle||"",montant:c.montant,frequence:c.frequence,devise:String(c.devise||"EUR").toUpperCase()});setShowForm(true);}} style={{fontSize:10,padding:"3px 8px"}}>✏️</BtnGhost>
+          <BtnGhost onClick={()=>{setEditId(c.id);setForm({categorie:c.categorie,libelle:c.libelle||"",montant:c.montant,frequence:c.frequence||"mensuelle",devise:String(c.devise||"EUR").toUpperCase(),fournisseur:c.fournisseur||"",jour_echeance:c.jour_echeance??"",premiere_echeance:c.premiere_echeance||""});setShowForm(true);}} style={{fontSize:10,padding:"3px 8px"}}>✏️</BtnGhost>
           <BtnGhost onClick={()=>supprimer(c.id)} style={{fontSize:10,padding:"3px 8px",color:C.red}}>✕</BtnGhost>
         </div></Td>
-      </tr>)}</tbody>
+      </tr>;})}</tbody>
     </table>}
+    {res&&(res.enRetard>0||res.payeesSansFacture>0)&&onOnglet&&<div style={{fontSize:11,color:C.muted,marginTop:10}}>Une facture reçue par e-mail ? Transférez-la à votre adresse Achats : <a onClick={()=>onOnglet("achats")} style={{color:C.gold,cursor:"pointer",textDecoration:"underline"}}>ouvrir Achats</a>.</div>}
   </div>;
 };
 

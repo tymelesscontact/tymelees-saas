@@ -27,7 +27,7 @@ export async function actionImmo(corps: Record<string, unknown>): Promise<{ ok: 
 }
 
 /** Formulaire d'un bien : type, nom, dates, durée, mode ; comptes en option (cabinet). */
-export function FormulaireBien({ categories, valeur, onChange, depuisAchat, devise }: { categories: Categorie[]; valeur: Immo; onChange: (v: Immo) => void; depuisAchat?: boolean; devise: string }) {
+export function FormulaireBien({ categories, valeur, onChange, depuisAchat, devise, debutCompta, propose }: { categories: Categorie[]; valeur: Immo; onChange: (v: Immo) => void; depuisAchat?: boolean; devise: string; debutCompta?: string | null; propose?: number | null }) {
   const cat = categories.find(c => c.id === valeur.categorie);
   const set = (k: string, v: unknown) => onChange({ ...valeur, [k]: v });
   const label = (t: string) => <div style={{ fontSize: 10, color: C.muted, marginBottom: 3 }}>{t}</div>;
@@ -50,6 +50,14 @@ export function FormulaireBien({ categories, valeur, onChange, depuisAchat, devi
         <option value="degressif" disabled={!degressifOk}>Dégressif : plus au début, moins ensuite{degressifOk ? "" : " (3 ans minimum, années entières)"}</option>
       </Sel></div>
     {!depuisAchat && <div style={{ gridColumn: "span 2" }}>{label("N° de la facture d’origine (à garder)")}<Inp value={valeur.reference_piece || ""} onChange={(e: any) => set("reference_piece", e.target.value)} placeholder="Ex. FA-2025-118" /></div>} {/* eslint-disable-line @typescript-eslint/no-explicit-any */}
+    {/* Bien achete avant le debut de la compta dans Xyra (etape 3e) : ce que l'ancien comptable a deja amorti */}
+    {debutCompta && String(valeur.date_acquisition || valeur.date_mise_en_service || "") < debutCompta && <div style={{ gridColumn: "span 4", background: C.card, border: `1px solid ${C.gold}44`, borderRadius: 7, padding: 8 }}>
+      {label(`Déjà amorti par l’ancien comptable au ${dateFr(debutCompta)} (${devise}) — dans son dernier bilan, colonne « Amortissements »`)}
+      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+        <Inp type="number" step="0.01" min="0" value={valeur.amort_anterieur ?? ""} placeholder={propose != null ? String(propose) : "Calculé par Xyra"} onChange={(e: any) => set("amort_anterieur", e.target.value)} data-testid="immo-anterieur" style={{ width: 160 }} /> {/* eslint-disable-line @typescript-eslint/no-explicit-any */}
+        <span style={{ fontSize: 10, color: C.muted }}>{propose != null ? `Vide = ${fmt(propose, devise)}, ce que donne le plan. Xyra n’amortit que la suite.` : "Vide = calculé par Xyra selon le plan. Xyra n’amortit que la suite."}</span>
+      </div>
+    </div>}
     <details style={{ gridColumn: "span 4", fontSize: 11, color: C.muted }}>
       <summary style={{ cursor: "pointer" }}>Comptes (réservé à votre comptable) — par défaut : {cat ? `${cat.comptes.immo} · ${cat.comptes.amort} · ${cat.comptes.dot}` : "selon le type de bien"}</summary>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 8, marginTop: 6 }}>
@@ -65,6 +73,7 @@ export function TabImmobilisations({ showToast, activeCompany, onChange }: { sho
   const [immos, setImmos] = useState<Immo[]>([]);
   const [categories, setCategories] = useState<Categorie[]>([]);
   const [devise, setDevise] = useState("EUR");
+  const [debutCompta, setDebutCompta] = useState<string | null>(null);
   const [baseAJour, setBaseAJour] = useState(true);
   const [chargement, setChargement] = useState(true);
   const [ouvert, setOuvert] = useState<string | null>(null);
@@ -83,7 +92,7 @@ export function TabImmobilisations({ showToast, activeCompany, onChange }: { sho
       const d = await r.json().catch(() => ({}));
       if (societe.current !== pour) return;
       if (!r.ok) { showToast(`❌ ${d.error || "Immobilisations indisponibles"}`); return; }
-      setImmos(d.immobilisations || []); setCategories(d.categories || []); setDevise(d.devise || "EUR"); setBaseAJour(d.base_a_jour !== false);
+      setImmos(d.immobilisations || []); setCategories(d.categories || []); setDevise(d.devise || "EUR"); setDebutCompta(d.debut_compta || null); setBaseAJour(d.base_a_jour !== false);
     } finally { if (societe.current === pour) setChargement(false); }
   };
   useEffect(() => { charger(); }, [activeCompany?.id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -103,7 +112,7 @@ export function TabImmobilisations({ showToast, activeCompany, onChange }: { sho
   const ouvrir = (i: Immo) => {
     if (ouvert === i.id) return setOuvert(null);
     setOuvert(i.id);
-    setForm({ libelle: i.libelle, categorie: i.categorie, date_mise_en_service: i.date_mise_en_service, date_acquisition: i.date_acquisition, duree_mois: i.duree_mois, mode: i.mode, valeur_ht: i.valeur_ht, reference_piece: i.reference_piece, compte_immo: i.compte_immo || "", compte_amort: i.compte_amort || "", compte_dotation: i.compte_dotation || "" });
+    setForm({ amort_anterieur: i.amort_anterieur ?? "", libelle: i.libelle, categorie: i.categorie, date_mise_en_service: i.date_mise_en_service, date_acquisition: i.date_acquisition, duree_mois: i.duree_mois, mode: i.mode, valeur_ht: i.valeur_ht, reference_piece: i.reference_piece, compte_immo: i.compte_immo || "", compte_amort: i.compte_amort || "", compte_dotation: i.compte_dotation || "" });
     setSortie({ type: "cedee", date_sortie: aujourdhui(), prix_cession: "" });
   };
 
@@ -129,7 +138,7 @@ export function TabImmobilisations({ showToast, activeCompany, onChange }: { sho
       {!ajout ? <button disabled={occupe} onClick={() => setAjout({ mode: "lineaire", date_mise_en_service: aujourdhui(), date_acquisition: aujourdhui() })} style={btn(C.gold, "#000")} data-testid="ajouter-bien">＋ Ajouter un bien</button>
         : <div style={{ background: C.card2, borderRadius: 8, padding: 12 }}>
           <div style={{ fontSize: 12, fontWeight: 700, color: C.text, marginBottom: 8 }}>Nouveau bien (sans facture déposée dans Xyra)</div>
-          <FormulaireBien categories={categories} valeur={ajout} onChange={setAjout} devise={devise} />
+          <FormulaireBien categories={categories} valeur={ajout} onChange={setAjout} devise={devise} debutCompta={debutCompta} />
           <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
             <button disabled={occupe} data-testid="enregistrer-bien" onClick={async () => { if (await agir({ action: "creer", champs: ajout }, "✅ Bien ajouté — le robot l’amortit chaque mois")) setAjout(null); }} style={btn(C.gold, "#000")}>Enregistrer</button>
             <button disabled={occupe} onClick={() => setAjout(null)} style={btn("transparent", C.muted)}>Annuler</button>
@@ -167,12 +176,13 @@ export function TabImmobilisations({ showToast, activeCompany, onChange }: { sho
               </tr>,
               ouverte && <tr key={i.id + "-d"}><td colSpan={7} style={{ padding: 14, background: C.card2, borderBottom: `1px solid ${C.border}` }}>
                 <div style={{ fontSize: 12, fontWeight: 700, color: C.text, marginBottom: 6 }}>Plan d’amortissement {i.fin_plan ? `(fin : ${moisFr(i.fin_plan)})` : ""}</div>
+                {i.reprise && <div style={{ fontSize: 11, color: C.muted, marginBottom: 8 }} data-testid="reprise-immo">Bien repris du bilan d’ouverture au {dateFr(i.reprise.debut)} : déjà amorti {fmt(Number(i.reprise.anterieur || 0), devise)} {i.reprise.saisi ? "(chiffre de l’ancien comptable)" : "(calculé par Xyra — à confirmer avec le dernier bilan)"}. Xyra n’amortit que la suite.</div>}
                 <table style={{ width: "100%", maxWidth: 560, borderCollapse: "collapse", marginBottom: 12 }} data-testid="plan-immo">
                   <thead><tr><TH>Année</TH><TH style={{ textAlign: "right" }}>Amortissement</TH><TH style={{ textAlign: "right" }}>Cumul</TH><TH style={{ textAlign: "right" }}>Valeur restante</TH></tr></thead>
                   <tbody>{(i.plan_annuel || []).map((a: Immo) => <tr key={a.annee}><Td>{a.annee}</Td><Td style={{ textAlign: "right" }}>{fmt(a.dotation, devise)}</Td><Td style={{ textAlign: "right" }}>{fmt(a.cumul, devise)}</Td><Td style={{ textAlign: "right" }}>{fmt(a.vnc, devise)}</Td></tr>)}</tbody>
                 </table>
                 {i.statut === "en_service" ? <>
-                  <FormulaireBien categories={categories} valeur={form} onChange={setForm} depuisAchat={!!i.achat_id} devise={devise} />
+                  <FormulaireBien categories={categories} valeur={form} onChange={setForm} depuisAchat={!!i.achat_id} devise={devise} debutCompta={debutCompta} propose={i.reprise?.propose ?? null} />
                   {i.achat && <div style={{ fontSize: 11, color: C.muted, marginTop: 6 }}>Valeur reprise de la facture {i.achat.numero || ""} ({i.achat.fournisseur_nom || "fournisseur"}, {dateFr(i.achat.date_facture)}) : pour la changer, modifiez la facture dans Achats.</div>}
                   <div style={{ display: "flex", gap: 8, marginTop: 10, flexWrap: "wrap" }}>
                     <button disabled={occupe} onClick={() => agir({ action: "modifier", id: i.id, champs: form }, "✅ Bien modifié — le plan est recalculé")} style={btn(C.gold, "#000")}>Enregistrer les modifications</button>

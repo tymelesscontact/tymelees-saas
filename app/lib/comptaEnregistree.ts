@@ -1,4 +1,4 @@
-import { donneesEnDevise, achatsEnDevise, banqueEnDevise, ecrituresAEnregistrer, type BanqueCompta, type EcritureEnregistrable } from './comptabilite';
+import { donneesEnDevise, achatsEnDevise, banqueEnDevise, ecrituresAEnregistrer, type BanqueCompta, type EcritureEnregistrable, type OuvertureCompta } from './comptabilite';
 import { reglesPays, type PlanComptable } from './pays';
 import { tauxDuJour, convertir } from './tauxChange';
 
@@ -67,6 +67,28 @@ export async function immosDuDossier(sb: Sb, tenantId: string, companyId: string
 }
 
 /**
+ * Bilan d'ouverture du dossier (etape 3e). Tant que le script SQL n'a pas cree la table,
+ * la comptabilite continue sans, comme avant (tout est recalcule depuis le debut).
+ */
+export async function ouvertureDuDossier(sb: Sb, tenantId: string, companyId: string | null): Promise<OuvertureCompta> {
+  const { data, error } = await duDossier(sb.from('bilans_ouverture').select('*').eq('tenant_id', tenantId), companyId).maybeSingle();
+  if (error) {
+    if (error.code === '42P01' || error.code === 'PGRST205' || /bilans_ouverture/.test(String(error.message || ''))) return null;
+    throw error;
+  }
+  return data || null;
+}
+
+/** Charges fixes du dossier (loyer, assurance, abonnements...), y compris les anciennes sans societe. */
+export async function chargesDuDossier(sb: Sb, tenantId: string, companyId: string | null): Promise<Ligne[]> {
+  let q = sb.from('charges').select('*').eq('tenant_id', tenantId);
+  q = companyId ? q.or(`company_id.eq.${companyId},company_id.is.null`) : q.is('company_id', null);
+  const { data, error } = await q.order('created_at');
+  if (error) return [];
+  return data || [];
+}
+
+/**
  * Comptes bancaires et mouvements de banque du dossier (etape 3b). Tant que le script SQL n'a pas
  * cree les tables, la comptabilite continue sans eux, comme avant.
  */
@@ -121,10 +143,11 @@ export async function synchroniser(sb: Sb, tenantId: string, dossier: Dossier) {
     banqueDuDossier(sb, tenantId, companyId),
     immosDuDossier(sb, tenantId, companyId),
   ]);
+  const ouverture = await ouvertureDuDossier(sb, tenantId, companyId);
   const { taux } = await tauxDuJour();
   const cible = { vers: devise, conv: (m: number, de: string, vers: string) => convertir(m, de, vers, taux) };
   const cd = donneesEnDevise(wallet, factures, notes, cible);
-  const calculees = new Map(ecrituresAEnregistrer(cd.wallet, cd.factures, cd.notes, plan, achatsEnDevise(achats, cible), banqueEnDevise(banque, cible), immos).map(e => [e.cle, e]));
+  const calculees = new Map(ecrituresAEnregistrer(cd.wallet, cd.factures, cd.notes, plan, achatsEnDevise(achats, cible), banqueEnDevise(banque, cible), immos, undefined, ouverture).map(e => [e.cle, e]));
 
   const verrous = await periodesVerrouillees(sb, tenantId, companyId);
   // Un mois est fige s'il est verrouille ou anterieur au dernier mois verrouille de la meme annee
