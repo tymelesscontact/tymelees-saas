@@ -65,6 +65,9 @@ export async function POST(req: NextRequest) {
   if (action === 'supprimer') {
     const { id } = body;
     if (!id || !UUID_RE.test(String(id))) return NextResponse.json({ error: 'IBAN invalide' }, { status: 400 });
+    // Un compte qui a des mouvements bancaires se ferme (Comptabilite > Banque) : son historique reste
+    const { count, error: errLignes } = await sb.from('banque_lignes').select('id', { count: 'exact', head: true }).eq('tenant_id', tenantId).eq('compte_id', id);
+    if (!errLignes && count) return NextResponse.json({ error: 'Ce compte a des mouvements bancaires : fermez-le depuis Comptabilité › Banque, son historique est gardé' }, { status: 409 });
     const { error } = await sb.from('wallet_ibans').delete().eq('id', id).eq('tenant_id', tenantId);
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
     return NextResponse.json({ success: true });

@@ -5,6 +5,7 @@ import { hasAccess } from "../lib/plans";
 import { journalCompta, tvaCollecteeEncaissee, tvaDeductibleNotes, tvaDeductibleAchats, genererFEC, donneesEnDevise, achatsEnDevise } from "../lib/comptabilite";
 import { achatComptabilise, paiementsWalletParAchat, achatPaye } from "../lib/achats";
 import { TabAchats } from "./PageAchats";
+import { TabBanque } from "./PageBanque";
 import { TabCharges, TabFournisseurs } from "./PageInvestissement";
 import { reglesPays, aIdentiteLegale, sommeFactures } from "../lib/pays";
 
@@ -81,7 +82,7 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
     setVerrouEnCours(false);
   };
 
-  const tabs=[{id:"journal",label:"📋 Journal"},{id:"bilan",label:"📊 Bilan"},{id:"tva",label:"💶 TVA"},{id:"achats",label:"🧾 Achats"},{id:"charges",label:"💸 Charges"},{id:"fournisseurs",label:"🏭 Fournisseurs"},{id:"ia",label:"🤖 IA Fiscale"},{id:"export",label:"📤 Export"},{id:"cabinet",label:"🧑‍💼 Mon cabinet"}];
+  const tabs=[{id:"journal",label:"📋 Journal"},{id:"bilan",label:"📊 Bilan"},{id:"tva",label:"💶 TVA"},{id:"achats",label:"🧾 Achats"},{id:"banque",label:"🏦 Banque"},{id:"charges",label:"💸 Charges"},{id:"fournisseurs",label:"🏭 Fournisseurs"},{id:"ia",label:"🤖 IA Fiscale"},{id:"export",label:"📤 Export"},{id:"cabinet",label:"🧑‍💼 Mon cabinet"}];
   if(!hasAccess(plan,"compta",modulesActifs))return <div style={{padding:20}}><UpgradeWall page="compta" plan={plan}/></div>;
 
   // Journal hors taxes, chaque mouvement une seule fois : factures payées (HT), encaissements sans
@@ -149,7 +150,7 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
 
   return <div style={{padding:20}}>
     <div style={{fontSize:18,fontWeight:700,color:C.text,fontFamily:"Georgia,serif",marginBottom:4}}>◉ Comptabilité</div>
-    <div style={{fontSize:11,color:C.muted,marginBottom:16}}>Journal · Bilan · TVA · Achats · Charges · Fournisseurs · IA Fiscale — données réelles</div>
+    <div style={{fontSize:11,color:C.muted,marginBottom:16}}>Journal · Bilan · TVA · Achats · Banque · Charges · Fournisseurs · IA Fiscale — données réelles</div>
     <div style={{marginBottom:16}}><Tabs tabs={tabs} active={onglet} onChange={setOnglet}/></div>
     {loadingCompta&&<div style={{fontSize:11,color:C.muted,marginBottom:12}}>Chargement des données réelles...</div>}
     {onglet==="journal"&&<Card>
@@ -202,6 +203,7 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
       <div style={{marginTop:12,fontSize:11,color:C.muted}}>TVA collectée sur tes factures payées (TVA sur les encaissements, règle des prestations de services ; avoirs déduits). TVA déductible : notes de frais validées et factures fournisseurs comptabilisées (biens : dès la facture ; services : une fois payés).</div>
     </Card>}
     {onglet==="achats"&&<TabAchats key={activeCompany?.id||"global"} showToast={showToast} activeCompany={activeCompany} onChange={()=>{loadCompta();enregistrerCompta();}}/>}
+    {onglet==="banque"&&<TabBanque key={activeCompany?.id||"global"} showToast={showToast} activeCompany={activeCompany} onChange={()=>{loadCompta();enregistrerCompta();}}/>}
     {onglet==="charges"&&<TabCharges showToast={showToast} activeCompany={activeCompany}/>}
     {onglet==="fournisseurs"&&<TabFournisseurs showToast={showToast} activeCompany={activeCompany}/>}
     {onglet==="cabinet"&&<TabCabinet showToast={showToast} activeCompany={activeCompany}/>}

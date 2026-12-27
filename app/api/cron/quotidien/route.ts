@@ -4,6 +4,7 @@ import { envoyerPartout } from '../../../lib/rappels';
 import { envoyerRappelMission } from '../../../lib/rappels';
 import { envoyerRelancesEssai } from '../../../lib/relancesEssai';
 import { relancesDuMatin } from '../../../lib/echanges';
+import { synchroniserConnexion } from '../../../lib/banqueSynchro';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -219,6 +220,24 @@ export async function GET(req: NextRequest) {
     resultats.signauxProspection = { tenants_traites: tenantsTraites, signaux_crees: signauxCrees };
   } catch (e: any) {
     resultats.signauxProspection = { error: e.message };
+  }
+
+  // 8 - Banque (etape 3b) : lecture quotidienne des comptes connectes puis pointage par le robot.
+  // Les banques limitent les lectures sans la personne (4 par jour) : une fois par jour suffit.
+  // Les connexions les moins recemment lues passent d'abord ; on s'arrete avant la limite de temps.
+  try {
+    const debutBanque = Date.now();
+    const { data: cxs, error: errCx } = await sb.from('banque_connexions').select('*').eq('statut', 'active').order('derniere_synchro', { ascending: true, nullsFirst: true }).limit(25);
+    if (errCx) throw errCx;
+    let lues = 0, nouveaux = 0, auto = 0;
+    for (const cx of cxs || []) {
+      if (Date.now() - debutBanque > 30000) break;
+      const r = await synchroniserConnexion(sb, cx);
+      lues++; nouveaux += r.nouveaux; auto += r.auto;
+    }
+    resultats.banque = { connexions_lues: lues, nouveaux, pointes_auto: auto };
+  } catch (e: any) {
+    resultats.banque = { error: e.message };
   }
 
   return NextResponse.json({ success: true, resultats, executee_le: new Date().toISOString() });
