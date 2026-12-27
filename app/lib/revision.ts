@@ -48,6 +48,8 @@ const ecartJours = (a: string, b: string) => Math.round((new Date(a).getTime() -
 export function controler(x: EntreeControles): Anomalie[] {
   const K = comptesDuPlan(x.plan);
   const banque = K.banque[0], clients = K.clients[0], personnel = K.personnel[0];
+  // Wallet (512000) et chaque banque connectee ou importee (512100, 512200... etape 3b)
+  const estBanque = (c: unknown) => String(c || '').startsWith(banque.slice(0, 3));
   const actives = x.ecritures.filter(e => e.statut === 'active');
   const actNormales = actives.filter(e => e.source_type !== 'contrepassation');
   const res: (Anomalie | null)[] = [];
@@ -75,7 +77,7 @@ export function controler(x: EntreeControles): Anomalie[] {
   for (const e of x.ecritures) {
     if (!['encaissement', 'paiement', 'transfert'].includes(origine(e))) continue;
     for (const l of lignesDe(e)) {
-      if (String(l.compte) !== banque) continue;
+      if (!estBanque(l.compte)) continue;
       const signe = n(l.debit) - n(l.credit) >= 0 ? 1 : -1;
       const [dev, mt] = l.devise_origine && l.montant_devise != null ? [String(l.devise_origine).toUpperCase(), signe * Math.abs(n(l.montant_devise))] : [x.devise, n(l.debit) - n(l.credit)];
       compta.set(dev, r2((compta.get(dev) || 0) + mt));
@@ -98,6 +100,11 @@ export function controler(x: EntreeControles): Anomalie[] {
     'Le compte banque de la comptabilité doit correspondre au centime près aux mouvements réels du Wallet.', ecartsBanque));
 
   // ── A verifier ──
+  // Mouvements de banque pas encore relies a un document : sur le compte d'attente
+  res.push(anomalie('banque_a_pointer', 'a_verifier', 'Mouvement de banque en attente',
+    "Ce mouvement est sur le compte d'attente : reliez-le à sa facture ou à son paiement (Comptabilité › Banque), ou indiquez pourquoi il n'a pas de document.",
+    actNormales.filter(e => e.source_type === 'banque' && lignesDe(e).some(l => String(l.compte) === K.attente[0]))
+      .map(e => ({ libelle: String(e.libelle || ''), date: e.date_ecriture, montant: totalDebit(e), ecritureId: e.id }))));
   res.push(anomalie('justificatif_absent', 'a_verifier', 'Note de frais sans justificatif',
     "Une dépense sans pièce justificative peut être refusée en cas de contrôle (TVA non récupérable, charge rejetée).",
     x.notes.filter(nf => (nf.statut === 'validé' || nf.statut === 'remboursé') && !nf.justificatif_chemin && !String(nf.justificatif || '').trim())
@@ -336,7 +343,7 @@ export function cycleDuCompte(compte: string, plan: PlanComptable): CycleId {
 }
 
 // Bloc des anomalies qui ne portent pas sur une ecriture ou un compte precis
-const CYCLE_ANOMALIE: Record<string, CycleId> = { ecart_banque: 'tresorerie', reglement_hors_wallet: 'tresorerie', reglement_achat_hors_wallet: 'tresorerie', achat_a_verifier: 'achats', justificatif_absent: 'achats', echeance_absente: 'ventes', creance_ancienne: 'ventes' };
+const CYCLE_ANOMALIE: Record<string, CycleId> = { ecart_banque: 'tresorerie', banque_a_pointer: 'tresorerie', reglement_hors_wallet: 'tresorerie', reglement_achat_hors_wallet: 'tresorerie', achat_a_verifier: 'achats', justificatif_absent: 'achats', echeance_absente: 'ventes', creance_ancienne: 'ventes' };
 // Anomalies qui concernent tout le dossier : elles bloquent tous les blocs
 const ANOMALIES_GLOBALES = ['non_enregistre', 'mois_non_verrouille'];
 
@@ -436,7 +443,8 @@ export function revueDuMois(x: { ecritures: EcritureBase[]; anomalies: Anomalie[
     .map(a => ({ ...a, elements: a.elements.filter(dansLeMois) })).filter(a => a.elements.length).map(a => ({ ...a, nb: a.elements.length }));
   const banque = comptesDuPlan(x.plan).banque[0];
   let entrees = 0, sorties = 0, nbBanque = 0;
-  for (const e of duMois) for (const l of lignesDe(e)) if (String(l.compte) === banque) { entrees = r2(entrees + n(l.debit)); sorties = r2(sorties + n(l.credit)); nbBanque++; }
+  const prefixeBanque = banque.slice(0, 3);
+  for (const e of duMois) for (const l of lignesDe(e)) if (String(l.compte).startsWith(prefixeBanque)) { entrees = r2(entrees + n(l.debit)); sorties = r2(sorties + n(l.credit)); nbBanque++; }
   // Variations inhabituelles : charges et produits du mois a plus de 2 fois leur moyenne des 3 mois precedents
   const mvt = (p: string) => { const m = new Map<string, { lib: string; v: number }>(); for (const e of x.ecritures) if (String(e.periode) === p) for (const l of lignesDe(e)) { const c = String(l.compte); if (!/^[67]/.test(c)) continue; const v = m.get(c) || { lib: String(l.lib_compte || ''), v: 0 }; v.v = r2(v.v + Math.abs(n(l.debit) - n(l.credit))); m.set(c, v); } return m; };
   const precedents = [1, 2, 3].map(k => { const d = new Date(`${periode}-01T00:00:00`); d.setMonth(d.getMonth() - k); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; });

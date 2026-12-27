@@ -2,7 +2,7 @@
 import { useState, useEffect, useRef } from "react";
 import { C, fmt, Card, CT, BtnGhost, TH, Td, KPI, STitle, Pill, Tabs, conv } from "../lib/ui";
 import { hasAccess } from "../lib/plans";
-import { journalCompta, tvaCollecteeEncaissee, tvaDeductibleNotes, tvaDeductibleAchats, genererFEC, donneesEnDevise, achatsEnDevise } from "../lib/comptabilite";
+import { journalCompta, tvaCollecteeEncaissee, tvaDeductibleNotes, tvaDeductibleAchats, genererFEC, donneesEnDevise, achatsEnDevise, banqueEnDevise, type BanqueCompta } from "../lib/comptabilite";
 import { achatComptabilise, paiementsWalletParAchat, achatPaye } from "../lib/achats";
 import { TabAchats } from "./PageAchats";
 import { TabBanque } from "./PageBanque";
@@ -16,6 +16,7 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
   const[soldeReel,setSoldeReel]=useState(0);
   const[notesFrais,setNotesFrais]=useState([]);
   const[achats,setAchats]=useState<any[]>([]); // eslint-disable-line @typescript-eslint/no-explicit-any
+  const[banqueCompta,setBanqueCompta]=useState<BanqueCompta>({comptes:[],lignes:[]});
   const[siren,setSiren]=useState("");
   const[anneeFEC,setAnneeFEC]=useState(new Date().getFullYear());
   const[loadingCompta,setLoadingCompta]=useState(true);
@@ -48,6 +49,9 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
       // Factures fournisseurs (etape 3a) : vides tant que la base n'est pas a jour
       const aRes=await fetch(`/api/achats?action=list${pour?`&company_id=${pour}`:""}`).then(r=>r.json()).catch(()=>({}));
       if(actuelle())setAchats(aRes.achats||[]);
+      // Comptes et mouvements de banque (etape 3b) : chaque banque a son compte (512100, 512200...)
+      const bRes=await fetch(`/api/banque?action=compta${pour?`&company_id=${pour}`:""}`).then(r=>r.json()).catch(()=>({}));
+      if(actuelle())setBanqueCompta({comptes:bRes.comptes||[],lignes:bRes.lignes||[]});
     }catch(e){console.error("Compta:",e);}
     if(actuelle())setLoadingCompta(false);
   };
@@ -92,7 +96,8 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
   const deviseCompta=String(activeCompany?.devise||reglesPays(activeCompany?.pays).devise||"EUR").toUpperCase();
   const cd=donneesEnDevise(wallet,factures,notesFrais,{vers:deviseCompta,conv});
   const achatsCompta=achatsEnDevise(achats,{vers:deviseCompta,conv});
-  const journal=journalCompta(cd.wallet,cd.factures,cd.notes,achatsCompta);
+  const banqueEcran=banqueEnDevise(banqueCompta,{vers:deviseCompta,conv});
+  const journal=journalCompta(cd.wallet,cd.factures,cd.notes,achatsCompta,banqueEcran);
 
   const recettes=journal.filter(j=>j.type==="recette").reduce((a,j)=>a+j.montant,0);
   const depenses=journal.filter(j=>j.type==="depense").reduce((a,j)=>a+j.montant,0);
@@ -117,7 +122,7 @@ const PageCompta=({plan, modulesActifs,showToast,UpgradeWall,activeCompany})=>{
   const planCompta=reglesCompta.planComptable==="LIBRE"?"PCG":reglesCompta.planComptable;
   const sirenExport=activeCompany&&aIdentiteLegale(activeCompany)?String(activeCompany.immatriculation||activeCompany.siret||""):siren;
   const exportFEC=()=>{
-    const fec=genererFEC(cd.wallet,cd.factures,cd.notes,Number(anneeFEC),sirenExport,planCompta,activeCompany?.nom,achatsCompta);
+    const fec=genererFEC(cd.wallet,cd.factures,cd.notes,Number(anneeFEC),sirenExport,planCompta,activeCompany?.nom,achatsCompta,banqueEcran);
     if(fec.nbEcritures===0)return showToast(`⚠️ Aucune écriture en ${anneeFEC}`);
     if(fec.desequilibres>0)return showToast(`❌ ${fec.desequilibres} écriture(s) déséquilibrée(s) : export bloqué, contactez le support`);
     const blob=new Blob([fec.contenu],{type:"text/plain;charset=utf-8"});

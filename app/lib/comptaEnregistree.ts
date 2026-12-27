@@ -1,4 +1,4 @@
-import { donneesEnDevise, achatsEnDevise, ecrituresAEnregistrer, type EcritureEnregistrable } from './comptabilite';
+import { donneesEnDevise, achatsEnDevise, banqueEnDevise, ecrituresAEnregistrer, type BanqueCompta, type EcritureEnregistrable } from './comptabilite';
 import { reglesPays, type PlanComptable } from './pays';
 import { tauxDuJour, convertir } from './tauxChange';
 
@@ -52,6 +52,24 @@ export async function achatsDuDossier(sb: Sb, tenantId: string, companyId: strin
   }
 }
 
+/**
+ * Comptes bancaires et mouvements de banque du dossier (etape 3b). Tant que le script SQL n'a pas
+ * cree les tables, la comptabilite continue sans eux, comme avant.
+ */
+export async function banqueDuDossier(sb: Sb, tenantId: string, companyId: string | null): Promise<BanqueCompta> {
+  try {
+    const comptes = await tout(() => duDossier(sb.from('wallet_ibans').select('*').eq('tenant_id', tenantId), companyId).order('created_at'));
+    const ids = comptes.map(c => c.id).filter(Boolean);
+    if (!ids.length) return { comptes, lignes: [] };
+    const lignes = await tout(() => sb.from('banque_lignes').select('id,compte_id,date_operation,montant,devise,libelle,contrepartie,reference,statut,pointe_type,pointe_id,note').eq('tenant_id', tenantId).in('compte_id', ids).order('date_operation').order('id'));
+    return { comptes, lignes };
+  } catch (e) {
+    const err = e as { code?: string; message?: string };
+    if (err?.code === '42P01' || err?.code === 'PGRST205' || err?.code === '42703' || /banque_lignes|company_id|column .* does not exist/.test(String(err?.message || ''))) return { comptes: [], lignes: [] };
+    throw e;
+  }
+}
+
 export async function lireDossier(sb: Sb, tenantId: string, companyIdBrut: unknown): Promise<Dossier | null> {
   const companyId = typeof companyIdBrut === 'string' && UUID_RE.test(companyIdBrut) ? companyIdBrut : null;
   if (!companyId) return { companyId: null, devise: 'EUR', plan: 'PCG' };
@@ -81,16 +99,17 @@ function lignesPourBase(ecritureId: string, tenantId: string, lignes: EcritureEn
 export async function synchroniser(sb: Sb, tenantId: string, dossier: Dossier) {
   const { companyId, devise, plan } = dossier;
   // Documents du dossier (une societe ou, sans societe, la societe principale)
-  const [wallet, factures, notes, achats] = await Promise.all([
+  const [wallet, factures, notes, achats, banque] = await Promise.all([
     tout(() => duDossier(sb.from('wallet_transactions').select('*').eq('tenant_id', tenantId), companyId).order('created_at')),
     tout(() => duDossier(sb.from('factures').select('*').eq('tenant_id', tenantId), companyId).order('created_at')),
     tout(() => duDossier(sb.from('notes_frais').select('*').eq('tenant_id', tenantId), companyId).order('created_at')),
     achatsDuDossier(sb, tenantId, companyId),
+    banqueDuDossier(sb, tenantId, companyId),
   ]);
   const { taux } = await tauxDuJour();
   const cible = { vers: devise, conv: (m: number, de: string, vers: string) => convertir(m, de, vers, taux) };
   const cd = donneesEnDevise(wallet, factures, notes, cible);
-  const calculees = new Map(ecrituresAEnregistrer(cd.wallet, cd.factures, cd.notes, plan, achatsEnDevise(achats, cible)).map(e => [e.cle, e]));
+  const calculees = new Map(ecrituresAEnregistrer(cd.wallet, cd.factures, cd.notes, plan, achatsEnDevise(achats, cible), banqueEnDevise(banque, cible)).map(e => [e.cle, e]));
 
   const verrous = await periodesVerrouillees(sb, tenantId, companyId);
   // Un mois est fige s'il est verrouille ou anterieur au dernier mois verrouille de la meme annee

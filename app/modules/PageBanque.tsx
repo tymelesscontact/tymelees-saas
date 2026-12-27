@@ -100,7 +100,9 @@ export function TabBanque({ showToast, activeCompany, onChange }: { showToast: (
   };
   const enregistrerCompte = async () => {
     if (!edition) return;
-    const { id, ...champs } = edition;
+    const { id, compteOrigine, ...champs } = edition;
+    // Numero comptable envoye seulement s'il a change
+    if (!id || champs.compte_comptable === compteOrigine) delete champs.compte_comptable;
     const x = await poster(id ? "modifier_compte" : "ajouter_compte", id ? { id, ...champs } : champs, id ? "✅ Compte modifié" : "✅ Compte ajouté");
     if (x) setEdition(null);
   };
@@ -142,7 +144,7 @@ export function TabBanque({ showToast, activeCompany, onChange }: { showToast: (
           <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
             <div>
               <div style={{ fontSize: 13, fontWeight: 600, color: C.text }}>{c.libelle || c.banque || "Compte"} {c.principal && <Pill color={C.gold}>Principal</Pill>} <Pill color={etat[0]}>{etat[1]}</Pill></div>
-              <div style={{ fontSize: 11, color: C.muted, marginTop: 2 }}>{[c.banque, masque(c.iban), c.devise].filter(Boolean).join(" · ")}</div>
+              <div style={{ fontSize: 11, color: C.muted, marginTop: 2 }}>{[c.banque, masque(c.iban), c.devise, c.compte_comptable ? `compte ${c.compte_comptable} en compta` : null].filter(Boolean).join(" · ")}</div>
               {cx && <div style={{ fontSize: 11, color: C.muted, marginTop: 2 }}>Dernière lecture : {quand(c.derniere_synchro || cx.derniere_synchro)}{cx.valide_jusqu ? ` · accord valable jusqu’au ${dateFr(cx.valide_jusqu)}` : ""}{cx.derniere_erreur && cx.statut !== "active" ? ` · ${cx.derniere_erreur}` : ""}</div>}
             </div>
             <div style={{ textAlign: "right" }}>
@@ -151,7 +153,7 @@ export function TabBanque({ showToast, activeCompany, onChange }: { showToast: (
             </div>
           </div>
           {d.gestion && <div style={{ display: "flex", gap: 6, marginTop: 8, flexWrap: "wrap" }}>
-            <button style={bouton(C.blue)} onClick={() => setEdition({ id: c.id, libelle: c.libelle || "", banque: c.banque || "", iban: c.iban || "", bic: c.bic || "", devise: c.devise || "EUR", principal: !!c.principal })}>✏️ Modifier</button>
+            <button style={bouton(C.blue)} onClick={() => setEdition({ id: c.id, libelle: c.libelle || "", banque: c.banque || "", iban: c.iban || "", bic: c.bic || "", devise: c.devise || "EUR", principal: !!c.principal, compte_comptable: c.compte_comptable || "", compteOrigine: c.compte_comptable || "" })}>✏️ Modifier</button>
             {c.actif !== false && !c.principal && <button style={bouton(C.gold)} onClick={() => poster("modifier_compte", { id: c.id, principal: true }, "✅ Compte principal : il sera indiqué sur vos factures")}>★ Mettre en principal</button>}
             {cx?.statut === "active" && <button style={bouton(C.muted)} onClick={() => poster("deconnecter", { connexion_id: cx.id }, "✅ Banque déconnectée : Xyra ne lit plus ce compte")}>Déconnecter</button>}
             <button style={bouton(c.actif === false ? C.green : C.red)} onClick={() => poster(c.actif === false ? "rouvrir_compte" : "fermer_compte", { id: c.id }, c.actif === false ? "✅ Compte rouvert" : "✅ Compte fermé : son historique est gardé")}>{c.actif === false ? "Rouvrir" : "Fermer le compte"}</button>
@@ -165,6 +167,7 @@ export function TabBanque({ showToast, activeCompany, onChange }: { showToast: (
           <Inp value={edition.banque} onChange={(e: any) => setEdition({ ...edition, banque: e.target.value })} placeholder="Banque" /> {/* eslint-disable-line @typescript-eslint/no-explicit-any */}
           <Inp value={edition.iban} onChange={(e: any) => setEdition({ ...edition, iban: e.target.value })} placeholder="IBAN" /> {/* eslint-disable-line @typescript-eslint/no-explicit-any */}
           <Inp value={edition.bic} onChange={(e: any) => setEdition({ ...edition, bic: e.target.value })} placeholder="BIC (facultatif)" /> {/* eslint-disable-line @typescript-eslint/no-explicit-any */}
+          {edition.id && <Inp value={edition.compte_comptable} onChange={(e: any) => setEdition({ ...edition, compte_comptable: e.target.value })} placeholder="Compte en comptabilité (ex. 512100)" />} {/* eslint-disable-line @typescript-eslint/no-explicit-any */}
         </div>
         <div style={{ display: "flex", gap: 6, marginTop: 8 }}>
           <button style={bouton(C.gold, true)} disabled={!!occupe} onClick={enregistrerCompte}>Enregistrer</button>

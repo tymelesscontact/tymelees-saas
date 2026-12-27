@@ -18,10 +18,11 @@ import { deviseTx, type CibleDevise } from './chiffreAffaires';
 import { comptesDuPlan, deviseFacture, type CleCompte, type PlanComptable } from './pays';
 import { achatComptabilise, paiementsWalletParAchat, achatPaye, codeFournisseur, compteDeCategorie, compteChargeValide, type FactureAchat } from './achats';
 
-export type TxCompta = TxCA & { commission?: number | string | null; destinataire_nom?: string | null; facture_achat_id?: string | null };
+export type TxCompta = TxCA & { id?: string | null; commission?: number | string | null; destinataire_nom?: string | null; facture_achat_id?: string | null };
 /** Facture fournisseur (app/lib/achats.ts, etape 3a). */
 export type FactureAchatCompta = FactureAchat;
 export type FactureCompta = FactureCA & {
+  id?: string | null;
   client_nom?: string | null;
   montant_ht?: number | string | null;
   montant_tva?: number | string | null;
@@ -88,6 +89,61 @@ export function achatsEnDevise<A extends FactureAchatCompta>(achats: A[], cible:
   });
 }
 
+// --- Banque (etape 3b) : comptes bancaires et mouvements lus ou importes (banque_lignes) ---
+export type CompteBanqueCompta = { id?: string | null; created_at?: string | null; libelle?: string | null; banque?: string | null; compte_comptable?: string | null };
+export type LigneBanqueCompta = {
+  id?: string | null; compte_id?: string | null; date_operation?: string | null; montant?: number | string | null; devise?: string | null;
+  libelle?: string | null; contrepartie?: string | null; reference?: string | null; statut?: string | null;
+  pointe_type?: string | null; pointe_id?: string | null; note?: string | null;
+};
+export type BanqueCompta = { comptes: CompteBanqueCompta[]; lignes: LigneBanqueCompta[] };
+const SANS_BANQUE: BanqueCompta = { comptes: [], lignes: [] };
+
+/** Numero de compte saisi a la main : chiffres seulement, classes 1 a 8. */
+export const compteComptableValide = (v: unknown) => /^[1-8]\d{2,7}$/.test(String(v ?? '').trim());
+
+/**
+ * Compte comptable de chaque compte bancaire : celui choisi, sinon le suivant libre dans l'ordre
+ * d'ajout (512100, 512200... en France). Le compte de banque du plan (512000) reste celui du Wallet.
+ */
+export function numerosComptesBanque(comptes: CompteBanqueCompta[], plan: PlanComptable = 'PCG'): Map<string, string> {
+  const base = comptesDuPlan(plan).banque[0], prefixe = base.slice(0, 3);
+  const res = new Map<string, string>(), pris = new Set<string>([base]);
+  for (const c of comptes || []) {
+    const v = String(c.compte_comptable ?? '').trim();
+    if (c.id && compteComptableValide(v) && !pris.has(v)) { res.set(String(c.id), v); pris.add(v); }
+  }
+  let i = 1;
+  for (const c of [...(comptes || [])].sort((a, b) => String(a.created_at || '').localeCompare(String(b.created_at || '')))) {
+    if (!c.id || res.has(String(c.id))) continue;
+    let v = '';
+    do { v = prefixe + String(i * 100).padStart(3, '0'); i++; } while (pris.has(v));
+    res.set(String(c.id), v); pris.add(v);
+  }
+  return res;
+}
+
+// Mouvement mis « sans document » : compte selon la raison choisie, sinon compte d'attente (le cabinet tranche)
+const RAISONS_COMPTE: [RegExp, CleCompte][] = [[/frais bancaires/i, 'fraisBancaires'], [/virement entre mes comptes/i, 'virementsInternes'], [/^salaire/i, 'personnel']];
+export function compteSansDocument(note: unknown): CleCompte {
+  const t = String(note || '').trim();
+  return RAISONS_COMPTE.find(([re]) => re.test(t))?.[1] || 'attente';
+}
+
+/** Mouvements de banque ramenes dans cible.vers (montant d'origine garde pour le FEC). */
+export function banqueEnDevise(banque: BanqueCompta | null | undefined, cible: CibleDevise): BanqueCompta {
+  const vers = String(cible.vers || 'EUR').toUpperCase();
+  if (!banque) return SANS_BANQUE;
+  return {
+    comptes: banque.comptes || [],
+    lignes: (banque.lignes || []).map(l => {
+      const d = String(l.devise || 'EUR').toUpperCase();
+      if (d === vers) return l;
+      return { ...l, montant: arrondi(cible.conv(n(l.montant), d, vers)), devise: vers, _devise: d, _src: l } as LigneBanqueCompta;
+    }),
+  };
+}
+
 export type LigneJournal = { date: string; libelle: string; montant: number; type: 'recette' | 'depense' };
 
 const n = (v: unknown) => Number(v || 0);
@@ -104,7 +160,7 @@ function tvaNoteFrais(nf: NoteFraisCompta) {
 }
 
 /** Journal de la periode : recettes HT et depenses, chaque mouvement une seule fois. */
-export function journalCompta(wallet: TxCompta[], factures: FactureCompta[], notes: NoteFraisCompta[], achats: FactureAchatCompta[] = []): LigneJournal[] {
+export function journalCompta(wallet: TxCompta[], factures: FactureCompta[], notes: NoteFraisCompta[], achats: FactureAchatCompta[] = [], banque: BanqueCompta = SANS_BANQUE): LigneJournal[] {
   const refs = refsFacturesDansWallet(wallet);
   const lignes: LigneJournal[] = [];
   // Paiement Wallet d'une facture fournisseur comptabilisee : la depense est deja comptee par la facture (HT)
@@ -141,6 +197,11 @@ export function journalCompta(wallet: TxCompta[], factures: FactureCompta[], not
   for (const nf of notes) {
     if (!noteComptee(nf)) continue;
     lignes.push({ date: String(nf.date || nf.created_at || ''), libelle: `Note de frais — ${nf.marchand || nf.categorie || ''}${nf.employe ? ' (' + nf.employe + ')' : ''}`, montant: arrondi(n(nf.montant) - tvaNoteFrais(nf)), type: 'depense' });
+  }
+  // Frais pris par la banque (mouvement « sans document », raison Frais bancaires) : une charge
+  for (const l of banque.lignes || []) {
+    if (l.statut !== 'ignoree' || compteSansDocument(l.note) !== 'fraisBancaires' || !n(l.montant)) continue;
+    lignes.push({ date: String(l.date_operation || ''), libelle: `Frais bancaires — ${l.libelle || l.contrepartie || ''}`.trim(), montant: arrondi(-n(l.montant)), type: 'depense' });
   }
   return lignes.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
 }
@@ -180,7 +241,7 @@ function codeClient(nom: string) {
   return 'C' + (base || 'DIVERS');
 }
 
-function ecrituresFEC(wallet: TxCompta[], factures: FactureCompta[], notes: NoteFraisCompta[], plan: PlanComptable = 'PCG', achats: FactureAchatCompta[] = []): Ecriture[] {
+function ecrituresFEC(wallet: TxCompta[], factures: FactureCompta[], notes: NoteFraisCompta[], plan: PlanComptable = 'PCG', achats: FactureAchatCompta[] = [], banque: BanqueCompta = SANS_BANQUE): Ecriture[] {
   const K = comptesDuPlan(plan);
   const cp = (cle: CleCompte) => ({ compte: K[cle][0], libCompte: K[cle][1] });
   const ecritures: Ecriture[] = [];
@@ -191,6 +252,26 @@ function ecrituresFEC(wallet: TxCompta[], factures: FactureCompta[], notes: Note
   const ab = (v: number | undefined) => (v === undefined ? undefined : Math.abs(v));
   const sourceDe = (type: string, r: unknown) => ({ type, id: String((r as { id?: unknown })?.id ?? '') });
   const achatsParId = new Map(achats.filter(a => a.id && achatComptabilise(a)).map(a => [String(a.id), a]));
+
+  // Banque (etape 3b) : un document relie a un mouvement de banque passe sur le compte de CETTE banque
+  // (512100, 512200...), a la date du mouvement. Sans mouvement relie, rien ne change (512000).
+  const numeros = numerosComptesBanque(banque.comptes, plan);
+  const comptesBanque = new Map((banque.comptes || []).map(c => [String(c.id), c]));
+  const cpBanque = (l?: LigneBanqueCompta) => {
+    const num = l ? numeros.get(String(l.compte_id)) : undefined;
+    if (!num) return cp('banque');
+    const c = comptesBanque.get(String(l!.compte_id));
+    return { compte: num, libCompte: `Banque ${c?.libelle || c?.banque || ''}`.trim().slice(0, 60) };
+  };
+  const pointees = new Map<string, LigneBanqueCompta>();
+  for (const l of banque.lignes || []) if (l.id && l.statut === 'pointee' && l.pointe_type && l.pointe_id) pointees.set(`${l.pointe_type}:${l.pointe_id}`, l);
+  const utilisees = new Set<string>();
+  const ligneDe = (type: string, id: unknown) => {
+    const l = id ? pointees.get(`${type}:${id}`) : undefined;
+    if (l && !utilisees.has(String(l.id))) { utilisees.add(String(l.id)); return l; }
+    return undefined;
+  };
+  const dateDe = (l: LigneBanqueCompta | undefined, defaut: Date) => (l?.date_operation ? new Date(`${String(l.date_operation).slice(0, 10)}T12:00:00`) : defaut);
 
   // Ventes : chaque facture emise (et chaque avoir) a sa date d'emission.
   for (const f of factures) {
@@ -215,7 +296,8 @@ function ecrituresFEC(wallet: TxCompta[], factures: FactureCompta[], notes: Note
     const facture = t.ref && refs.has(String(t.ref)) ? parNumero.get(String(t.ref)) : undefined;
     const s = src(t), brutO = s ? n(s.montant) : undefined, commO = s ? n(s.commission) : undefined;
     const netO = s ? arrondi((brutO as number) - (commO as number)) : undefined;
-    const lignes: Ligne[] = [{ ...cp('banque'), debit: net, credit: 0, o: ab(netO) }];
+    const lb = ligneDe('wallet', t.id) || (facture ? ligneDe('facture', facture.id) : undefined);
+    const lignes: Ligne[] = [{ ...cpBanque(lb), debit: net, credit: 0, o: ab(netO) }];
     if (commission > 0) lignes.push({ ...cp('fraisEncaissement'), debit: commission, credit: 0, o: ab(commO) });
     if (facture) {
       const client = facture.client_nom || 'Client';
@@ -223,7 +305,7 @@ function ecrituresFEC(wallet: TxCompta[], factures: FactureCompta[], notes: Note
     } else {
       lignes.push({ ...cp('ventes'), debit: 0, credit: brut, o: ab(brutO) });
     }
-    ecritures.push({ journal: 'BQ', libJournal: JOURNAUX.BQ, date: new Date(t.created_at || 0), piece: String(t.ref || t.libelle || 'ENC').slice(0, 30), libelle: String(t.libelle || 'Encaissement'), lignes, origine: t as Origine, source: sourceDe('encaissement', t) });
+    ecritures.push({ journal: 'BQ', libJournal: JOURNAUX.BQ, date: dateDe(lb, new Date(t.created_at || 0)), piece: String(t.ref || t.libelle || 'ENC').slice(0, 30), libelle: String(t.libelle || 'Encaissement'), lignes, origine: t as Origine, source: sourceDe('encaissement', t) });
   }
 
   // Banque : factures payees hors Wallet (virement recu, passees "payee" a la main).
@@ -231,20 +313,24 @@ function ecrituresFEC(wallet: TxCompta[], factures: FactureCompta[], notes: Note
     if (f.statut !== 'payée' || !f.numero || refs.has(String(f.numero))) continue;
     const ttc = n(f.montant_ttc), client = f.client_nom || 'Client';
     const ttcO = src(f) ? ab(n(src(f).montant_ttc)) : undefined;
-    ecritures.push({ journal: 'BQ', libJournal: JOURNAUX.BQ, date: new Date(f.date_emission || f.created_at || 0), piece: String(f.numero), libelle: `Reglement ${f.numero} ${client}`, lignes: [
-      { ...cp('banque'), debit: ttc, credit: 0, o: ttcO },
+    // Relie a un mouvement de banque : la date et la banque sont celles du mouvement (plus « a pointer »)
+    const lb = ligneDe('facture', f.id);
+    ecritures.push({ journal: 'BQ', libJournal: JOURNAUX.BQ, date: dateDe(lb, new Date(f.date_emission || f.created_at || 0)), piece: String(f.numero), libelle: `Reglement ${f.numero} ${client}`, lignes: [
+      { ...cpBanque(lb), debit: ttc, credit: 0, o: ttcO },
       { ...cp('clients'), aux: codeClient(client), libAux: client, debit: 0, credit: ttc, o: ttcO },
-    ], origine: f as Origine, source: sourceDe('reglement', f) });
+    ], origine: f as Origine, source: sourceDe(lb ? 'reglement_banque' : 'reglement', f) });
   }
 
   // Banque : paiements sortants executes.
   for (const t of wallet) {
+    // Le statut du Wallet reste la reference : un virement relie mais encore « a virer » reste en attente
     if (t.type === 'entree' || !STATUTS_SORTIE_PAYEE.includes(String(t.statut))) continue;
     if (t.type === 'transfert_entrant') {
+      const lbt = ligneDe('wallet', t.id);
       // Argent recu d'une societe du groupe : banque au debit, compte courant groupe au credit
       const mt = n(t.montant), mtO = src(t) ? ab(n(src(t).montant)) : undefined;
-      ecritures.push({ journal: 'BQ', libJournal: JOURNAUX.BQ, date: new Date(t.created_at || 0), piece: String(t.ref || 'INTERCO').slice(0, 30), libelle: String(t.libelle || 'Transfert groupe recu'), lignes: [
-        { ...cp('banque'), debit: mt, credit: 0, o: mtO },
+      ecritures.push({ journal: 'BQ', libJournal: JOURNAUX.BQ, date: dateDe(lbt, new Date(t.created_at || 0)), piece: String(t.ref || 'INTERCO').slice(0, 30), libelle: String(t.libelle || 'Transfert groupe recu'), lignes: [
+        { ...cpBanque(lbt), debit: mt, credit: 0, o: mtO },
         { ...cp('groupe'), debit: 0, credit: mt, o: mtO },
       ], origine: t as Origine, source: sourceDe('transfert', t) });
       continue;
@@ -252,20 +338,22 @@ function ecrituresFEC(wallet: TxCompta[], factures: FactureCompta[], notes: Note
     const m = n(t.montant), mO = src(t) ? ab(n(src(t).montant)) : undefined;
     // Reglement d'une facture fournisseur comptabilisee : solde la dette fournisseur (401), pas une nouvelle charge
     const achat = t.facture_achat_id ? achatsParId.get(String(t.facture_achat_id)) : undefined;
+    const lb = ligneDe('wallet', t.id) || (achat ? ligneDe('achat', achat.id) : undefined);
+    const dateSortie = dateDe(lb, new Date(t.created_at || 0));
     if (achat) {
       const nomF = achat.fournisseur_nom || t.destinataire_nom || 'Fournisseur';
-      ecritures.push({ journal: 'BQ', libJournal: JOURNAUX.BQ, date: new Date(t.created_at || 0), piece: String(achat.numero || t.ref || 'PAI').slice(0, 30), libelle: `Reglement ${achat.numero || ''} ${nomF}`.replace(/\s+/g, ' ').trim(), lignes: [
+      ecritures.push({ journal: 'BQ', libJournal: JOURNAUX.BQ, date: dateSortie, piece: String(achat.numero || t.ref || 'PAI').slice(0, 30), libelle: `Reglement ${achat.numero || ''} ${nomF}`.replace(/\s+/g, ' ').trim(), lignes: [
         { ...cp('fournisseurs'), aux: codeFournisseur(nomF), libAux: nomF, debit: m, credit: 0, o: mO },
-        { ...cp('banque'), debit: 0, credit: m, o: mO },
+        { ...cpBanque(lb), debit: 0, credit: m, o: mO },
       ], origine: t as Origine, source: sourceDe('paiement', t) });
       continue;
     }
     const [compte, libCompte] = K[cleSortie[String(t.type)] || 'chargesDiverses'];
     // Remboursement d'une note de frais : solde la dette envers le salarie (meme compte auxiliaire que la note)
     const aux = t.type === 'note_frais' ? { aux: codeClient(t.destinataire_nom || 'SALARIE').replace(/^C/, 'S'), libAux: t.destinataire_nom || 'Salarie' } : {};
-    ecritures.push({ journal: 'BQ', libJournal: JOURNAUX.BQ, date: new Date(t.created_at || 0), piece: String(t.ref || t.type || 'PAI').slice(0, 30), libelle: String(t.libelle || t.destinataire_nom || t.type || 'Paiement'), lignes: [
+    ecritures.push({ journal: 'BQ', libJournal: JOURNAUX.BQ, date: dateSortie, piece: String(t.ref || t.type || 'PAI').slice(0, 30), libelle: String(t.libelle || t.destinataire_nom || t.type || 'Paiement'), lignes: [
       { compte, libCompte, ...aux, debit: m, credit: 0, o: mO },
-      { ...cp('banque'), debit: 0, credit: m, o: mO },
+      { ...cpBanque(lb), debit: 0, credit: m, o: mO },
     ], origine: t as Origine, source: sourceDe('paiement', t) });
   }
 
@@ -303,14 +391,33 @@ function ecrituresFEC(wallet: TxCompta[], factures: FactureCompta[], notes: Note
     // Reglee hors Wallet (virement fait depuis la banque, marque « payee » a la main) : a pointer avec le releve
     if (a.statut === 'payee' && !payesWallet.has(String(a.id))) {
       const m = Math.abs(ttc), mO = ttcO === undefined ? undefined : Math.abs(ttcO);
-      ecritures.push({ journal: 'BQ', libJournal: JOURNAUX.BQ, date: new Date(a.date_paiement || a.date_facture || a.created_at || 0), piece, libelle: `${avoir ? 'Remboursement' : 'Reglement'} ${a.numero || ''} ${nomF}`.replace(/\s+/g, ' ').trim(), lignes: avoir ? [
-        { ...cp('banque'), debit: m, credit: 0, o: mO },
+      const lb = ligneDe('achat', a.id);
+      ecritures.push({ journal: 'BQ', libJournal: JOURNAUX.BQ, date: dateDe(lb, new Date(a.date_paiement || a.date_facture || a.created_at || 0)), piece, libelle: `${avoir ? 'Remboursement' : 'Reglement'} ${a.numero || ''} ${nomF}`.replace(/\s+/g, ' ').trim(), lignes: avoir ? [
+        { ...cpBanque(lb), debit: m, credit: 0, o: mO },
         { ...cp('fournisseurs'), aux: codeFournisseur(nomF), libAux: nomF, debit: 0, credit: m, o: mO },
       ] : [
         { ...cp('fournisseurs'), aux: codeFournisseur(nomF), libAux: nomF, debit: m, credit: 0, o: mO },
-        { ...cp('banque'), debit: 0, credit: m, o: mO },
-      ], origine: a as Origine, source: sourceDe('reglement_achat', a) });
+        { ...cpBanque(lb), debit: 0, credit: m, o: mO },
+      ], origine: a as Origine, source: sourceDe(lb ? 'reglement_achat_banque' : 'reglement_achat', a) });
     }
+  }
+
+  // Banque : chaque mouvement qui n'est relie a aucun document comptabilise ci-dessus.
+  // A pointer -> compte d'attente (il en sort des qu'il est relie) ; sans document -> compte de la raison.
+  for (const l of banque.lignes || []) {
+    if (!l.id || utilisees.has(String(l.id)) || !numeros.has(String(l.compte_id))) continue;
+    const m = n(l.montant);
+    if (!m || !l.date_operation) continue;
+    const contre = cp(l.statut === 'ignoree' ? compteSansDocument(l.note) : 'attente');
+    const mt = Math.abs(m), s = src(l), mO = s ? Math.abs(n(s.montant)) : undefined;
+    const banqueL = cpBanque(l);
+    ecritures.push({ journal: 'BQ', libJournal: JOURNAUX.BQ, date: dateDe(l, new Date(0)), piece: String(l.reference || `BQ-${String(l.date_operation).slice(0, 10)}`).slice(0, 30), libelle: String(l.libelle || l.contrepartie || 'Mouvement bancaire').slice(0, 200), lignes: m > 0 ? [
+      { ...banqueL, debit: mt, credit: 0, o: mO },
+      { ...contre, debit: 0, credit: mt, o: mO },
+    ] : [
+      { ...contre, debit: mt, credit: 0, o: mO },
+      { ...banqueL, debit: 0, credit: mt, o: mO },
+    ], origine: l as Origine, source: sourceDe('banque', l) });
   }
   return ecritures;
 }
@@ -322,9 +429,9 @@ const dateFEC = (d: Date) => `${d.getFullYear()}${String(d.getMonth() + 1).padSt
 export const ENTETE_FEC = ['JournalCode', 'JournalLib', 'EcritureNum', 'EcritureDate', 'CompteNum', 'CompteLib', 'CompAuxNum', 'CompAuxLib', 'PieceRef', 'PieceDate', 'EcritureLib', 'Debit', 'Credit', 'EcritureLet', 'DateLet', 'ValidDate', 'Montantdevise', 'Idevise'];
 
 /** Contenu du FEC d'une annee civile + nom de fichier reglementaire. */
-export function genererFEC(wallet: TxCompta[], factures: FactureCompta[], notes: NoteFraisCompta[], annee: number, siren?: string | null, plan: PlanComptable = 'PCG', nomSociete?: string | null, achats: FactureAchatCompta[] = []) {
+export function genererFEC(wallet: TxCompta[], factures: FactureCompta[], notes: NoteFraisCompta[], annee: number, siren?: string | null, plan: PlanComptable = 'PCG', nomSociete?: string | null, achats: FactureAchatCompta[] = [], banque: BanqueCompta = SANS_BANQUE) {
   const debut = new Date(annee, 0, 1), fin = new Date(annee + 1, 0, 1);
-  const ecritures = ecrituresFEC(wallet, factures, notes, plan, achats)
+  const ecritures = ecrituresFEC(wallet, factures, notes, plan, achats, banque)
     .filter(e => !isNaN(e.date.getTime()) && e.date >= debut && e.date < fin)
     .map(e => ({ ...e, lignes: e.lignes.filter(l => arrondi(l.debit) !== 0 || arrondi(l.credit) !== 0) }))
     .filter(e => e.lignes.length >= 2)
@@ -384,9 +491,9 @@ function hacher(s: string) {
  * document d'origine. L'empreinte est calculee sur les montants d'origine : un simple changement
  * de taux de change ne fait pas croire qu'un document a change.
  */
-export function ecrituresAEnregistrer(wallet: TxCompta[], factures: FactureCompta[], notes: NoteFraisCompta[], plan: PlanComptable = 'PCG', achats: FactureAchatCompta[] = []): EcritureEnregistrable[] {
+export function ecrituresAEnregistrer(wallet: TxCompta[], factures: FactureCompta[], notes: NoteFraisCompta[], plan: PlanComptable = 'PCG', achats: FactureAchatCompta[] = [], banque: BanqueCompta = SANS_BANQUE): EcritureEnregistrable[] {
   const res: EcritureEnregistrable[] = [];
-  for (const e of ecrituresFEC(wallet, factures, notes, plan, achats)) {
+  for (const e of ecrituresFEC(wallet, factures, notes, plan, achats, banque)) {
     if (!e.source?.id || isNaN(e.date.getTime())) continue;
     const lignes = e.lignes.filter(l => arrondi(l.debit) !== 0 || arrondi(l.credit) !== 0);
     if (lignes.length < 2) continue;

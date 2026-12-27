@@ -2,7 +2,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { randomUUID } from 'crypto';
 import { getAdminClient, verifierAccesModule } from '../../lib/supabaseServer';
 import { estAutoriseGererEquipe } from '../../lib/permissions';
-import { lireDossier, duDossier, tout, UUID_RE, type Sb } from '../../lib/comptaEnregistree';
+import { lireDossier, duDossier, tout, banqueDuDossier, UUID_RE, type Sb } from '../../lib/comptaEnregistree';
+import { numerosComptesBanque, compteComptableValide } from '../../lib/comptabilite';
+import { comptesDuPlan } from '../../lib/pays';
 import { ibanValide, bicValide } from '../../lib/walletValidation';
 import { banqueConfiguree, banquesDuPays, demarrerAutorisation, fermerSession, ErreurBanque } from '../../lib/enableBanking';
 import { lireReleve } from '../../lib/releves';
@@ -64,8 +66,17 @@ export async function GET(req: NextRequest) {
       if (!l) return err('Mouvement introuvable', 404);
       return NextResponse.json({ candidats: await candidatsPour(sb, tenantId, l) });
     }
+    if (action === 'compta') return NextResponse.json(await banqueDuDossier(sb, tenantId, dossier.companyId));
     if (action === 'list') {
       const comptes = await comptesDuDossier(sb, tenantId, dossier.companyId);
+      // Compte comptable de chaque banque (512100, 512200...) : attribue une fois puis garde, meme si un autre compte est retire
+      const numeros = numerosComptesBanque(comptes, dossier.plan);
+      for (const c of comptes) {
+        const num = numeros.get(String(c.id));
+        if (!num || c.compte_comptable === num) continue;
+        if ('compte_comptable' in c && !c.compte_comptable) await sb.from('wallet_ibans').update({ compte_comptable: num }).eq('id', c.id).eq('tenant_id', tenantId).is('compte_comptable', null);
+        c.compte_comptable = num;
+      }
       const ids = comptes.map(c => c.id);
       const connexionIds = [...new Set(comptes.map(c => c.connexion_id).filter(Boolean))];
       const { data: connexions } = connexionIds.length
@@ -184,6 +195,16 @@ export async function POST(req: NextRequest) {
         if (body.bic && String(body.bic).trim()) { maj.bic = bicValide(body.bic); if (!maj.bic) return err('BIC invalide (8 ou 11 caracteres)'); }
       }
       if ('devise' in body) { const d = String(body.devise || '').toUpperCase(); if (!/^[A-Z]{3}$/.test(d)) return err('Devise invalide'); maj.devise = d; }
+      if ('compte_comptable' in body && existant) {
+        // Numero du compte en comptabilite (512100...) : choisi par l'entreprise ou son cabinet
+        const v = String(body.compte_comptable ?? '').replace(/\s/g, '');
+        if (!compteComptableValide(v)) return err('Compte comptable invalide : des chiffres seulement, par exemple 512100');
+        const comptes = await comptesDuDossier(sb, tenantId, existant.company_id ?? null);
+        const wallet = comptesDuPlan(dossier.plan).banque[0];
+        if (v === wallet || !v.startsWith(wallet.slice(0, 3))) return err(`Choisissez un compte de banque qui commence par ${wallet.slice(0, 3)}, autre que ${wallet} (celui du Wallet)`);
+        if (comptes.some(c => c.id !== existant.id && String(c.compte_comptable || '') === v)) return err('Ce numéro est déjà celui d’un autre compte bancaire');
+        maj.compte_comptable = v;
+      }
       if ('iban' in body || !existant) {
         const iban = ibanValide(body.iban);
         if (!iban) return err('IBAN invalide : verifiez les chiffres et les lettres');
